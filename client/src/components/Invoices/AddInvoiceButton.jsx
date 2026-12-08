@@ -37,15 +37,18 @@ export default function AddInvoiceButton({ onUploaded }) {
     }
   }, [jobs, pendingJobId, bulkMode, navigate, dismissJob]);
 
-  // Refresh invoice list when a background job finishes (auto-accept or ready)
+  // Refresh invoice list when a background job creates an invoice or finishes OCR
   useEffect(() => {
     if (!onUploaded) return;
     jobs.forEach((job) => {
       if (job.source !== 'invoices') return;
-      if (job.status !== 'done' && job.status !== 'needs_review') return;
-      if (!job.result?.invoice && !job.invoiceId) return;
-      if (notifiedDoneRef.current.has(job.id)) return;
-      notifiedDoneRef.current.add(job.id);
+      if (!job.invoiceId) return;
+      const stageKey =
+        job.status === 'done' || job.status === 'needs_review'
+          ? `${job.id}:final`
+          : `${job.id}:created`;
+      if (notifiedDoneRef.current.has(stageKey)) return;
+      notifiedDoneRef.current.add(stageKey);
       onUploaded(job.result?.invoice || { id: job.invoiceId });
     });
   }, [jobs, onUploaded]);
