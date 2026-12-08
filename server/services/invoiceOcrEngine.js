@@ -3,14 +3,20 @@ const FormData = require('form-data');
 const { createClient } = require('@supabase/supabase-js');
 const { ensureSupplier, supplierPayloadFromOcrDoc } = require('./girnSupplierEngine');
 const { finalizeOcrReview } = require('./invoiceReviewEngine');
+const { applyOcrMemory } = require('./supplierOcrMemoryEngine');
 
 const supabase = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SERVICE_KEY
 );
 
-const INVOICE_OCR_URL =
-  process.env.INVOICE_OCR_URL || 'http://127.0.0.1:8001/parse';
+function normalizeOcrParseUrl(raw) {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return 'http://127.0.0.1:8002/parse';
+  return /\/parse$/i.test(trimmed) ? trimmed : `${trimmed}/parse`;
+}
+
+const INVOICE_OCR_URL = normalizeOcrParseUrl(process.env.INVOICE_OCR_URL);
 const INVOICE_OCR_HEALTH_URL =
   process.env.INVOICE_OCR_HEALTH_URL ||
   INVOICE_OCR_URL.replace(/\/parse\/?$/, '/health');
@@ -294,7 +300,7 @@ function wrapOcrError(err) {
   if (!err.response && (err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND')) {
     detail =
       `Cannot reach Invoice OCR at ${INVOICE_OCR_URL}. ` +
-      'Start it with start_ocr_windows.bat (port 8080) or: uvicorn app.main:app --host 0.0.0.0 --port 8080';
+      'Start it with start_ocr_windows.bat or: uvicorn app.main:app --host 127.0.0.1 --port 8002 --workers 1';
   } else if (!err.response && err.code === 'ECONNRESET') {
     detail =
       `Invoice OCR at ${INVOICE_OCR_URL} closed the connection (ECONNRESET). ` +
@@ -362,13 +368,12 @@ async function uploadInvoiceFile(file) {
 }
 
 async function processInvoiceOCR(invoiceId, file, publicUrl) {
-  const ocrResult = await parseInvoiceWithCustomOcr(file);
+  let ocrResult = await parseInvoiceWithCustomOcr(file);
 
   await updateInvoiceStatus(invoiceId, 'saving');
 
-  const supplierId = await resolveSupplier(ocrResult);
-  const lineItems = normalizeLineItems(ocrResult);
-  const taxItems = normalizeTaxItems(ocrResult);
+  // Resolve supplier from OCR, then fill empty/weak identity from OCR memory.
+  let supplierId = await resolveSupplier(ocrResult);
   const invoiceDate = toIsoDate(ocrResult?.invoice?.date);
   let dueDate = toIsoDate(ocrResult?.invoice?.due_date);
   let creditPeriodDays = daysBetweenYmd(invoiceDate, dueDate);
@@ -377,17 +382,48 @@ async function processInvoiceOCR(invoiceId, file, publicUrl) {
   const DEFAULT_CREDIT_DAYS = 30;
   let supplierHasCredit = false;
   if (supplierId) {
-    const { data: supplier } = await supabase
-      .from('suppliers')
-      .select('credit_period_days')
-      .eq('id', supplierId)
-      .maybeSingle();
+    let supplier = null;
+    {
+      const { data, error } = await supabase
+        .from('suppliers')
+        .select('credit_period_days, ocr_memory')
+        .eq('id', supplierId)
+        .maybeSingle();
+      if (error && (error.code === '42703' || /ocr_memory/i.test(error.message || ''))) {
+        const fallback = await supabase
+          .from('suppliers')
+          .select('credit_period_days')
+          .eq('id', supplierId)
+          .maybeSingle();
+        supplier = fallback.data;
+      } else if (error) {
+        throw error;
+      } else {
+        supplier = data;
+      }
+    }
+
+    try {
+      if (supplier?.ocr_memory) {
+        ocrResult = applyOcrMemory(ocrResult, supplier.ocr_memory);
+        if (ocrResult?.ocr_memory_applied) {
+          const again = await resolveSupplier(ocrResult);
+          if (again) supplierId = again;
+        }
+      }
+    } catch (memErr) {
+      console.error('Apply supplier OCR memory failed:', memErr.message || memErr);
+    }
+
     const supplierDays = Number(supplier?.credit_period_days);
     if (Number.isFinite(supplierDays) && supplierDays >= 0) {
       creditPeriodDays = supplierDays;
       supplierHasCredit = true;
     }
   }
+
+  const lineItems = normalizeLineItems(ocrResult);
+  const taxItems = normalizeTaxItems(ocrResult);
   if (!Number.isFinite(Number(creditPeriodDays)) || Number(creditPeriodDays) < 0) {
     creditPeriodDays = DEFAULT_CREDIT_DAYS;
   }

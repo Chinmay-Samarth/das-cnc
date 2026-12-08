@@ -267,12 +267,14 @@ server.listen(PORT, () => {
     console.error('Password plaintext migration failed:', err.message)
   );
   // Warm custom invoice OCR so first upload is not stuck on cold start
+  const rawOcrUrl = String(process.env.INVOICE_OCR_URL || 'http://127.0.0.1:8002/parse')
+    .trim()
+    .replace(/\/+$/, '');
   const ocrHealth =
     process.env.INVOICE_OCR_HEALTH_URL ||
-    (process.env.INVOICE_OCR_URL || 'http://127.0.0.1:8080/health').replace(
-      /\/parse\/?$/,
-      '/health'
-    );
+    (/\/parse$/i.test(rawOcrUrl)
+      ? rawOcrUrl.replace(/\/parse$/i, '/health')
+      : `${rawOcrUrl}/health`);
   axios
     .get(ocrHealth, { timeout: 60000 })
     .catch((err) => console.warn('Invoice OCR warm-up skipped:', err.message));

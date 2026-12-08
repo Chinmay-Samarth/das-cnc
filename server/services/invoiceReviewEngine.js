@@ -654,6 +654,17 @@ async function confirmReview(invoiceId, body, actorId) {
 
   await upsertAliases(supplierId, normalizedLines, actorId);
 
+  // Learn stable OCR identity (GSTIN/bank/name/tax shape) for repeat suppliers.
+  try {
+    const { learnFromConfirmedInvoice } = require('./supplierOcrMemoryEngine');
+    await learnFromConfirmedInvoice(
+      { ...invoice, supplier_id: supplierId, tax_items: taxItems },
+      { ...body, supplier_id: supplierId, tax_items: taxItems, lines: normalizedLines }
+    );
+  } catch (memErr) {
+    console.error('Supplier OCR memory learn failed:', memErr.message || memErr);
+  }
+
   const confirmed = await getInvoice(invoiceId);
 
   try {
