@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Download, Receipt, RefreshCw, Trash2, X } from 'lucide-react';
 import AddInvoiceButton from '../components/Invoices/AddInvoiceButton';
+import { useInvoiceUploadQueue } from '../invoices/InvoiceUploadQueueContext';
 import api from '../api/client';
 import { formatDisplayDate, toISODateString } from '../utils/dateFormat';
 import { PageHeader, EmptyState, StatusBadge, AlertBanner, SkeletonList } from '../components/mes';
@@ -299,7 +300,12 @@ async function readExportError(err) {
 
 export default function InvoicesPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { isAdmin } = useAuth();
+  const { recentlyAddedIds, recentAddedMap, unmarkInvoiceAdded } = useInvoiceUploadQueue();
+  const justAddedId = location.state?.justAddedId ? String(location.state.justAddedId) : '';
+  const highlightRowRef = useRef(null);
+  const handledJustAddedRef = useRef('');
   const [pageTab, setPageTab] = useState('invoices');
   const monthRange = useMemo(() => currentMonthRange(), []);
   const [invoices, setInvoices] = useState([]);
@@ -361,6 +367,23 @@ export default function InvoicesPage() {
     loadInvoices();
   }, [loadInvoices]);
 
+  const recentAddedSet = useMemo(
+    () => new Set(recentlyAddedIds.map(String)),
+    [recentlyAddedIds]
+  );
+
+  // If a status filter would hide the invoice just confirmed, clear it once so the row is visible.
+  useEffect(() => {
+    if (!justAddedId || !invoices.length) return;
+    if (handledJustAddedRef.current === justAddedId) return;
+    const target = invoices.find((inv) => String(inv.id) === justAddedId);
+    if (!target) return;
+    handledJustAddedRef.current = justAddedId;
+    if (statusFilter && !matchesStatusFilter(target, statusFilter)) {
+      setStatusFilter('');
+    }
+  }, [justAddedId, invoices, statusFilter]);
+
   const filteredInvoices = useMemo(() => {
     const query = search.trim().toLowerCase();
     const matches = invoices.filter((invoice) => {
@@ -375,10 +398,29 @@ export default function InvoicesPage() {
     });
 
     const sortColumn = INVOICE_COLUMNS.find((column) => column.id === sortKey);
-    return sortBy(matches, sortKey, sortAsc, (row) =>
+    const sorted = sortBy(matches, sortKey, sortAsc, (row) =>
       sortColumn ? sortColumn.getValue(row) : row[sortKey] ?? ''
     );
-  }, [invoices, search, statusFilter, sortKey, sortAsc]);
+
+    if (!recentAddedSet.size) return sorted;
+
+    const pinned = [];
+    const rest = [];
+    sorted.forEach((row) => {
+      if (recentAddedSet.has(String(row.id))) pinned.push(row);
+      else rest.push(row);
+    });
+    pinned.sort(
+      (a, b) =>
+        Number(recentAddedMap[String(b.id)] || 0) - Number(recentAddedMap[String(a.id)] || 0)
+    );
+    return [...pinned, ...rest];
+  }, [invoices, search, statusFilter, sortKey, sortAsc, recentAddedSet, recentAddedMap]);
+
+  useEffect(() => {
+    if (!recentAddedSet.size || !highlightRowRef.current) return;
+    highlightRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [recentAddedSet, filteredInvoices.length]);
 
   const unsyncedCount = useMemo(
     () => invoices.filter((invoice) => isTallyUnsynced(invoice)).length,
@@ -424,6 +466,7 @@ export default function InvoicesPage() {
     setDeletingId(item.id);
     try {
       await api.post(`/invoices/${item.id}/abandon-review`);
+      unmarkInvoiceAdded(item.id);
       setInvoices((current) => current.filter((row) => row.id !== item.id));
     } catch (err) {
       await appAlert({
@@ -704,13 +747,20 @@ export default function InvoicesPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredInvoices.map((item, index) => {
+                {(() => {
+                  let assignedFirstHighlightRef = false;
+                  return filteredInvoices.map((item, index) => {
                   const displayStatus = invoiceDisplayStatus(item);
                   const canDeleteDraft =
                     displayStatus === 'needs_review' || displayStatus === 'error';
+                  const isNewlyAdded = recentAddedSet.has(String(item.id));
+                  const attachRef = isNewlyAdded && !assignedFirstHighlightRef;
+                  if (attachRef) assignedFirstHighlightRef = true;
                   return (
                   <tr
                     key={item.id}
+                    ref={attachRef ? highlightRowRef : undefined}
+                    className={isNewlyAdded ? 'is-punch-highlight' : undefined}
                     role="button"
                     tabIndex={0}
                     onClick={() => openInvoice(item)}
@@ -747,7 +797,8 @@ export default function InvoicesPage() {
                     </td>
                   </tr>
                   );
-                })}
+                });
+                })()}
               </tbody>
             </table>
           </div>

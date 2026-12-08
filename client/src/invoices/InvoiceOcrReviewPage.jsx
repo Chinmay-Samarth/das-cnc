@@ -133,7 +133,8 @@ export default function InvoiceOcrReviewPage() {
   const context = searchParams.get('context') || '';
   const returnTo = searchParams.get('return') || '';
   const editMode = searchParams.get('mode') === 'edit';
-  const { getJobByInvoiceId, dismissJob } = useInvoiceUploadQueue();
+  const { getJobByInvoiceId, dismissJob, markInvoiceAdded, unmarkInvoiceAdded } =
+    useInvoiceUploadQueue();
   const queueJob = getJobByInvoiceId(id);
   const handledCompleteRef = useRef(false);
 
@@ -273,14 +274,15 @@ export default function InvoiceOcrReviewPage() {
         load();
         return;
       }
-      navigate('/invoices');
+      markInvoiceAdded(id);
+      navigate('/invoices', { state: { justAddedId: id } });
       return;
     }
 
     if (queueJob.status === 'needs_review') {
       load();
     }
-  }, [queueJob, context, id, navigate, dismissJob, load]);
+  }, [queueJob, context, id, navigate, dismissJob, load, markInvoiceAdded]);
 
   const warnings = useMemo(
     () => (Array.isArray(review?.ocr_warnings) ? review.ocr_warnings : []),
@@ -736,20 +738,21 @@ export default function InvoiceOcrReviewPage() {
       const { data } = await api.post(`/invoices/${id}/confirm-review`, payload);
       if (queueJob) dismissJob(queueJob.id);
 
-      // Only continue to GIRN register when the upload started from GIRN.
-      if (!editMode && invoice?.review_status !== 'confirmed' && context === 'girn') {
-        const params = new URLSearchParams(
-          returnTo ? returnTo.split('?')[1] || '' : searchParams.toString()
-        );
-        params.set('invoice_id', id);
-        params.set('reviewed', '1');
-        navigate(`/girn/create?${params.toString()}`, {
-          state: { invoice: data.invoice, draft_girn: data.draft_girn },
-        });
+      // Admin re-edit of an already confirmed invoice → purchase invoices list.
+      if (editMode || invoice?.review_status === 'confirmed') {
+        navigate('/invoices', { replace: true });
         return;
       }
 
-      navigate(returnTo || '/invoices', { replace: true });
+      // First confirm (including former auto_accepted): continue to GIRN register.
+      const params = new URLSearchParams(
+        returnTo ? returnTo.split('?')[1] || '' : searchParams.toString()
+      );
+      params.set('invoice_id', id);
+      params.set('reviewed', '1');
+      navigate(`/girn/create?${params.toString()}`, {
+        state: { invoice: data.invoice, draft_girn: data.draft_girn },
+      });
     } catch (err) {
       const status = err.response?.status;
       const message = err.response?.data?.error || 'Unable to confirm review.';
@@ -778,6 +781,7 @@ export default function InvoiceOcrReviewPage() {
 
     try {
       await api.post(`/invoices/${id}/abandon-review`);
+      unmarkInvoiceAdded(id);
       if (queueJob) dismissJob(queueJob.id);
     } catch (err) {
       // Still leave the page; draft may already be gone or not abandonable

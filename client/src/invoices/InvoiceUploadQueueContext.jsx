@@ -13,6 +13,36 @@ const InvoiceUploadQueueContext = createContext(null);
 
 const POLL_INTERVAL_MS = 3000;
 const MAX_POLLS = 120; // ~6 minutes — custom OCR can take 60–90s+ (cold start longer)
+const RECENT_ADDED_STORAGE_KEY = 'das-cnc-recent-added-invoices';
+const RECENT_ADDED_TTL_MS = 5 * 60 * 1000;
+
+function readRecentAddedFromStorage() {
+  try {
+    const raw = sessionStorage.getItem(RECENT_ADDED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const cutoff = Date.now() - RECENT_ADDED_TTL_MS;
+    const pruned = {};
+    Object.entries(parsed).forEach(([id, ts]) => {
+      const n = Number(ts);
+      if (id && Number.isFinite(n) && n >= cutoff) pruned[String(id)] = n;
+    });
+    return pruned;
+  } catch {
+    return {};
+  }
+}
+
+function writeRecentAddedToStorage(map) {
+  try {
+    const entries = Object.entries(map || {});
+    if (!entries.length) sessionStorage.removeItem(RECENT_ADDED_STORAGE_KEY);
+    else sessionStorage.setItem(RECENT_ADDED_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore private-mode storage failures */
+  }
+}
 
 export const INVOICE_UPLOAD_STAGES = {
   queued: { pct: 5, label: 'Queued…' },
@@ -41,9 +71,66 @@ function createJobId() {
 
 export function InvoiceUploadQueueProvider({ children }) {
   const [jobs, setJobs] = useState([]);
+  const [recentAddedMap, setRecentAddedMap] = useState(readRecentAddedFromStorage);
   const jobsRef = useRef(jobs);
   const processingRef = useRef(false);
   const pollTimersRef = useRef(new Map());
+
+  const markInvoiceAdded = useCallback((invoiceId) => {
+    if (!invoiceId) return;
+    const key = String(invoiceId);
+    const now = Date.now();
+    const cutoff = now - RECENT_ADDED_TTL_MS;
+    setRecentAddedMap((prev) => {
+      const next = {};
+      Object.entries(prev).forEach(([id, ts]) => {
+        if (Number(ts) >= cutoff) next[id] = ts;
+      });
+      next[key] = now;
+      writeRecentAddedToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const unmarkInvoiceAdded = useCallback((invoiceId) => {
+    if (!invoiceId) return;
+    const key = String(invoiceId);
+    setRecentAddedMap((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      writeRecentAddedToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const clearRecentAdded = useCallback(() => {
+    setRecentAddedMap({});
+    writeRecentAddedToStorage({});
+  }, []);
+
+  // Expire stale "added just now" highlights automatically while the page stays open.
+  useEffect(() => {
+    const keys = Object.keys(recentAddedMap);
+    if (!keys.length) return undefined;
+    const now = Date.now();
+    const nextExpiry = Math.min(
+      ...keys.map((id) => Number(recentAddedMap[id]) + RECENT_ADDED_TTL_MS - now)
+    );
+    const delay = Math.max(1000, nextExpiry + 50);
+    const timer = setTimeout(() => {
+      setRecentAddedMap((prev) => {
+        const cutoff = Date.now() - RECENT_ADDED_TTL_MS;
+        const next = {};
+        Object.entries(prev).forEach(([id, ts]) => {
+          if (Number(ts) >= cutoff) next[id] = ts;
+        });
+        writeRecentAddedToStorage(next);
+        return next;
+      });
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [recentAddedMap]);
 
   useEffect(() => {
     jobsRef.current = jobs;
@@ -148,6 +235,10 @@ export function InvoiceUploadQueueProvider({ children }) {
         const invoiceId = data.id;
         if (!invoiceId) throw new Error('No invoice id returned from upload');
 
+        if (source === 'invoices') {
+          markInvoiceAdded(invoiceId);
+        }
+
         const editPath = buildEditPath({ invoiceId, source, returnPath });
 
         patchJob(jobId, {
@@ -168,6 +259,9 @@ export function InvoiceUploadQueueProvider({ children }) {
         // GIRN uploads always require the invoice editor before register.
         const finalStatus =
           source === 'girn' || result.needs_review ? 'needs_review' : 'done';
+        if (source === 'invoices') {
+          markInvoiceAdded(invoiceId);
+        }
         patchJob(jobId, {
           status: finalStatus,
           pct: 100,
@@ -186,7 +280,7 @@ export function InvoiceUploadQueueProvider({ children }) {
         });
       }
     },
-    [patchJob, pollUntilReady]
+    [patchJob, pollUntilReady, markInvoiceAdded]
   );
 
   const processQueue = useCallback(async () => {
@@ -248,10 +342,13 @@ export function InvoiceUploadQueueProvider({ children }) {
     ({ file, source = 'invoices', returnPath = '', batchId = null }) => {
       const job = buildJob({ file, source, returnPath, batchId });
       if (!job) return null;
+      if (source === 'invoices') {
+        clearRecentAdded();
+      }
       setJobs((prev) => [...prev, job]);
       return job;
     },
-    [buildJob]
+    [buildJob, clearRecentAdded]
   );
 
   const enqueueUploads = useCallback(
@@ -265,11 +362,14 @@ export function InvoiceUploadQueueProvider({ children }) {
         .filter(Boolean);
 
       if (jobsToAdd.length) {
+        if (source === 'invoices') {
+          clearRecentAdded();
+        }
         setJobs((prev) => [...prev, ...jobsToAdd]);
       }
       return jobsToAdd;
     },
-    [buildJob]
+    [buildJob, clearRecentAdded]
   );
 
   const getJobByInvoiceId = useCallback(
@@ -297,6 +397,14 @@ export function InvoiceUploadQueueProvider({ children }) {
     return { queued, busy, ready, failed, total: activeJobs.length };
   }, [activeJobs]);
 
+  const recentlyAddedIds = useMemo(
+    () =>
+      Object.entries(recentAddedMap)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .map(([id]) => id),
+    [recentAddedMap]
+  );
+
   const value = useMemo(
     () => ({
       jobs: activeJobs,
@@ -306,6 +414,10 @@ export function InvoiceUploadQueueProvider({ children }) {
       getJobByInvoiceId,
       patchJob,
       queueSummary,
+      recentlyAddedIds,
+      recentAddedMap,
+      markInvoiceAdded,
+      unmarkInvoiceAdded,
     }),
     [
       activeJobs,
@@ -315,6 +427,10 @@ export function InvoiceUploadQueueProvider({ children }) {
       getJobByInvoiceId,
       patchJob,
       queueSummary,
+      recentlyAddedIds,
+      recentAddedMap,
+      markInvoiceAdded,
+      unmarkInvoiceAdded,
     ]
   );
 
