@@ -736,21 +736,20 @@ export default function InvoiceOcrReviewPage() {
       const { data } = await api.post(`/invoices/${id}/confirm-review`, payload);
       if (queueJob) dismissJob(queueJob.id);
 
-      // Admin re-edit of an already confirmed invoice → purchase invoices list.
-      if (editMode || invoice?.review_status === 'confirmed') {
-        navigate('/invoices', { replace: true });
+      // Only continue to GIRN register when the upload started from GIRN.
+      if (!editMode && invoice?.review_status !== 'confirmed' && context === 'girn') {
+        const params = new URLSearchParams(
+          returnTo ? returnTo.split('?')[1] || '' : searchParams.toString()
+        );
+        params.set('invoice_id', id);
+        params.set('reviewed', '1');
+        navigate(`/girn/create?${params.toString()}`, {
+          state: { invoice: data.invoice, draft_girn: data.draft_girn },
+        });
         return;
       }
 
-      // First confirm (including former auto_accepted): continue to GIRN register.
-      const params = new URLSearchParams(
-        returnTo ? returnTo.split('?')[1] || '' : searchParams.toString()
-      );
-      params.set('invoice_id', id);
-      params.set('reviewed', '1');
-      navigate(`/girn/create?${params.toString()}`, {
-        state: { invoice: data.invoice, draft_girn: data.draft_girn },
-      });
+      navigate(returnTo || '/invoices', { replace: true });
     } catch (err) {
       const status = err.response?.status;
       const message = err.response?.data?.error || 'Unable to confirm review.';
