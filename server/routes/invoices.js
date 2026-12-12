@@ -1,7 +1,6 @@
 const express = require('express');
 const multer = require('multer');
 const jwt = require('jsonwebtoken');
-const axios = require('axios');
 const {
   getInvoice,
   startInvoiceOCR,
@@ -22,12 +21,10 @@ const { fetchBankLedgersFromTally } = require('../services/tallyBankLedgers');
 const {
   fetchSupplierOutstandingFromTally,
 } = require('../services/tallyCustomerOutstanding');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
+const { readFileByUrl } = require('../lib/storage');
 
-const supabaseAdmin = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabaseAdmin = getDb();
 const {
   syncPurchaseVoucherOnGirnRegister,
 } = require('../services/girnTallyPurchaseSync');
@@ -406,15 +403,12 @@ router.post('/:id/retry-ocr', verifyEmployeeAuth, async (req, res) => {
       return res.status(400).json({ error: 'No source file on this invoice' });
     }
 
-    const fileRes = await axios.get(existing.file_url, {
-      responseType: 'arraybuffer',
-      timeout: 120000,
-      maxContentLength: Infinity,
-      maxBodyLength: Infinity,
-    });
-    const buffer = Buffer.from(fileRes.data);
+    const stored = await readFileByUrl(existing.file_url);
+    const buffer = stored.buffer;
     const contentType =
-      fileRes.headers['content-type'] ||
+      (stored.contentType && stored.contentType !== 'application/octet-stream'
+        ? stored.contentType
+        : null) ||
       (String(existing.import_filename || '').toLowerCase().endsWith('.pdf')
         ? 'application/pdf'
         : 'application/octet-stream');

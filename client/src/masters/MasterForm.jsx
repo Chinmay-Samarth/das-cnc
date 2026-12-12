@@ -14,6 +14,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Plus, X, Check } from 'lucide-react'
 import api from '../api/client'   // your existing axios instance
+import { mediaUrl } from '../utils/mediaUrl'
 import { PageHeader, AlertBanner, SkeletonForm, SlidingPillBar } from '../components/mes'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -148,8 +149,8 @@ function FileField({ field, value, onChange, disabled, existingUrl }) {
       {existingUrl && (
         <div className="mf-file-existing">
           {isImage
-            ? <img src={existingUrl} alt="attachment" className="mf-file-thumb" />
-            : <a href={existingUrl} target="_blank" rel="noreferrer" className="mf-file-link">
+            ? <img src={mediaUrl(existingUrl)} alt="attachment" className="mf-file-thumb" />
+            : <a href={mediaUrl(existingUrl)} target="_blank" rel="noreferrer" className="mf-file-link">
               <i className="ti ti-file" /> View existing file
             </a>
           }
@@ -199,7 +200,7 @@ function MultiFileField({ field, value = [], onChange, disabled, existingUrls = 
       {existingUrls.map((f, i) => (
         <div key={i} className="mf-multifile-item mf-existing">
           <i className="ti ti-file" />
-          <a href={f.url} target="_blank" rel="noreferrer">{f.name || 'File ' + (i + 1)}</a>
+          <a href={mediaUrl(f.url)} target="_blank" rel="noreferrer">{f.name || 'File ' + (i + 1)}</a>
           <span className="mf-badge">saved</span>
         </div>
       ))}

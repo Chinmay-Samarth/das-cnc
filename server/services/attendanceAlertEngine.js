@@ -3,14 +3,11 @@
  * Rules: missed punch-out (next day), low monthly attendance %, consecutive absences.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { isWorkforceEmployee } = require('../utils/accessLevel');
 const { ensureNotification } = require('./notificationStore');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const TZ = process.env.TIMEZONE || 'Asia/Kolkata';
 const PRESENT_STATUSES = new Set(['PRESENT', 'COMPLETED', 'LATE', 'HALF_DAY']);

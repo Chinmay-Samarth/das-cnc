@@ -8,14 +8,11 @@
  * Duration uses full calendar minutes (overnight outs stay correct).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { emitAttendanceUpdated } = require('../socket/emitter');
 const { isWorkforceEmployee } = require('../utils/accessLevel');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const LATE_GRACE_MINUTES = 10;
 const HALF_DAY_THRESHOLD_MINUTES = 240;

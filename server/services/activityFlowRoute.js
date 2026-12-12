@@ -12,11 +12,8 @@ const {
 let _supabase = null;
 function getSupabase() {
   if (_supabase) return _supabase;
-  const { createClient } = require('@supabase/supabase-js');
-  _supabase = createClient(
-    process.env.SUPABASE_URL,
-    process.env.SUPABASE_SERVICE_KEY
-  );
+  const { getDb } = require('../lib/db');
+  _supabase = getDb();
   return _supabase;
 }
 

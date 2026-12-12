@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, FileText, X } from 'lucide-react';
 import { ProgressBar } from '../components/mes';
@@ -112,21 +112,40 @@ export default function InvoiceUploadQueueStatus() {
   const location = useLocation();
   const { jobs, dismissJob, queueSummary } = useInvoiceUploadQueue();
   const [expanded, setExpanded] = useState(false);
+  const openedReviewRef = useRef(new Set());
+  const dismissedDoneRef = useRef(new Set());
 
   const bulkBatchParam =
     location.pathname.startsWith('/invoices/bulk-review')
       ? new URLSearchParams(location.search).get('batch')
       : '';
 
+  // Auto-accepted purchase invoices go straight to the normal table — clear them from the dock.
+  useEffect(() => {
+    jobs.forEach((job) => {
+      if (job.source !== 'invoices') return;
+      if (job.status !== 'done') return;
+      if (dismissedDoneRef.current.has(job.id)) return;
+      dismissedDoneRef.current.add(job.id);
+      dismissJob(job.id);
+    });
+  }, [jobs, dismissJob]);
+
+  // Progress-only while Quick board is open — never auto-hijack to the full editor.
+  // Single-file uploads still open the editor from AddInvoiceButton.
+  const onQuickBoard = location.pathname.startsWith('/invoices/bulk-review');
+
   const visibleJobs = useMemo(
     () =>
       jobs.filter((job) => {
+        if (job.source === 'invoices' && job.status === 'done') return false;
         if (isOnJobEditPath(location.pathname, location.search, job)) return false;
-        // Hide batch jobs while the bulk review window is open for that batch.
-        if (bulkBatchParam && job.batchId === bulkBatchParam) return false;
+        if (onQuickBoard && job.batchId && (!bulkBatchParam || job.batchId === bulkBatchParam)) {
+          return false;
+        }
         return true;
       }),
-    [jobs, location.pathname, location.search, bulkBatchParam]
+    [jobs, location.pathname, location.search, onQuickBoard, bulkBatchParam]
   );
 
   const queuedOnly = useMemo(
@@ -137,7 +156,13 @@ export default function InvoiceUploadQueueStatus() {
   if (!visibleJobs.length) return null;
 
   function openJob(job) {
-    // Multi-file batches open the fast bulk review window.
+    if (job.source === 'invoices' && job.status === 'done') {
+      navigate('/invoices');
+      dismissJob(job.id);
+      return;
+    }
+
+    // Multi-file batches open the Quick board instead of the full editor.
     if (job.source === 'invoices' && job.batchId) {
       const batchSize = jobs.filter(
         (j) => j.source === 'invoices' && j.batchId === job.batchId
@@ -149,8 +174,11 @@ export default function InvoiceUploadQueueStatus() {
     }
 
     if (job.editPath) {
+      if (job.status === 'needs_review') {
+        openedReviewRef.current.add(job.id);
+      }
       navigate(job.editPath);
-      if (job.status === 'done' || job.status === 'error') {
+      if (job.status === 'error') {
         dismissJob(job.id);
       }
       return;
@@ -226,7 +254,7 @@ export default function InvoiceUploadQueueStatus() {
                     )
                   }
                 >
-                  Bulk review
+                  Quick board
                 </button>
               );
             })()}

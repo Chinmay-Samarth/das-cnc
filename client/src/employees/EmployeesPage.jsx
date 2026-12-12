@@ -5,6 +5,7 @@ import api from '../api/client';
 import { ListPage, EmptyState, SlidingPillBar } from '../components/mes';
 import { appAlert, appConfirm } from '../components/dialog';
 import { sortBy, getVisiblePages } from '../utils/listHelpers';
+import { mediaUrl } from '../utils/mediaUrl';
 
 const PLACEHOLDER_AVATAR = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect fill="%23E5E7EB" width="100%25" height="100%25"/><text x="50%25" y="54%25" dominant-baseline="middle" text-anchor="middle" font-size="48" fill="%23717A83" font-family="system-ui, sans-serif">?</text></svg>';
 const RECORDS_PAGE_SIZE = 10;
@@ -239,7 +240,7 @@ export default function EmployeesPage() {
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                       <img
-                      src={employee.img_url || PLACEHOLDER_AVATAR}
+                      src={mediaUrl(employee.img_url) || PLACEHOLDER_AVATAR}
                       alt={employee.img_url ? `${employee.full_name} photo` : 'No photo available'}
                       style={{ width: '36px', height: '36px', objectFit: 'cover', borderRadius: '9999px', border: '1px solid #d1d5db', backgroundColor: '#e5e7eb' }}
                     />

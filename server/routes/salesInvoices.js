@@ -24,7 +24,7 @@ const {
 const { isTallyEnabled, tallyCompany, tallyUrl } = require('../services/tallyClient');
 const { fetchBankLedgersFromTally } = require('../services/tallyBankLedgers');
 const { fetchCustomerOutstandingFromTally } = require('../services/tallyCustomerOutstanding');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -33,10 +33,7 @@ const upload = multer({
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function verifyEmployeeAuth(req, res, next) {
   try {

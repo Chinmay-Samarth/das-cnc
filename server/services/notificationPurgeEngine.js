@@ -1,9 +1,6 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 /**
  * Purge old personal ledger rows (read/dismissed) and master notifications that

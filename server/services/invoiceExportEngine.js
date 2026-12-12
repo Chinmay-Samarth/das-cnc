@@ -4,12 +4,9 @@
  */
 
 const ExcelJS = require('exceljs');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -54,15 +51,25 @@ const LIST_SELECT_WITH_UPLOADER = `
 
 let listSelectCache = null;
 
+const LIST_SELECT_BASE_NO_IMPORT = LIST_SELECT_BASE.replace(
+  /\n\s*import_source,\n\s*import_filename,\n\s*import_error,/,
+  '\n'
+);
+
 async function resolveListSelect() {
   if (listSelectCache) return listSelectCache;
   try {
     const { invoicesSupportUploadedBy } = require('./invoiceOcrEngine');
-    listSelectCache = (await invoicesSupportUploadedBy())
-      ? LIST_SELECT_WITH_UPLOADER
-      : LIST_SELECT_BASE;
+    const withUploader = await invoicesSupportUploadedBy();
+    // Probe import columns (folder import migration).
+    const probe = await supabase.from('invoices').select('import_source').limit(1);
+    const withImport = !probe.error;
+    const base = withImport ? LIST_SELECT_BASE : LIST_SELECT_BASE_NO_IMPORT;
+    listSelectCache = withUploader
+      ? `${base.trim()},\n  uploaded_by\n`
+      : base;
   } catch {
-    listSelectCache = LIST_SELECT_BASE;
+    listSelectCache = LIST_SELECT_BASE_NO_IMPORT;
   }
   return listSelectCache;
 }

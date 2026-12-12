@@ -2,12 +2,9 @@
  * Regex-based mapping of purchase invoice line descriptions → raw-material records.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const MASTER_SLUG = 'raw-material';
 const FIELD_SLUGS = [

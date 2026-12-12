@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import api from '../api/client';
+import { mediaUrl } from '../utils/mediaUrl';
 import { useAuth } from '../auth/authContext';
 import { useSocket } from '../socket/socketContext';
 import { getCategoryConfig, requiresInspection } from './girnCategoryConfig';
@@ -169,7 +170,7 @@ function OverviewTab({ girn, onAction, actionLoading, canReview, inspectionProgr
                 {girn.invoice_number || 'Open invoice'}
               </button>
               {girn.invoice_file_url ? (
-                <a href={girn.invoice_file_url} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>
+                <a href={mediaUrl(girn.invoice_file_url)} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>
                   View scan
                 </a>
               ) : null}
@@ -657,7 +658,7 @@ function ItemInspectionPanel({ girnId, item, isPending, onSave, initialInspectio
                           </span>
                           {submitted ? (
                             saved ? (
-                              <a href={saved.file_url} target="_blank" rel="noopener noreferrer">
+                              <a href={mediaUrl(saved.file_url)} target="_blank" rel="noopener noreferrer">
                                 View file
                               </a>
                             ) : (

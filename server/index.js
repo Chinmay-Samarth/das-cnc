@@ -8,6 +8,7 @@ const helmet     = require('helmet');
 const rateLimit  = require('express-rate-limit');
 const { rateLimitKey } = require('./utils/rateLimitKey');
 const { markAbsentees } = require('./services/attendanceEngine');
+const { checkDb } = require('./lib/db');
 const {
   startBiometricPoller,
   runBiometricSyncTick,
@@ -64,6 +65,8 @@ const apiLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: rateLimitKey,
+  // A list page can load one stored image per row; file reads are already login-gated
+  skip: (req) => req.path.startsWith('/media/file/'),
   message: { error: 'Too many requests. Slow down and try again.' },
 });
 app.use('/api', apiLimiter);
@@ -101,8 +104,16 @@ app.use('/api/girn-approvals', require('./routes/girnApprovals'));
 app.use('/api/admin', require('./routes/adminDashboard'));
 // app.use('/api/machines',   require('./routes/machines'));    // next module
  
-// Health check
-app.get('/health', (req, res) => res.json({ status: 'ok', ts: new Date() }));
+// Health check (also reports database + PostgREST reachability)
+app.get('/health', async (req, res) => {
+  let db;
+  try {
+    db = await checkDb();
+  } catch (err) {
+    db = { mode: process.env.DB_MODE || 'supabase', ok: false, error: err.message };
+  }
+  res.status(db.ok ? 200 : 503).json({ status: db.ok ? 'ok' : 'degraded', ts: new Date(), db });
+});
 
 // Manual biometric sync trigger for debugging / on-demand catch-up
 app.post('/api/sync/biometric', async (req, res) => {
@@ -287,12 +298,14 @@ setTimeout(() => {
     .catch((err) => console.error('Initial sales invoice Tally unsynced alert evaluation failed:', err));
 }, 8000);
 const PORT = process.env.PORT || 3001;
+// Production behind IIS: HOST=127.0.0.1 so the API is not reachable from the network directly.
+const HOST = process.env.HOST || '0.0.0.0';
 const server = http.createServer(app);
 const io = initSocket(server);
 attachConnectionHandlers(io);
 
-server.listen(PORT, () => {
-  console.log(`DasCNC API running on port ${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`DasCNC API running on ${HOST}:${PORT} (DB_MODE=${process.env.DB_MODE || 'supabase'})`);
   console.log(
     `[tally] enabled=${isTallyEnabled()} company=${tallyCompany() || '(not set)'} url=${tallyUrl()}`
   );

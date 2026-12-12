@@ -1,5 +1,6 @@
 // components/ImageLightbox.jsx
 import { useEffect } from "react";
+import { mediaUrl } from "../../utils/mediaUrl";
 
 export default function ImageLightbox({ src, alt = "", onClose }) {
   useEffect(() => {
@@ -34,7 +35,7 @@ export default function ImageLightbox({ src, alt = "", onClose }) {
       </button>
 
       <img
-        src={src}
+        src={mediaUrl(src)}
         alt={alt}
         onClick={(e) => e.stopPropagation()} // don't close when clicking the image itself
         style={{

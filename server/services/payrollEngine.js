@@ -2,7 +2,7 @@
  * Monthly payroll runs: generate from attendance + paid leave, recompute with formula versions.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const ExcelJS = require('exceljs');
 const {
   INPUT_KEYS,
@@ -14,10 +14,7 @@ const {
   toNumber,
 } = require('./salaryFormulaEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const PRESENT_FAMILY = new Set(['PRESENT', 'COMPLETED', 'LATE', 'HALF_DAY']);
 const EDITABLE_INPUT_KEYS = [

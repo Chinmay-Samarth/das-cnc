@@ -1,11 +1,8 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { getMasterSchema, findField } = require('./girnItemResolver');
 const { getCategoryConfig } = require('../config/girnCategoryConfig');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 async function getMasterId(slug) {
   const { data, error } = await supabase

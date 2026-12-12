@@ -1,23 +1,59 @@
 const express = require('express');
 const axios = require('axios');
 const jwt = require('jsonwebtoken');
+const { localFilePath, parseLocalFileUrl, guessContentType } = require('../lib/storage');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 const router = express.Router();
 
+/** Bearer header, or `access_token` query for <img>/<iframe> src that cannot send headers. */
 function verifyEmployeeAuth(req, res, next) {
   try {
     const authHeader = req.headers.authorization || '';
-    if (!authHeader.startsWith('Bearer ')) {
+    const token = authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7)
+      : String(req.query.access_token || '');
+    if (!token) {
       return res.status(401).json({ error: 'Missing bearer token' });
     }
-    const token = authHeader.slice(7);
     req.user = jwt.verify(token, JWT_SECRET);
     next();
   } catch (err) {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
 }
+
+function sendLocalFile(res, local) {
+  let full;
+  try {
+    full = localFilePath(local.bucket, local.objectPath);
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+  res.setHeader('Content-Type', guessContentType(full));
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.sendFile(full, { dotfiles: 'allow', cacheControl: false, headers: { 'Cache-Control': 'private, max-age=300' } }, (err) => {
+    if (!err || res.headersSent) return;
+    res.removeHeader('Content-Disposition');
+    res.type('json');
+    if (err.code === 'ENOENT' || err.status === 404) {
+      return res.status(404).json({ error: 'File not found' });
+    }
+    console.error('Media file error:', err.message);
+    return res.status(500).json({ error: 'Unable to read file' });
+  });
+}
+
+/**
+ * Locally stored upload (DB_MODE=local), logged-in users only.
+ * GET /api/media/file/{bucket}/{path}
+ */
+router.get('/file/:bucket/*', verifyEmployeeAuth, (req, res) => {
+  const local = parseLocalFileUrl(req.originalUrl);
+  if (!local) return res.status(404).json({ error: 'File not found' });
+  return sendLocalFile(res, local);
+});
 
 function isAllowedStorageUrl(raw) {
   let parsed;
@@ -58,6 +94,8 @@ function guessContentTypeFromUrl(raw) {
  */
 router.get('/proxy', verifyEmployeeAuth, async (req, res) => {
   const url = String(req.query.url || '').trim();
+  const local = parseLocalFileUrl(url);
+  if (local) return sendLocalFile(res, local);
   if (!isAllowedStorageUrl(url)) {
     return res.status(400).json({ error: 'URL is not an allowed storage link' });
   }

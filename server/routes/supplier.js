@@ -1,15 +1,13 @@
 const express = require('express')
 const jwt = require('jsonwebtoken')
 const multer = require('multer')
-const {createClient} = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
+const { uploadFile } = require('../lib/storage');
 const path = require('path');
 const { isValidExpenseType } = require('../config/tallyLedgers');
 
 const router = express.Router();
-const supabase = createClient(
-    process.env.SUPABASE_URL,
-    process.env.SUPABASE_SERVICE_KEY
-)
+const supabase = getDb()
 
 const JWT_SECRET = process.env.JWT_SECRET || "change-me-in-inv"
 const upload = multer({storage: multer.memoryStorage(), limits:{fileSize : 5 * 1024 * 1024}})
@@ -80,25 +78,10 @@ async function uploadCertificatePhoto(supplierId, file) {
   const extension = path.extname(file.originalname).toLowerCase() || '.jpg';
   const filePath = `${supplierId}${extension}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .upload(filePath, file.buffer, {
-      contentType: file.mimetype,
-      upsert: true,
-    });
-
-  if (uploadError) {
-    throw uploadError;
-  }
-  const { data: publicUrlData, error: publicUrlError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .getPublicUrl(filePath);
-
-  if (publicUrlError) {
-    throw publicUrlError;
-  }
-
-  return publicUrlData?.publicUrl || null;
+  return uploadFile(STORAGE_BUCKET, filePath, file.buffer, {
+    contentType: file.mimetype,
+    upsert: true,
+  });
 }
 
 router.get('/',verifyEmployeeAuth, async(req,res)=>{

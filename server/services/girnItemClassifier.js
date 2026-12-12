@@ -1,4 +1,4 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const {
   GIRN_CATEGORIES,
   CLASSIFY_SLUGS,
@@ -8,10 +8,7 @@ const {
 
 const { lookupSupplierItemAlias } = require('./invoiceAliasEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function inferItemCode(description = '') {
   const trimmed = String(description || '').trim();

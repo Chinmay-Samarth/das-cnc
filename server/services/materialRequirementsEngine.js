@@ -2,14 +2,11 @@
  * Material requirements from active campaigns and on-hand stock lookups.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { getActiveBomVersionId } = require('./blanketPosEngine');
 const { loadBomEdges, enrichEdges } = require('./bomEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function toNumber(value) {
   const n = parseFloat(value);

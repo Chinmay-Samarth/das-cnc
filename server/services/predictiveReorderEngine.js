@@ -1,4 +1,4 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { ensureNotification } = require('./notificationStore');
 const {
   loadProcurementMetaForMaster,
@@ -11,10 +11,7 @@ const {
 } = require('./materialRequirementsEngine');
 const { listToolInstances } = require('./toolLifeEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const DEFAULTS = {
   rmSafetyBuffer: 2,

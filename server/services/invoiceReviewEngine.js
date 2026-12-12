@@ -1,19 +1,16 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { getCategoryConfig, categoryFromMasterSlug } = require('../config/girnCategoryConfig');
 const { classifyLineItems, inferItemCode } = require('./girnItemClassifier');
 const { lookupSupplierItemAlias, upsertSupplierItemAliases } = require('./invoiceAliasEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 /** Lazy require avoids circular dependency with invoiceOcrEngine. */
 function getInvoice(invoiceId) {
   return require('./invoiceOcrEngine').getInvoice(invoiceId);
 }
 
-const AUTO_ACCEPT_THRESHOLD = 0.95;
+const AUTO_ACCEPT_THRESHOLD = 0.97;
 
 function normalizeDescription(text) {
   return String(text || '')

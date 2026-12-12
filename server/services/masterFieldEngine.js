@@ -2,12 +2,9 @@
  * Bulk read numeric master record fields (ROL, MOQ) from dynamic master EAV.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const PROCUREMENT_FIELDS = {
   'raw-material': {

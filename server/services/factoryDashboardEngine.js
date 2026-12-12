@@ -2,7 +2,7 @@
  * Admin factory dashboard — one payload for the home command center.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { isAdminJob } = require('../utils/accessLevel');
 const { listCards } = require('./productionCardEngine');
 const { listSchedules } = require('./blanketPosEngine');
@@ -10,10 +10,7 @@ const { listReadyForDispatch } = require('./lotTravelerEngine');
 const { listShortfallRequests } = require('./dispatchShortfallEngine');
 const { listGirnsForApproval } = require('./girnApprovalEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const TZ = process.env.TIMEZONE || 'Asia/Kolkata';
 const TOP_N = 6;

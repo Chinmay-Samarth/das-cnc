@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
 const BCRYPT_ROUNDS = 12;
 const MIN_PASSWORD_LENGTH = 8;
@@ -9,7 +9,7 @@ const DEFAULT_EMPLOYEE_PASSWORD = 'welcome*1*';
 let supabase;
 function getSupabase() {
   if (!supabase) {
-    supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+    supabase = getDb();
   }
   return supabase;
 }

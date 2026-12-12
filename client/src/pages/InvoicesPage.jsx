@@ -1,101 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Download, Receipt, RefreshCw, Trash2, X } from 'lucide-react';
+import { Download, LayoutList, Receipt, RefreshCw, Trash2, X } from 'lucide-react';
 import AddInvoiceButton from '../components/Invoices/AddInvoiceButton';
 import { useInvoiceUploadQueue } from '../invoices/InvoiceUploadQueueContext';
 import api from '../api/client';
 import { formatDisplayDate, formatDisplayDateTime, toISODateString } from '../utils/dateFormat';
 import { PageHeader, EmptyState, StatusBadge, AlertBanner, SkeletonList } from '../components/mes';
 import { appAlert, appConfirm } from '../components/dialog';
-import { useAuth } from '../auth/authContext';
-import PurchaseOrdersTab from '../procurement/PurchaseOrdersTab';
-import FormSearchSelect from '../components/shared/FormSearchSelect';
 import TableColumnPicker from '../components/shared/TableColumnPicker';
 import useTableColumns from '../components/shared/useTableColumns';
 import { sortBy } from '../utils/listHelpers';
-
-const INVOICE_STATUS_FILTER_KEY = 'das-cnc-purchase-invoice-status';
-
-const STATUS_OPTIONS = [
-  { value: 'needs_review', label: 'Needs review' },
-  { value: 'due', label: 'Due' },
-  { value: 'girn_due', label: 'GIRN due' },
-  { value: 'tally_unsynced', label: 'Not Tally synced' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'extracting', label: 'Extracting' },
-  { value: 'saving', label: 'Saving' },
-  { value: 'error', label: 'Error' },
-];
-
-function todayYmdIst() {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-}
-
-function invoiceDisplayStatus(invoice) {
-  const raw = invoice?.status || 'pending';
-  if (raw === 'cancelled' || invoice?.review_status === 'superseded') return 'cancelled';
-  if (raw === 'needs_review' || invoice?.review_status === 'needs_review') return 'needs_review';
-  if (raw === 'paid') return 'paid';
-  if (raw === 'extracting' || raw === 'saving' || raw === 'error') return raw;
-  const due = invoice?.due_date ? String(invoice.due_date).slice(0, 10) : '';
-  if (due && due < todayYmdIst()) return 'overdue';
-  return 'due';
-}
-
-function isConfirmedApInvoice(invoice) {
-  const status = invoiceDisplayStatus(invoice);
-  return status === 'due' || status === 'overdue' || status === 'paid';
-}
-
-function isGirnDue(invoice) {
-  return isConfirmedApInvoice(invoice) && !invoice?.has_girn;
-}
-
-function isTallyUnsynced(invoice) {
-  if (!isConfirmedApInvoice(invoice)) return false;
-  return invoice?.tally_sync_status !== 'synced';
-}
-
-function matchesStatusFilter(invoice, statusFilter) {
-  if (!statusFilter || statusFilter === 'all') return true;
-  if (statusFilter === 'girn_due') return isGirnDue(invoice);
-  if (statusFilter === 'tally_unsynced') return isTallyUnsynced(invoice);
-  return invoiceDisplayStatus(invoice) === statusFilter;
-}
-
-function statusLabel(status) {
-  if (status === 'needs_review') return 'NEEDS REVIEW';
-  if (status === 'cancelled') return 'CANCELLED';
-  if (status === 'due') return 'DUE';
-  if (status === 'paid') return 'PAID';
-  if (status === 'overdue') return 'OVERDUE';
-  if (status === 'girn_due') return 'GIRN DUE';
-  if (status === 'tally_unsynced') return 'NOT TALLY SYNCED';
-  return String(status || 'DUE').replace(/_/g, ' ').toUpperCase();
-}
-
-/** Single badge for the list: prefer actionable statuses over plain due/paid. */
-function invoicePrimaryBadge(invoice) {
-  const displayStatus = invoiceDisplayStatus(invoice);
-  if (displayStatus === 'needs_review') {
-    return { status: displayStatus, tone: statusTone(displayStatus), label: statusLabel(displayStatus) };
-  }
-  if (displayStatus === 'error' || displayStatus === 'extracting' || displayStatus === 'saving') {
-    return { status: displayStatus, tone: statusTone(displayStatus), label: statusLabel(displayStatus) };
-  }
-  if (isGirnDue(invoice)) {
-    return { status: 'girn_due', tone: 'ready', label: 'GIRN DUE' };
-  }
-  if (isTallyUnsynced(invoice)) {
-    return {
-      status: 'tally_unsynced',
-      tone: 'on_hold',
-      label: `TALLY ${String(invoice.tally_sync_status || 'pending').toUpperCase()}`,
-    };
-  }
-  return { status: displayStatus, tone: statusTone(displayStatus), label: statusLabel(displayStatus) };
-}
+import {
+  INBOX_CHIPS,
+  REGISTER_CHIPS,
+  WORKSPACE_KEY,
+  INBOX_CHIP_KEY,
+  REGISTER_CHIP_KEY,
+  invoiceDisplayStatus,
+  invoiceImportSource,
+  isInboxInvoice,
+  isConfirmedApInvoice,
+  isGirnDue,
+  isTallyUnsynced,
+  matchesInboxChip,
+  matchesRegisterChip,
+  registerPaymentBadge,
+  statusLabel,
+  statusTone,
+} from '../invoices/invoiceWorkspace';
 
 const fmt = (val) =>
   isNaN(Number(val)) || val == null
@@ -104,16 +36,17 @@ const fmt = (val) =>
 
 function untaxedLineTotal(invoice) {
   const lines = Array.isArray(invoice?.line_items) ? invoice.line_items : [];
-  return Math.round(
-    lines.reduce((sum, line) => {
-      if (line?.taxable !== false) return sum;
-      const total = Number(line?.total);
-      return sum + (Number.isFinite(total) ? total : 0);
-    }, 0) * 100
-  ) / 100;
+  return (
+    Math.round(
+      lines.reduce((sum, line) => {
+        if (line?.taxable !== false) return sum;
+        const total = Number(line?.total);
+        return sum + (Number.isFinite(total) ? total : 0);
+      }, 0) * 100
+    ) / 100
+  );
 }
 
-/** Prefer taxable + no-tax lines + tax + round_off when stored total drifted. */
 function invoiceDisplayTotal(invoice) {
   const base = Number(invoice?.base_amount);
   const tax = Number(invoice?.tax_amount);
@@ -136,17 +69,61 @@ function currentMonthRange() {
   };
 }
 
-function statusTone(status) {
-  if (status === 'needs_review') return 'running';
-  if (status === 'cancelled') return 'pending';
-  if (status === 'paid') return 'completed';
-  if (status === 'overdue' || status === 'error') return 'overdue';
-  if (status === 'extracting' || status === 'saving') return 'running';
-  if (status === 'due' || status === 'pending') return 'pending';
-  return status || 'pending';
+function readStorage(key, fallback = '') {
+  try {
+    return sessionStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    if (value) sessionStorage.setItem(key, value);
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+function SourceLabel({ invoice }) {
+  const source = invoiceImportSource(invoice);
+  if (source === 'folder') return <span className="invoice-source-chip">Folder</span>;
+  if (source === 'upload') return <span className="invoice-source-chip">Upload</span>;
+  return <span className="muted">—</span>;
+}
+
+function RegisterStatusCell({ invoice }) {
+  const badge = registerPaymentBadge(invoice);
+  return (
+    <div className="invoice-status-stack">
+      <StatusBadge status={badge.tone}>{badge.label}</StatusBadge>
+      <div className="invoice-status-tags">
+        {isGirnDue(invoice) ? <span className="invoice-soft-tag">GIRN due</span> : null}
+        {isTallyUnsynced(invoice) ? (
+          <span className="invoice-soft-tag is-muted">
+            Tally {String(invoice.tally_sync_status || 'pending').replace(/_/g, ' ')}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function InboxStatusCell({ invoice }) {
+  const status = invoiceDisplayStatus(invoice);
+  return <StatusBadge status={statusTone(status)}>{statusLabel(status)}</StatusBadge>;
 }
 
 const INVOICE_COLUMNS = [
+  {
+    id: 'import_source',
+    label: 'Source',
+    section: 'Invoice',
+    default: true,
+    getValue: (row) => invoiceImportSource(row) || '',
+    render: (row) => <SourceLabel invoice={row} />,
+  },
   {
     id: 'supplier_name',
     label: 'Vendor',
@@ -232,14 +209,16 @@ const INVOICE_COLUMNS = [
     label: 'Taxable amount',
     section: 'Amounts',
     getValue: (row) => row.base_amount ?? '',
-    render: (row) => (row.base_amount == null || row.base_amount === '' ? '—' : `₹${fmt(row.base_amount)}`),
+    render: (row) =>
+      row.base_amount == null || row.base_amount === '' ? '—' : `₹${fmt(row.base_amount)}`,
   },
   {
     id: 'tax_amount',
     label: 'Tax',
     section: 'Amounts',
     getValue: (row) => row.tax_amount ?? '',
-    render: (row) => (row.tax_amount == null || row.tax_amount === '' ? '—' : `₹${fmt(row.tax_amount)}`),
+    render: (row) =>
+      row.tax_amount == null || row.tax_amount === '' ? '—' : `₹${fmt(row.tax_amount)}`,
   },
   {
     id: 'due_date',
@@ -283,11 +262,13 @@ const INVOICE_COLUMNS = [
     label: 'Status',
     section: 'Status',
     default: true,
-    getValue: (row) => invoicePrimaryBadge(row).label,
-    render: (row) => {
-      const badge = invoicePrimaryBadge(row);
-      return <StatusBadge status={badge.tone}>{badge.label}</StatusBadge>;
-    },
+    getValue: (row) => invoiceDisplayStatus(row),
+    render: (row) =>
+      isConfirmedApInvoice(row) ? (
+        <RegisterStatusCell invoice={row} />
+      ) : (
+        <InboxStatusCell invoice={row} />
+      ),
   },
   {
     id: 'tally_sync_status',
@@ -296,7 +277,7 @@ const INVOICE_COLUMNS = [
     getValue: (row) => row.tally_sync_status || '',
     render: (row) => {
       const status = String(row.tally_sync_status || '').trim();
-      return status ? status.replace(/_/g, ' ').toUpperCase() : '—';
+      return status ? status.replace(/_/g, ' ') : '—';
     },
   },
 ];
@@ -317,24 +298,20 @@ async function readExportError(err) {
 export default function InvoicesPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAdmin } = useAuth();
   const { recentlyAddedIds, recentAddedMap, unmarkInvoiceAdded } = useInvoiceUploadQueue();
   const justAddedId = location.state?.justAddedId ? String(location.state.justAddedId) : '';
   const highlightRowRef = useRef(null);
   const handledJustAddedRef = useRef('');
-  const [pageTab, setPageTab] = useState('invoices');
   const monthRange = useMemo(() => currentMonthRange(), []);
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState(() => {
-    try {
-      return sessionStorage.getItem(INVOICE_STATUS_FILTER_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [workspace, setWorkspace] = useState(() => readStorage(WORKSPACE_KEY, ''));
+  const [inboxChip, setInboxChip] = useState(() => readStorage(INBOX_CHIP_KEY, 'all'));
+  const [registerChip, setRegisterChip] = useState(() =>
+    readStorage(REGISTER_CHIP_KEY, 'all')
+  );
   const [sortKey, setSortKey] = useState('invoice_date');
   const [sortAsc, setSortAsc] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -348,14 +325,12 @@ export default function InvoicesPage() {
     INVOICE_COLUMNS
   );
 
-  useEffect(() => {
-    try {
-      if (statusFilter) sessionStorage.setItem(INVOICE_STATUS_FILTER_KEY, statusFilter);
-      else sessionStorage.removeItem(INVOICE_STATUS_FILTER_KEY);
-    } catch {
-      /* ignore private-mode storage failures */
-    }
-  }, [statusFilter]);
+  useEffect(() => writeStorage(WORKSPACE_KEY, workspace), [workspace]);
+  useEffect(() => writeStorage(INBOX_CHIP_KEY, inboxChip === 'all' ? '' : inboxChip), [inboxChip]);
+  useEffect(
+    () => writeStorage(REGISTER_CHIP_KEY, registerChip === 'all' ? '' : registerChip),
+    [registerChip]
+  );
 
   const exportDateError = useMemo(() => {
     if (!exportOpen) return '';
@@ -383,33 +358,75 @@ export default function InvoicesPage() {
     loadInvoices();
   }, [loadInvoices]);
 
+  const inboxInvoices = useMemo(
+    () => invoices.filter((inv) => isInboxInvoice(inv)),
+    [invoices]
+  );
+  const registerInvoices = useMemo(
+    () => invoices.filter((inv) => isConfirmedApInvoice(inv)),
+    [invoices]
+  );
+
+  const inboxCount = inboxInvoices.length;
+  const activeWorkspace =
+    workspace === 'inbox' || workspace === 'register'
+      ? workspace
+      : inboxCount > 0
+        ? 'inbox'
+        : 'register';
+
+  const inboxChipCounts = useMemo(() => {
+    const counts = { all: inboxInvoices.length };
+    INBOX_CHIPS.forEach((chip) => {
+      if (chip.id === 'all') return;
+      counts[chip.id] = inboxInvoices.filter((inv) => matchesInboxChip(inv, chip.id)).length;
+    });
+    return counts;
+  }, [inboxInvoices]);
+
+  const registerChipCounts = useMemo(() => {
+    const counts = { all: registerInvoices.length };
+    REGISTER_CHIPS.forEach((chip) => {
+      if (chip.id === 'all') return;
+      counts[chip.id] = registerInvoices.filter((inv) =>
+        matchesRegisterChip(inv, chip.id)
+      ).length;
+    });
+    return counts;
+  }, [registerInvoices]);
+
   const recentAddedSet = useMemo(
     () => new Set(recentlyAddedIds.map(String)),
     [recentlyAddedIds]
   );
 
-  // If a status filter would hide the invoice just confirmed, clear it once so the row is visible.
   useEffect(() => {
     if (!justAddedId || !invoices.length) return;
     if (handledJustAddedRef.current === justAddedId) return;
     const target = invoices.find((inv) => String(inv.id) === justAddedId);
     if (!target) return;
     handledJustAddedRef.current = justAddedId;
-    if (statusFilter && !matchesStatusFilter(target, statusFilter)) {
-      setStatusFilter('');
+    if (isInboxInvoice(target)) {
+      setWorkspace('inbox');
+      setInboxChip('all');
+    } else {
+      setWorkspace('register');
+      setRegisterChip('all');
     }
-  }, [justAddedId, invoices, statusFilter]);
+  }, [justAddedId, invoices]);
 
   const filteredInvoices = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const matches = invoices.filter((invoice) => {
-      const displayStatus = invoiceDisplayStatus(invoice);
-      // Hide superseded OCR drafts from the default list
-      if (displayStatus === 'cancelled' && statusFilter !== 'cancelled') return false;
-      if (!matchesStatusFilter(invoice, statusFilter)) return false;
+    const pool = activeWorkspace === 'inbox' ? inboxInvoices : registerInvoices;
+    const chip = activeWorkspace === 'inbox' ? inboxChip : registerChip;
+    const matches = pool.filter((invoice) => {
+      if (activeWorkspace === 'inbox' && !matchesInboxChip(invoice, chip)) return false;
+      if (activeWorkspace === 'register' && !matchesRegisterChip(invoice, chip)) return false;
       if (!query) return true;
       return INVOICE_COLUMNS.some((column) =>
-        String(column.getValue(invoice) ?? '').toLowerCase().includes(query)
+        String(column.getValue(invoice) ?? '')
+          .toLowerCase()
+          .includes(query)
       );
     });
 
@@ -431,7 +448,18 @@ export default function InvoicesPage() {
         Number(recentAddedMap[String(b.id)] || 0) - Number(recentAddedMap[String(a.id)] || 0)
     );
     return [...pinned, ...rest];
-  }, [invoices, search, statusFilter, sortKey, sortAsc, recentAddedSet, recentAddedMap]);
+  }, [
+    activeWorkspace,
+    inboxInvoices,
+    registerInvoices,
+    inboxChip,
+    registerChip,
+    search,
+    sortKey,
+    sortAsc,
+    recentAddedSet,
+    recentAddedMap,
+  ]);
 
   useEffect(() => {
     if (!recentAddedSet.size || !highlightRowRef.current) return;
@@ -439,29 +467,29 @@ export default function InvoicesPage() {
   }, [recentAddedSet, filteredInvoices.length]);
 
   const unsyncedCount = useMemo(
-    () => invoices.filter((invoice) => isTallyUnsynced(invoice)).length,
-    [invoices]
+    () => registerInvoices.filter((invoice) => isTallyUnsynced(invoice)).length,
+    [registerInvoices]
   );
 
+  const needsReviewCount = inboxChipCounts.needs_review || 0;
+
   const handleSort = (key) => {
-    if (sortKey === key) {
-      setSortAsc((current) => !current);
-    } else {
+    if (sortKey === key) setSortAsc((current) => !current);
+    else {
       setSortKey(key);
       setSortAsc(true);
     }
   };
 
-  const sortMark = (key) =>
-    sortKey === key ? (sortAsc ? ' ▲' : ' ▼') : '';
+  const sortMark = (key) => (sortKey === key ? (sortAsc ? ' ▲' : ' ▼') : '');
 
   function openInvoice(item) {
     const displayStatus = invoiceDisplayStatus(item);
     if (displayStatus === 'needs_review' || displayStatus === 'error') {
-      navigate(`/invoices/${item.id}/review`);
+      navigate(`/invoices/bulk-review?focus=${encodeURIComponent(item.id)}`);
       return;
     }
-    if (statusFilter === 'girn_due' && isGirnDue(item)) {
+    if (activeWorkspace === 'register' && registerChip === 'girn_due' && isGirnDue(item)) {
       navigate(`/girn/create?invoice_id=${encodeURIComponent(item.id)}&reviewed=1`);
       return;
     }
@@ -472,7 +500,7 @@ export default function InvoicesPage() {
     event.stopPropagation();
     const ok = await appConfirm({
       title: 'Delete invoice draft?',
-      message: `Delete ${item.invoice_number || 'this'} unscanned / needs-review invoice? This cannot be undone.`,
+      message: `Delete ${item.invoice_number || 'this'} needs-review invoice? This cannot be undone.`,
       tone: 'danger',
       confirmLabel: 'Delete',
       cancelLabel: 'Keep',
@@ -590,58 +618,126 @@ export default function InvoicesPage() {
     }
   }
 
-  const emptyTitle = search.trim() || statusFilter
-    ? 'No matching invoices'
-    : 'No invoices yet';
-  const emptyDescription = search.trim() || statusFilter
-    ? 'Try a different search or status filter.'
-    : 'Upload a vendor invoice to start the accounts-payable list.';
+  const chips = activeWorkspace === 'inbox' ? INBOX_CHIPS : REGISTER_CHIPS;
+  const activeChip = activeWorkspace === 'inbox' ? inboxChip : registerChip;
+  const chipCounts = activeWorkspace === 'inbox' ? inboxChipCounts : registerChipCounts;
+
+  const emptyTitle =
+    search.trim() || activeChip !== 'all'
+      ? 'No matching invoices'
+      : activeWorkspace === 'inbox'
+        ? 'Inbox is clear'
+        : 'No invoices in register';
+  const emptyDescription =
+    search.trim() || activeChip !== 'all'
+      ? 'Try a different search or filter.'
+      : activeWorkspace === 'inbox'
+        ? 'Upload vendor invoices or wait for folder import — drafts appear here.'
+        : 'Confirmed purchase invoices will show up here.';
 
   return (
-    <main className="mes-shell invoice-list-page">
-      {pageTab === 'purchase-orders' && isAdmin() ? (
-        <PurchaseOrdersTab />
-      ) : (
-        <>
+    <main className="mes-shell invoice-list-page invoice-workspace-page">
       <PageHeader
         eyebrow="Accounts payable"
-        title="Purchase Invoices"
-        subtitle={`${filteredInvoices.length} invoice${filteredInvoices.length === 1 ? '' : 's'}`}
+        title="Purchase invoices"
+        subtitle={
+          activeWorkspace === 'inbox'
+            ? `${filteredInvoices.length} in inbox`
+            : `${filteredInvoices.length} in register`
+        }
         actions={
           <>
-            <button
-              type="button"
-              className="mes-btn mes-btn-secondary"
-              onClick={handleSyncAllTally}
-              disabled={syncingAll || unsyncedCount === 0}
-              title={
-                unsyncedCount === 0
-                  ? 'All confirmed invoices are already synced'
-                  : `Sync ${unsyncedCount} unsynced invoice${unsyncedCount === 1 ? '' : 's'} to Tally`
-              }
-            >
-              <RefreshCw size={15} />
-              {syncingAll
-                ? 'Syncing…'
-                : unsyncedCount > 0
-                  ? `Sync all (${unsyncedCount})`
-                  : 'Sync all'}
-            </button>
-            <button
-              type="button"
-              className={`mes-btn ${exportOpen ? 'primary-button' : 'mes-btn-secondary'}`}
-              onClick={toggleExportPanel}
-              aria-expanded={exportOpen}
-            >
-              <Download size={15} />
-              Export to XLS
-            </button>
+            {activeWorkspace === 'register' ? (
+              <>
+                <button
+                  type="button"
+                  className="mes-btn mes-btn-secondary"
+                  onClick={handleSyncAllTally}
+                  disabled={syncingAll || unsyncedCount === 0}
+                >
+                  <RefreshCw size={15} />
+                  {syncingAll
+                    ? 'Syncing…'
+                    : unsyncedCount > 0
+                      ? `Sync all (${unsyncedCount})`
+                      : 'Sync all'}
+                </button>
+                <button
+                  type="button"
+                  className={`mes-btn ${exportOpen ? 'primary-button' : 'mes-btn-secondary'}`}
+                  onClick={toggleExportPanel}
+                  aria-expanded={exportOpen}
+                >
+                  <Download size={15} />
+                  Export
+                </button>
+              </>
+            ) : null}
+            {needsReviewCount > 0 ? (
+              <button
+                type="button"
+                className="mes-btn mes-btn-secondary"
+                onClick={() => navigate('/invoices/bulk-review')}
+              >
+                <LayoutList size={15} />
+                Review {needsReviewCount}
+              </button>
+            ) : null}
             <AddInvoiceButton onUploaded={loadInvoices} />
           </>
         }
       />
 
-      {exportOpen ? (
+      <div className="invoice-workspace-tabs" role="tablist" aria-label="Purchase invoice workspace">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeWorkspace === 'inbox'}
+          className={`invoice-workspace-tab${activeWorkspace === 'inbox' ? ' is-active' : ''}`}
+          onClick={() => setWorkspace('inbox')}
+        >
+          Inbox
+          {inboxCount ? <span className="invoice-workspace-tab-count">{inboxCount}</span> : null}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeWorkspace === 'register'}
+          className={`invoice-workspace-tab${activeWorkspace === 'register' ? ' is-active' : ''}`}
+          onClick={() => setWorkspace('register')}
+        >
+          Register
+          {registerInvoices.length ? (
+            <span className="invoice-workspace-tab-count">{registerInvoices.length}</span>
+          ) : null}
+        </button>
+      </div>
+
+      <div className="invoice-workspace-chips" role="tablist" aria-label="Filter">
+        {chips.map((chip) => {
+          const count = chipCounts[chip.id] ?? 0;
+          const selected = activeChip === chip.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              className={`invoice-workspace-chip${selected ? ' is-active' : ''}`}
+              onClick={() =>
+                activeWorkspace === 'inbox'
+                  ? setInboxChip(chip.id)
+                  : setRegisterChip(chip.id)
+              }
+            >
+              {chip.label}
+              <span className="invoice-workspace-chip-count">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {exportOpen && activeWorkspace === 'register' ? (
         <section className="mes-card mes-export-panel" aria-label="Excel export date range">
           <div className="mes-export-panel-copy">
             <p className="mes-eyebrow">Excel export</p>
@@ -706,16 +802,6 @@ export default function InvoicesPage() {
             aria-label="Search invoices"
           />
         </label>
-        <label className={statusFilter ? 'invoice-status-filter is-active' : 'invoice-status-filter'}>
-          Status
-          <FormSearchSelect
-            value={statusFilter}
-            onChange={(value) => setStatusFilter(value || '')}
-            options={STATUS_OPTIONS}
-            placeholder="All statuses"
-            emptyMessage="No statuses"
-          />
-        </label>
         <label className="invoice-columns-field">
           <span className="invoice-columns-spacer" aria-hidden="true">
             Columns
@@ -729,21 +815,15 @@ export default function InvoicesPage() {
         </label>
       </div>
 
-      
-
       {error ? <AlertBanner title="Unable to load invoices">{error}</AlertBanner> : null}
       {loading ? <SkeletonList embedded showHeader={false} showFilters={false} /> : null}
 
       {!loading && !filteredInvoices.length ? (
-        <EmptyState
-          icon={Receipt}
-          title={emptyTitle}
-          description={emptyDescription}
-        />
+        <EmptyState icon={Receipt} title={emptyTitle} description={emptyDescription} />
       ) : null}
 
       {!loading && filteredInvoices.length ? (
-        <section className="mes-card" style={{ padding: 0, overflow: 'hidden' }}>
+        <section className="invoice-workspace-table-card">
           <div className="app-table-wrap">
             <table className="app-table">
               <thead>
@@ -759,69 +839,71 @@ export default function InvoicesPage() {
                       <span className="sort-indicator">{sortMark(column.id)}</span>
                     </th>
                   ))}
-                  <th style={{ width: 88 }}>Actions</th>
+                  {activeWorkspace === 'inbox' ? <th style={{ width: 88 }}>Actions</th> : null}
                 </tr>
               </thead>
               <tbody>
                 {(() => {
                   let assignedFirstHighlightRef = false;
                   return filteredInvoices.map((item, index) => {
-                  const displayStatus = invoiceDisplayStatus(item);
-                  const canDeleteDraft =
-                    displayStatus === 'needs_review' || displayStatus === 'error';
-                  const isNewlyAdded = recentAddedSet.has(String(item.id));
-                  const attachRef = isNewlyAdded && !assignedFirstHighlightRef;
-                  if (attachRef) assignedFirstHighlightRef = true;
-                  return (
-                  <tr
-                    key={item.id}
-                    ref={attachRef ? highlightRowRef : undefined}
-                    className={isNewlyAdded ? 'is-punch-highlight' : undefined}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openInvoice(item)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        openInvoice(item);
-                      }
-                    }}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <td className="col-sno">{index + 1}</td>
-                    {visibleColumns.map((column) => (
-                      <td key={column.id}>
-                        {column.render ? column.render(item) : column.getValue(item) || '—'}
-                      </td>
-                    ))}
-                    <td onClick={(event) => event.stopPropagation()}>
-                      {canDeleteDraft ? (
-                        <button
-                          type="button"
-                          className="mes-btn mes-btn-secondary"
-                          style={{ padding: '4px 8px' }}
-                          title="Delete draft"
-                          disabled={deletingId === item.id}
-                          onClick={(event) => handleDeleteNeedsReview(item, event)}
-                        >
-                          <Trash2 size={14} />
-                          {deletingId === item.id ? '…' : 'Delete'}
-                        </button>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                  );
-                });
+                    const displayStatus = invoiceDisplayStatus(item);
+                    const canDeleteDraft =
+                      displayStatus === 'needs_review' || displayStatus === 'error';
+                    const isNewlyAdded = recentAddedSet.has(String(item.id));
+                    const attachRef = isNewlyAdded && !assignedFirstHighlightRef;
+                    if (attachRef) assignedFirstHighlightRef = true;
+                    return (
+                      <tr
+                        key={item.id}
+                        ref={attachRef ? highlightRowRef : undefined}
+                        className={isNewlyAdded ? 'is-punch-highlight' : undefined}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openInvoice(item)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            openInvoice(item);
+                          }
+                        }}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <td className="col-sno">{index + 1}</td>
+                        {visibleColumns.map((column) => (
+                          <td key={column.id}>
+                            {column.render
+                              ? column.render(item)
+                              : column.getValue(item) || '—'}
+                          </td>
+                        ))}
+                        {activeWorkspace === 'inbox' ? (
+                          <td onClick={(event) => event.stopPropagation()}>
+                            {canDeleteDraft ? (
+                              <button
+                                type="button"
+                                className="mes-btn mes-btn-secondary"
+                                style={{ padding: '4px 8px' }}
+                                title="Delete draft"
+                                disabled={deletingId === item.id}
+                                onClick={(event) => handleDeleteNeedsReview(item, event)}
+                              >
+                                <Trash2 size={14} />
+                                {deletingId === item.id ? '…' : 'Delete'}
+                              </button>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                        ) : null}
+                      </tr>
+                    );
+                  });
                 })()}
               </tbody>
             </table>
           </div>
         </section>
       ) : null}
-        </>
-      )}
     </main>
   );
 }

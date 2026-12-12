@@ -3,12 +3,9 @@
  * apply to employees.shift_id on Monday (Night vs Men-Morning).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const NIGHT_SHIFT_NAME = 'Night';
 const DEFAULT_DAY_SHIFT_NAME = 'Men-Morning';

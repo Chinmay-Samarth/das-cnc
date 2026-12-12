@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client';
 import ImageLightbox from '../components/shared/ImageLightBox';
+import { mediaUrl } from '../utils/mediaUrl';
 import { Banknote, Pencil } from 'lucide-react';
 import { formatDisplayDate } from '../utils/dateFormat';
 import {
@@ -468,7 +469,7 @@ export default function SupplierDetailsPage() {
                         {isPdf ? (
                           <div className="">
                             <a
-                            href={supplier.iso_certificate_url}
+                            href={mediaUrl(supplier.iso_certificate_url)}
                               target="_blank"
                               rel="noopener noreferrer"
                               style={{ textDecoration: 'none' }}
@@ -497,7 +498,7 @@ export default function SupplierDetailsPage() {
                         ) : (
                           <>
                           <img
-                          src={supplier.iso_certificate_url || ''}
+                          src={mediaUrl(supplier.iso_certificate_url) || ''}
                           alt={supplier.iso_certificate_url ? `${supplier.name} iso certificate` : 'No photo available'}
                           style={{ width: '160px', height: '160px', objectFit: 'cover', borderRadius: '12px', border: '1px solid #d1d5db', backgroundColor: '#e5e7eb',cursor: "pointer" }}
                           onClick={()=>{setLightBox({ src: supplier.iso_certificate_url, alt: supplier.name })}}
@@ -813,7 +814,7 @@ export default function SupplierDetailsPage() {
             {supplier.iso_certificate_url ? (
               <div className="form-span-2" style={{ marginBottom: 8 }}>
                 <p className="employee-detail-label">Current ISO certificate</p>
-                <a href={supplier.iso_certificate_url} target="_blank" rel="noreferrer" style={{ color: '#1d4ed8', fontWeight: 700 }}>
+                <a href={mediaUrl(supplier.iso_certificate_url)} target="_blank" rel="noreferrer" style={{ color: '#1d4ed8', fontWeight: 700 }}>
                   Open certificate
                 </a>
               </div>

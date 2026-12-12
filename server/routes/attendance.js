@@ -7,7 +7,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const TZ = process.env.TIMEZONE || 'Asia/Kolkata';
 const IST_OFFSET = '+05:30';
 
@@ -20,10 +20,7 @@ const { recheckInOutPunchData } = require('../services/biometricSync');
 const { emitAttendanceUpdated } = require('../socket/emitter');
 const { isAdminJob, isWorkforceEmployee, computeAccessLevel } = require('../utils/accessLevel');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 
 // TO IST FUNCTION 

@@ -2,7 +2,7 @@
  * Shared GIRN approval (manual review + auto after inspection pass).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { applyStockForGirn, rollbackStock } = require('./girnStockEngine');
 const { validateGirnInspection } = require('./girnInspectionEngine');
 const { assignLotToGirnItem } = require('./componentLotEngine');
@@ -13,10 +13,7 @@ const {
 } = require('./girnApprovalEngine');
 const { emitGirnUpdated, emitInventoryUpdated } = require('../socket/emitter');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 async function postGirnApprovedHooks(girnId) {
   const { rollupReceivedQtyFromGirn } = require('./purchaseOrderEngine');

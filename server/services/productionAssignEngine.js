@@ -1,4 +1,4 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { SCHEDULABLE_TYPES } = require('../config/activityFlowTypes');
 const {
   resolveFirstSchedulableNode,
@@ -6,10 +6,7 @@ const {
   loadFlowGraph,
 } = require('./activityFlowRoute');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const PRESENT_STATUSES = new Set(['PRESENT', 'LATE', 'COMPLETED']);
 const OPEN_STATUSES = ['READY', 'RUNNING', 'OVERDUE'];

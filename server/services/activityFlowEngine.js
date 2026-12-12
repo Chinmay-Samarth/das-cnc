@@ -1,4 +1,4 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const {
   ACTIVITY_TYPES,
   SCHEDULABLE_TYPES,
@@ -7,10 +7,7 @@ const {
   DEFAULT_LABELS,
 } = require('../config/activityFlowTypes');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function todayDateString() {
   return new Date().toISOString().slice(0, 10);

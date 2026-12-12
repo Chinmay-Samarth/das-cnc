@@ -3,7 +3,8 @@
  * GST: 18% fixed (CGST+SGST same state, IGST inter-state).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
+const { uploadFile } = require('../lib/storage');
 const { isTallyEnabled } = require('./tallyClient');
 const {
   assertReadyForSalesTallySync,
@@ -14,10 +15,7 @@ const {
   syncReceiptVoucherForInvoices,
 } = require('./tallyReceiptVoucher');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 /** Prefer Component Name; also accept Regex Name if present on the master. */
 const COMPONENT_ITEM_NAME_SLUGS = ['component_name', 'regex_name'];
@@ -2151,18 +2149,15 @@ async function storeSalesInvoicePdf(invoiceId, file) {
     : `${safeName}.pdf`;
   const storagePath = `sales-invoices/${invoiceId}/${Date.now()}_${filename}`;
 
-  const { error: storageError } = await supabase.storage
-    .from('invoices')
-    .upload(storagePath, file.buffer, {
+  let publicUrl;
+  try {
+    publicUrl = await uploadFile('invoices', storagePath, file.buffer, {
       contentType: file.mimetype || 'application/pdf',
       upsert: true,
     });
-  if (storageError) throw httpError(storageError.message || 'Unable to store invoice PDF', 500);
-
-  const { data: publicUrlData } = supabase.storage
-    .from('invoices')
-    .getPublicUrl(storagePath);
-  const publicUrl = publicUrlData?.publicUrl || null;
+  } catch (storageError) {
+    throw httpError(storageError.message || 'Unable to store invoice PDF', 500);
+  }
   if (!publicUrl) throw httpError('Unable to resolve stored invoice URL', 500);
 
   const now = new Date().toISOString();

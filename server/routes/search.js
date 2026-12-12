@@ -1,12 +1,9 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
 const router = express.Router();
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 
 function verifyEmployeeAuth(req, res, next) {

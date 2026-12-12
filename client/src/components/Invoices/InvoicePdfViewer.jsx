@@ -14,6 +14,7 @@ import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import api from '../../api/client';
 import { appPrompt } from '../dialog';
+import { isStoredMediaUrl, mediaUrl } from '../../utils/mediaUrl';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -21,7 +22,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 ).toString();
 
 function isRemoteHttpUrl(value) {
-  return typeof value === 'string' && /^https?:\/\//i.test(value);
+  return typeof value === 'string' && (/^https?:\/\//i.test(value) || isStoredMediaUrl(value));
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|jfif|gif|webp|bmp|svg|tiff?|heic|heif)$/i;
@@ -310,7 +311,7 @@ export default function InvoicePdfViewer({
           iframe.contentWindow?.focus();
           iframe.contentWindow?.print();
         } catch {
-          window.open(file, '_blank');
+          window.open(mediaUrl(file), '_blank');
           setActionMessage('Opened file in a new tab — use Ctrl+P to print');
         }
         setTimeout(cleanup, 1000);
@@ -319,7 +320,7 @@ export default function InvoicePdfViewer({
 
     iframe.onerror = () => {
       cleanup();
-      window.open(file, '_blank');
+      window.open(mediaUrl(file), '_blank');
       setActionMessage('Opened file in a new tab — use Ctrl+P to print');
     };
   };
@@ -331,12 +332,12 @@ export default function InvoicePdfViewer({
       return;
     }
     try {
-      const response = await fetch(file);
+      const response = await fetch(mediaUrl(file));
       if (!response.ok) throw new Error('fetch failed');
       const blob = await response.blob();
       printUrl(URL.createObjectURL(blob));
     } catch {
-      printUrl(file);
+      printUrl(mediaUrl(file));
     }
   };
 
@@ -345,7 +346,9 @@ export default function InvoicePdfViewer({
       setActionMessage('Download the file to share a stored copy');
       return;
     }
-    const shareData = { title, text: title, url: file };
+    // Stored files need a login, so share the page that shows them rather than a tokenised link.
+    const shareUrl = isStoredMediaUrl(file) ? window.location.href : file;
+    const shareData = { title, text: title, url: shareUrl };
     try {
       if (navigator.share && (!navigator.canShare || navigator.canShare(shareData))) {
         await navigator.share(shareData);
@@ -355,13 +358,13 @@ export default function InvoicePdfViewer({
       if (err?.name === 'AbortError') return;
     }
     try {
-      await navigator.clipboard.writeText(file);
+      await navigator.clipboard.writeText(shareUrl);
       setActionMessage('Link copied to clipboard');
     } catch {
       await appPrompt({
         title: 'Copy invoice link',
         message: 'Select and copy the link below.',
-        defaultValue: file,
+        defaultValue: shareUrl,
         readOnly: true,
         confirmLabel: 'Close',
       });

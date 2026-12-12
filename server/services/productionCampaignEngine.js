@@ -1,4 +1,4 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { SCHEDULABLE_TYPES } = require('../config/activityFlowTypes');
 const {
   generateFromRule,
@@ -24,10 +24,7 @@ const {
 } = require('./campaignRankingEngine');
 const { notifyHorizonWaveRenewed } = require('./productionAlertEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function httpError(message, status = 400) {
   const err = new Error(message);

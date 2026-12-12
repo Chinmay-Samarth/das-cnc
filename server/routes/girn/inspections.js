@@ -1,7 +1,8 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../../lib/db');
+const { uploadFile } = require('../../lib/storage');
 const { getCategoryConfig, requiresInspection } = require('../../config/girnCategoryConfig');
 const { getActivePlanForRecord } = require('../../services/inspectionPlanEngine');
 const { computeSampleSize } = require('../../services/inspectionSampling');
@@ -19,10 +20,7 @@ const { approvePendingGirn } = require('../../services/girnApproveService');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 
 function verifyEmployeeAuth(req, res, next) {
@@ -49,14 +47,7 @@ async function uploadInspectionFile(file, girnId, itemId) {
   const filename = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
   const storagePath = `inspections/${girnId}/${itemId}/${filename}`;
 
-  const { error } = await supabase.storage
-    .from('master-images')
-    .upload(storagePath, file.buffer, { contentType: file.mimetype });
-
-  if (error) throw error;
-
-  const { data: urlData } = supabase.storage.from('master-images').getPublicUrl(storagePath);
-  return urlData.publicUrl;
+  return uploadFile('master-images', storagePath, file.buffer, { contentType: file.mimetype });
 }
 
 async function loadInspectionExecution(girnItemId) {

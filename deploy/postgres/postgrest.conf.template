@@ -1,0 +1,24 @@
+# PostgREST config for DasCNC
+# Copy to C:\apps\tools\postgrest\postgrest.conf and replace the CHANGE_ME values.
+# The file holds secrets: lock it with icacls (see configure-postgrest.ps1).
+
+db-uri = "postgres://authenticator:CHANGE_ME_AUTHENTICATOR_PASSWORD@127.0.0.1:5432/dascnc"
+db-schemas = "public"
+# Supabase keeps uuid-ossp/pgcrypto in the "extensions" schema; column defaults reference it.
+db-extra-search-path = "public, extensions"
+# No db-anon-role: requests without the server's signed JWT are rejected.
+db-pool = 20
+db-pool-acquisition-timeout = 10
+db-channel-enabled = true
+db-channel = "pgrst"
+
+# Must equal PGRST_JWT_SECRET in C:\apps\das-cnc\server\.env (64+ random chars)
+jwt-secret = "CHANGE_ME_PGRST_JWT_SECRET"
+jwt-secret-is-base64 = false
+
+server-host = "127.0.0.1"
+server-port = 3010
+
+# Count rows only when the client asks (count: 'exact')
+db-max-rows = 50000
+log-level = "warn"

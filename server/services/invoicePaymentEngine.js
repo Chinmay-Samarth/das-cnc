@@ -1,4 +1,4 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { getInvoice } = require('./invoiceOcrEngine');
 const { isValidExpenseType } = require('../config/tallyLedgers');
 const { assertReadyForTallySync } = require('./tallyPurchaseVoucher');
@@ -9,10 +9,7 @@ const {
 } = require('./tallyPaymentVoucher');
 const { isTallyEnabled } = require('./tallyClient');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

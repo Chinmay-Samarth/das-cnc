@@ -3,12 +3,9 @@
  * User read/dismiss lives in notification_user_states (see notificationLedger.js).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const TZ = process.env.TIMEZONE || 'Asia/Kolkata';
 

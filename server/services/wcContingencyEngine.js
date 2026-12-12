@@ -2,13 +2,10 @@
  * WC day contingency — acting manager when primary is ABSENT / LEAVE / missing attendance.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { todayDateString } = require('./blanketPosEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const PRESENT_STATUSES = new Set(['PRESENT', 'LATE', 'COMPLETED']);
 const UNAVAILABLE_STATUSES = new Set(['ABSENT', 'LEAVE']);

@@ -4,13 +4,10 @@
  * Priority Score = w1*(1/RunOut) + w2*(campaign duration days) + w3*(demand volume)
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { listWorkingDays, toNumber } = require('./productionCapacityEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const WEIGHTS = {
   runOut: 0.5,

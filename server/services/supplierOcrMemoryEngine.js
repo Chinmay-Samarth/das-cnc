@@ -2,15 +2,12 @@
  * Supplier OCR memory — learn stable identity fields from confirmed reviews,
  * apply them to later OCR drafts without touching PaddleOCR latency.
  */
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
 let _supabase = null;
 function db() {
   if (_supabase) return _supabase;
-  _supabase = createClient(
-    process.env.SUPABASE_URL,
-    process.env.SUPABASE_SERVICE_KEY
-  );
+  _supabase = getDb();
   return _supabase;
 }
 

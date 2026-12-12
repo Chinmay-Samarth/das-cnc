@@ -1,11 +1,8 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const axios = require('axios');
 const { processBiometricEvent, isTerminalError } = require('./attendanceEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function punchIdNumber(value) {
   const n = Number(value);

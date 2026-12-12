@@ -2,16 +2,13 @@
  * GIRN final approval queue — list, readiness check, admin notifications.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { ensureNotification } = require('./notificationStore');
 const { itemInspectionComplete } = require('./girnInspectionEngine');
 const { requiresInspection } = require('../config/girnCategoryConfig');
 const { accessLevelFromUser } = require('../utils/accessLevel');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function canReviewGirn(user) {
   const level = accessLevelFromUser(user);

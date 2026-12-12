@@ -1,4 +1,5 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
+const { uploadFile } = require('../lib/storage');
 const {
   loadProcurementMetaForMaster,
   loadSupplierIdForMasterRecord,
@@ -13,10 +14,7 @@ const {
 } = require('./materialRequirementsEngine');
 const { dismissReorderNotification } = require('./reorderAlertEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function httpError(message, status = 400) {
   const err = new Error(message);
@@ -1212,16 +1210,15 @@ async function storePurchaseOrderPdf(poId, file, actorId) {
       : `${safeName}.pdf`;
   const storagePath = `purchase-orders/${poId}/${Date.now()}_${filename}`;
 
-  const { error: storageError } = await supabase.storage
-    .from('invoices')
-    .upload(storagePath, file.buffer, {
+  let publicUrl;
+  try {
+    publicUrl = await uploadFile('invoices', storagePath, file.buffer, {
       contentType: file.mimetype || 'application/pdf',
       upsert: true,
     });
-  if (storageError) throw httpError(storageError.message || 'Unable to store PO PDF', 500);
-
-  const { data: publicUrlData } = supabase.storage.from('invoices').getPublicUrl(storagePath);
-  const publicUrl = publicUrlData?.publicUrl || null;
+  } catch (storageError) {
+    throw httpError(storageError.message || 'Unable to store PO PDF', 500);
+  }
   if (!publicUrl) throw httpError('Unable to resolve stored PO URL', 500);
 
   const now = new Date().toISOString();

@@ -13,6 +13,7 @@ import {
 import api from "../../api/client";
 import { appAlert, appConfirm, appForm } from "../../components/dialog";
 import InvoicePdfViewer from "./InvoicePdfViewer";
+import { mediaUrl } from "../../utils/mediaUrl";
 import { formatDisplayDate, formatDisplayDateTime, toISODateString } from '../../utils/dateFormat';
 import { useAuth } from '../../auth/authContext';
 import { SkeletonInvoiceDetails } from '../../components/mes';
@@ -543,7 +544,7 @@ export default function InvoiceDetails() {
               </button>
             </>
           ) : null}
-          <a href={invoice.file_url} download style={styles.downloadBtn}>
+          <a href={mediaUrl(invoice.file_url)} download style={styles.downloadBtn}>
             <Download size={15} />
             Download file
           </a>

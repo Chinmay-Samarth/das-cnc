@@ -2,7 +2,7 @@
  * Reorder level (ROL) purchase alerts — P1 admin notifications for RM and tools.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { ensureNotification } = require('./notificationStore');
 const { loadProcurementMetaForMaster } = require('./masterFieldEngine');
 const {
@@ -11,10 +11,7 @@ const {
   getActiveCampaignToolRequirements,
 } = require('./materialRequirementsEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const MASTER_CONFIG = [
   { masterSlug: 'raw-material', itemCategory: 'raw_material', isRawMaterial: true },

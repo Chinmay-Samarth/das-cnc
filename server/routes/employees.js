@@ -2,7 +2,8 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
+const { uploadFile } = require('../lib/storage');
 const {
   hashPassword,
   hashDefaultEmployeePassword,
@@ -13,10 +14,7 @@ const {
 } = require('../services/passwordService');
 
 const router = express.Router();
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const STORAGE_BUCKET = 'employee-images';
@@ -43,26 +41,10 @@ async function uploadEmployeeDocument(employeeId, file, docType = 'photo') {
   const extension = path.extname(file.originalname).toLowerCase() || '.jpg';
   const filePath = `${employeeId}/${docType}${extension}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .upload(filePath, file.buffer, {
-      contentType: file.mimetype,
-      upsert: true,
-    });
-
-  if (uploadError) {
-    throw uploadError;
-  }
-
-  const { data: publicUrlData, error: publicUrlError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .getPublicUrl(filePath);
-
-  if (publicUrlError) {
-    throw publicUrlError;
-  }
-
-  return publicUrlData?.publicUrl || null;
+  return uploadFile(STORAGE_BUCKET, filePath, file.buffer, {
+    contentType: file.mimetype,
+    upsert: true,
+  });
 }
 
 function parseBoolean(value) {

@@ -2,7 +2,7 @@
  * After GIRN register: ensure invoice due_date and post Purchase voucher to Tally.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { getInvoice } = require('./invoiceOcrEngine');
 const {
   assertReadyForTallySync,
@@ -10,10 +10,7 @@ const {
 } = require('./tallyPurchaseVoucher');
 const { isTallyEnabled } = require('./tallyClient');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const DEFAULT_CREDIT_DAYS = 30;
 

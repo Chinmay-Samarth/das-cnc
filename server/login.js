@@ -2,7 +2,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const { rateLimitKey } = require('./utils/rateLimitKey');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('./lib/db');
 const { computeAccessLevel } = require('./utils/accessLevel');
 const {
   verifyPassword,
@@ -14,10 +14,7 @@ const {
 
 const router = express.Router();
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '12h';

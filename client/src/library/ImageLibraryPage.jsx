@@ -5,6 +5,7 @@ import api from '../api/client';
 import { EmptyState, PageHeader, StatusBadge, SkeletonList } from '../components/mes';
 import FormSearchSelect from '../components/shared/FormSearchSelect';
 import ImageLightbox from '../components/shared/ImageLightBox';
+import { mediaUrl } from '../utils/mediaUrl';
 
 const KIND_OPTIONS = [
   { value: 'purchase_invoice', label: 'Purchase invoices' },
@@ -111,11 +112,11 @@ export default function ImageLibraryPage() {
                   onClick={() =>
                     item.isImage
                       ? setPreview(item)
-                      : window.open(item.url, '_blank', 'noopener,noreferrer')
+                      : window.open(mediaUrl(item.url), '_blank', 'noopener,noreferrer')
                   }
                 >
                   {item.isImage ? (
-                    <img src={item.url} alt={item.title} />
+                    <img src={mediaUrl(item.url)} alt={item.title} />
                   ) : (
                     <span className="image-library-file">
                       <FileText size={28} />

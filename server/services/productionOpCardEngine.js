@@ -2,17 +2,14 @@
  * Operation Cards — per-schedulable-AF-node work tickets.
  * Schedule cards = day demand; lots = material identity; op cards = floor execution.
  */
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const {
   SCHEDULABLE_TYPES,
   TERMINAL_DISPATCH_TYPES,
 } = require('../config/activityFlowTypes');
 const { todayDateString } = require('./blanketPosEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const OPEN_STATUSES = ['READY', 'RUNNING'];
 

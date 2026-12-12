@@ -9,14 +9,11 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 
 const XLSX = require('xlsx');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const MASTER_SLUG = 'raw-material';
 const DEFAULT_XLSX = 'E:\\das-cnc-files\\RAW MATERIAL INSPECTION PLAN.xlsx';

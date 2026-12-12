@@ -3,13 +3,10 @@
  * Never throws into business callers (log + swallow).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { emitActivityCreated } = require('../socket/emitter');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const EVENT_TYPES = Object.freeze({
   PURCHASE_INVOICE_PUBLISHED: 'purchase_invoice_published',

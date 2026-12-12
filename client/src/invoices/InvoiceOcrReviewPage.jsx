@@ -350,6 +350,13 @@ export default function InvoiceOcrReviewPage() {
         return;
       }
       markInvoiceAdded(id);
+      if (returnTo) {
+        navigate(returnTo, {
+          replace: true,
+          state: { refreshedInvoiceId: id, justAddedId: id },
+        });
+        return;
+      }
       navigate('/invoices', { state: { justAddedId: id } });
       return;
     }
@@ -357,7 +364,7 @@ export default function InvoiceOcrReviewPage() {
     if (queueJob.status === 'needs_review') {
       load();
     }
-  }, [queueJob, context, id, navigate, dismissJob, load, markInvoiceAdded]);
+  }, [queueJob, context, id, navigate, dismissJob, load, markInvoiceAdded, returnTo]);
 
   const warnings = useMemo(
     () => (Array.isArray(review?.ocr_warnings) ? review.ocr_warnings : []),
@@ -810,24 +817,31 @@ export default function InvoiceOcrReviewPage() {
           })),
       };
 
-      const { data } = await api.post(`/invoices/${id}/confirm-review`, payload);
+      await api.post(`/invoices/${id}/confirm-review`, payload);
       if (queueJob) dismissJob(queueJob.id);
+      markInvoiceAdded(id);
 
-      // Admin re-edit of an already confirmed invoice → purchase invoices list.
-      if (editMode || invoice?.review_status === 'confirmed') {
-        navigate('/invoices', { replace: true });
+      // GIRN-initiated review returns to GIRN register only.
+      if (context === 'girn') {
+        const params = new URLSearchParams(
+          returnTo ? returnTo.split('?')[1] || '' : searchParams.toString()
+        );
+        params.set('invoice_id', id);
+        params.set('reviewed', '1');
+        navigate(`/girn/create?${params.toString()}`, { replace: true });
         return;
       }
 
-      // First confirm (including former auto_accepted): continue to GIRN register.
-      const params = new URLSearchParams(
-        returnTo ? returnTo.split('?')[1] || '' : searchParams.toString()
-      );
-      params.set('invoice_id', id);
-      params.set('reviewed', '1');
-      navigate(`/girn/create?${params.toString()}`, {
-        state: { invoice: data.invoice, draft_girn: data.draft_girn },
-      });
+      // Quick board / Inbox return path — never force GIRN.
+      if (returnTo) {
+        navigate(returnTo, {
+          replace: true,
+          state: { refreshedInvoiceId: id, justAddedId: id },
+        });
+        return;
+      }
+
+      navigate('/invoices', { replace: true, state: { justAddedId: id } });
     } catch (err) {
       const status = err.response?.status;
       const message = err.response?.data?.error || 'Unable to confirm review.';
@@ -848,9 +862,19 @@ export default function InvoiceOcrReviewPage() {
       invoice?.review_status === 'confirmed' ||
       (invoice?.review_status === 'auto_accepted' && context !== 'girn');
 
-    // Don't discard a saved invoice when cancelling an admin edit.
+    // Don't discard a saved invoice when cancelling an admin edit / quick-board return.
     if (editingSaved) {
+      if (returnTo) {
+        navigate(returnTo, { replace: true, state: { refreshedInvoiceId: id } });
+        return;
+      }
       navigate('/invoices');
+      return;
+    }
+
+    // From Quick board: go back without abandoning — user may still confirm on the board.
+    if (returnTo && context !== 'girn') {
+      navigate(returnTo, { replace: true, state: { refreshedInvoiceId: id } });
       return;
     }
 
@@ -859,7 +883,6 @@ export default function InvoiceOcrReviewPage() {
       unmarkInvoiceAdded(id);
       if (queueJob) dismissJob(queueJob.id);
     } catch (err) {
-      // Still leave the page; draft may already be gone or not abandonable
       console.warn('Abandon OCR draft failed:', err.response?.data?.error || err.message);
     }
     if (context === 'girn') {
@@ -961,8 +984,37 @@ export default function InvoiceOcrReviewPage() {
       <PageHeader
         eyebrow="Accounts payable"
         title={isSavedEdit ? 'Edit invoice' : 'Recheck scanned invoice'}
+        subtitle={
+          returnTo && context !== 'girn'
+            ? [
+                invoice?.import_source === 'folder' ? 'Folder import' : 'Upload',
+                invoice?.uploaded_by_name || null,
+                invoice?.uploaded_at || invoice?.created_at
+                  ? `Uploaded ${String(invoice.uploaded_at || invoice.created_at).slice(0, 16).replace('T', ' ')}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : undefined
+        }
         actions={
-          isSavedEdit ? null : <StatusBadge status="pending">OCR {ocrPct}%</StatusBadge>
+          <div className="invoice-recheck-header-actions">
+            {returnTo && context !== 'girn' ? (
+              <button
+                type="button"
+                className="mes-btn mes-btn-ghost"
+                onClick={() =>
+                  navigate(returnTo, {
+                    replace: true,
+                    state: { refreshedInvoiceId: id },
+                  })
+                }
+              >
+                Back to Quick board
+              </button>
+            ) : null}
+            {isSavedEdit ? null : <StatusBadge status="pending">OCR {ocrPct}%</StatusBadge>}
+          </div>
         }
       />
 
@@ -1331,7 +1383,7 @@ export default function InvoiceOcrReviewPage() {
 
           <div className="form-page-actions invoice-recheck-actions">
             <button type="button" className="cancel-button" disabled={submitting} onClick={handleCancel}>
-              Cancel
+              {returnTo && context !== 'girn' ? 'Back to Quick board' : 'Cancel'}
             </button>
             <div className="invoice-confirm-wrap">
               <button

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams, Link, useLocation } from 'react-router-dom';
 import api from '../api/client';
+import { mediaUrl } from '../utils/mediaUrl';
 import { useAuth } from '../auth/authContext';
 import { appAlert } from '../components/dialog';
 import {
@@ -265,7 +266,7 @@ function GirnRegisterPanel({
           </StatusBadge>
           {invoice?.file_url ? (
             <a
-              href={invoice.file_url}
+              href={mediaUrl(invoice.file_url)}
               target="_blank"
               rel="noreferrer"
               className="neutral-button girn-review-scan-link"
@@ -1192,7 +1193,7 @@ export default function CreateGIRNPage() {
                 </div>
                 {invoice.file_url ? (
                   <a
-                    href={invoice.file_url}
+                    href={mediaUrl(invoice.file_url)}
                     target="_blank"
                     rel="noreferrer"
                     className="neutral-button"

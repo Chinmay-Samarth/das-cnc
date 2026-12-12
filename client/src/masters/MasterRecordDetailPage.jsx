@@ -12,6 +12,7 @@ import { isBomsMasterSlug } from './bomsMasterSlugs'
 import { isRoutableMasterSlug } from './routableMasterSlugs'
 import { Pencil } from 'lucide-react'
 import { formatDisplayDate } from '../utils/dateFormat'
+import { mediaUrl, mediaFileEntry } from '../utils/mediaUrl'
 import { PageHeader, SkeletonDetail, SkeletonList, SlidingPillBar } from '../components/mes'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -27,13 +28,13 @@ function formatValue(field, cell) {
     if (!cell.file_url) return '—'
     const isImage = /\.(png|jpg|jpeg|gif|webp)$/i.test(cell.file_url)
     return isImage
-      ? { type: 'image', url: cell.file_url }
-      : { type: 'file', url: cell.file_url, name: 'View file' }
+      ? { type: 'image', url: mediaUrl(cell.file_url) }
+      : { type: 'file', url: mediaUrl(cell.file_url), name: 'View file' }
   }
 
   if (field.field_type === 'multi_file') {
     if (!cell.file_urls?.length) return '—'
-    return { type: 'multi_file', files: cell.file_urls }
+    return { type: 'multi_file', files: cell.file_urls.map(mediaFileEntry) }
   }
 
   if (field.field_type === 'relation') {

@@ -4,6 +4,7 @@ import api from '../api/client';
 import { toDisplayTime, toISODateString } from '../attendance/useDailyAttendance';
 import { formatDisplayDate, formatDisplayDateTime } from '../utils/dateFormat';
 import ImageLightbox from '../components/shared/ImageLightBox';
+import { mediaUrl } from '../utils/mediaUrl';
 import AttendanceGauge from '../components/shared/AttendanceGauge';
 import StatTile from '../components/shared/StatTile';
 import { ChevronLeft, ChevronRight, Factory, Pencil, TrendingUp } from 'lucide-react';
@@ -152,7 +153,7 @@ function DocPreview({ url, label, onImageClick }) {
   const isPdf = url.toLowerCase().includes('.pdf');
   if (isPdf) {
     return (
-      <a href={url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+      <a href={mediaUrl(url)} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
         <div style={{ width: '120px', height: '120px', borderRadius: '10px', border: '1px solid #d1d5db', backgroundColor: '#f3f4f6', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '6px', cursor: 'pointer' }}>
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -166,7 +167,7 @@ function DocPreview({ url, label, onImageClick }) {
   }
   return (
     <img
-      src={url}
+      src={mediaUrl(url)}
       alt={label}
       style={{ width: '120px', height: '120px', objectFit: 'cover', borderRadius: '10px', border: '1px solid #d1d5db', backgroundColor: '#e5e7eb', cursor: 'pointer' }}
       onClick={() => onImageClick(url, label)}
@@ -552,7 +553,7 @@ export default function EmployeeDetailsPage() {
         <div className="employee-title-block">
           <div style={{ gridColumn: 'span 2' }}>
             <img
-              src={employee?.img_url || PLACEHOLDER_AVATAR}
+              src={mediaUrl(employee?.img_url) || PLACEHOLDER_AVATAR}
               alt={employee?.img_url ? `${employee.full_name} photo` : 'No photo available'}
               style={{ width: '80px', height: '80px', objectFit: 'cover', borderRadius: '12px', border: '1px solid #d1d5db', backgroundColor: '#e5e7eb', cursor: 'pointer' }}
               onClick={() => employee.img_url && setLightBox({ src: employee.img_url, alt: employee.full_name })}
@@ -1248,7 +1249,7 @@ export default function EmployeeDetailsPage() {
                 <div className="form-page-grid">
                   <div className="form-span-2" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 8 }}>
                     {employee.img_url ? (
-                      <img src={employee.img_url} alt="" style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 12, border: '1px solid #e2e8f0' }} />
+                      <img src={mediaUrl(employee.img_url)} alt="" style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 12, border: '1px solid #e2e8f0' }} />
                     ) : null}
                     <label htmlFor="photo" style={{ marginBottom: 0, flex: 1, minWidth: 220 }}>
                       Photo

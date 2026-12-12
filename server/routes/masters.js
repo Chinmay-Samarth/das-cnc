@@ -2,13 +2,11 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
+const { uploadFile: storeFile } = require('../lib/storage');
 
 const router = express.Router();
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -216,17 +214,14 @@ async function uploadFile(file, masterSlug) {
   const filename = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
   const path     = `masters/${masterSlug}/${filename}`
  
-  const { error } = await supabase.storage
-    .from('master-images')
-    .upload(path, file.buffer, { contentType: file.mimetype })
+  let url
+  try {
+    url = await storeFile('master-images', path, file.buffer, { contentType: file.mimetype })
+  } catch (error) {
+    throw { status: 500, message: `File upload failed: ${error.message}` }
+  }
  
-  if (error) throw { status: 500, message: `File upload failed: ${error.message}` }
- 
-  const { data: urlData } = supabase.storage
-    .from('master-images')
-    .getPublicUrl(path)
- 
-  return { url: urlData.publicUrl, name: file.originalname, size: file.size }
+  return { url, name: file.originalname, size: file.size }
 }
  
 // Error handler wrapper

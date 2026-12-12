@@ -3,16 +3,13 @@
  * Reappears once per calendar day until the invoice is marked paid.
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const {
   ensureDailyRecurringNotification,
   todayYmd,
 } = require('./notificationStore');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function daysOverdue(dueDate, today) {
   const due = String(dueDate || '').slice(0, 10);

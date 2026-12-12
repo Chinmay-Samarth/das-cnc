@@ -1,16 +1,13 @@
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const {
   startInvoiceOCR,
   uploadInvoiceFile,
 } = require('./invoiceOcrEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const SERIAL_RE = /^[A-Za-z]\d{2,}$/;
 const ALLOWED_EXT = new Set([

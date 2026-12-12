@@ -3,15 +3,12 @@
  * Approve writes LEAVE attendance only for missing or ABSENT days (never present-family).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { computeAccessLevel, isWorkforceEmployee } = require('../utils/accessLevel');
 const { ensureNotification } = require('./notificationStore');
 const { emitLeaveRequestUpdated, emitAttendanceUpdated } = require('../socket/emitter');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const PRESENT_FAMILY = new Set(['PRESENT', 'COMPLETED', 'LATE', 'HALF_DAY']);
 

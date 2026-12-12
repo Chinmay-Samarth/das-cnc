@@ -1,12 +1,9 @@
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { loadBomEdges, enrichEdges } = require('./bomEngine');
 const { emitInventoryBackflushed } = require('../socket/emitter');
 const { triggerReorderAlertEvaluation } = require('./reorderAlertEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function httpError(message, status = 400) {
   const err = new Error(message);

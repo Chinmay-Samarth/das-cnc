@@ -9,11 +9,11 @@ export default function AddInvoiceButton({ onUploaded }) {
   const inputRef = useRef(null);
   const { jobs, enqueueUpload, enqueueUploads, dismissJob } = useInvoiceUploadQueue();
   const [pendingJobId, setPendingJobId] = useState(null);
-  const [bulkMode, setBulkMode] = useState(false);
   const notifiedDoneRef = useRef(new Set());
 
+  // Single-file: open the full editor once the invoice id exists.
   useEffect(() => {
-    if (!pendingJobId || bulkMode) return;
+    if (!pendingJobId) return;
     const job = jobs.find((j) => j.id === pendingJobId);
     if (!job) {
       setPendingJobId(null);
@@ -35,9 +35,8 @@ export default function AddInvoiceButton({ onUploaded }) {
       });
       dismissJob(job.id);
     }
-  }, [jobs, pendingJobId, bulkMode, navigate, dismissJob]);
+  }, [jobs, pendingJobId, navigate, dismissJob]);
 
-  // Refresh invoice list when a background job creates an invoice or finishes OCR
   useEffect(() => {
     if (!onUploaded) return;
     jobs.forEach((job) => {
@@ -59,7 +58,6 @@ export default function AddInvoiceButton({ onUploaded }) {
     if (!selected.length) return;
 
     if (selected.length === 1) {
-      setBulkMode(false);
       const job = enqueueUpload({
         file: selected[0],
         source: 'invoices',
@@ -69,7 +67,6 @@ export default function AddInvoiceButton({ onUploaded }) {
       return;
     }
 
-    setBulkMode(true);
     setPendingJobId(null);
     const jobsAdded = enqueueUploads({
       files: selected,
@@ -79,12 +76,18 @@ export default function AddInvoiceButton({ onUploaded }) {
     const batchId = jobsAdded?.[0]?.batchId;
     if (batchId) {
       navigate(`/invoices/bulk-review?batch=${encodeURIComponent(batchId)}`);
+    } else {
+      navigate('/invoices/bulk-review');
     }
   };
 
   return (
     <div style={{ display: 'inline-block' }}>
-      <button type="button" className="mes-btn mes-btn-primary" onClick={() => inputRef.current?.click()}>
+      <button
+        type="button"
+        className="mes-btn mes-btn-primary"
+        onClick={() => inputRef.current?.click()}
+      >
         <Plus size={15} />
         Add invoices
       </button>

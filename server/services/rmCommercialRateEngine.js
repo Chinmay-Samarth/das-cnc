@@ -3,14 +3,11 @@
  * Never throws into callers (log + swallow at call site preferred).
  */
 
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { ensureNotification } = require('./notificationStore');
 const { loadCommercialSourcesForRecords } = require('./masterFieldEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const MASTER_SLUG = 'raw-material';
 const RATE_EPSILON = 0.0001;

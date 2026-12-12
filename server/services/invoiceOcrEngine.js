@@ -1,14 +1,12 @@
 const axios = require('axios');
 const FormData = require('form-data');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
+const { uploadFile } = require('../lib/storage');
 const { findExistingSupplier, supplierPayloadFromOcrDoc } = require('./girnSupplierEngine');
 const { finalizeOcrReview } = require('./invoiceReviewEngine');
 const { applyOcrMemory } = require('./supplierOcrMemoryEngine');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 /** Cached probe: invoices.uploaded_by may not exist until migration is applied. */
 let uploadedByColumnSupported = null;
@@ -375,17 +373,9 @@ async function parseInvoiceWithCustomOcr(file) {
 async function uploadInvoiceFile(file, uploadedBy = null, options = {}) {
   const fileName = `invoices/${Date.now()}_${file.originalname || 'invoice.pdf'}`;
 
-  const { error: storageError } = await supabase.storage
-    .from('invoices')
-    .upload(fileName, file.buffer, { contentType: file.mimetype });
-
-  if (storageError) throw storageError;
-
-  const { data: publicUrlData } = supabase.storage
-    .from('invoices')
-    .getPublicUrl(fileName);
-
-  const publicUrl = publicUrlData?.publicUrl || null;
+  const publicUrl = await uploadFile('invoices', fileName, file.buffer, {
+    contentType: file.mimetype,
+  });
 
   const preferred =
     options.preferredRegisterSerial != null
@@ -596,6 +586,8 @@ async function markInvoiceOcrFailed(invoiceId, err) {
 async function startInvoiceOCR(file, uploadedBy = null, options = {}) {
   const uploaded = await uploadInvoiceFile(file, uploadedBy, {
     ...options,
+    importSource: options.importSource || 'upload',
+    importFilename: options.importFilename || file?.originalname || null,
     initialStatus: options.initialStatus || 'extracting',
   });
   const preferred =

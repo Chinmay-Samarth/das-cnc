@@ -1,7 +1,7 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb } = require('../lib/db');
 const { resolveGirnItems, validateGirnItem } = require('../services/girnItemResolver');
 const { extractInvoiceNow } = require('../services/invoiceOcrEngine');
 const { ensureSupplier, supplierPayloadFromInvoice } = require('../services/girnSupplierEngine');
@@ -20,10 +20,7 @@ const router = express.Router();
 router.use('/', require('./girn/inspections'));
 const upload = multer({ storage: multer.memoryStorage() });
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
 
