@@ -186,6 +186,8 @@ export default function InvoiceBulkReviewPage() {
             error: inv.import_error || (status === 'error' ? 'OCR failed' : ''),
             review: null,
             hydrating: false,
+            confidence: inv.ocr_confidence_level ?? null,
+            createSupplier: Boolean(preview.needsCreate),
           };
         });
         setRows(nextRows);
@@ -271,6 +273,14 @@ export default function InvoiceBulkReviewPage() {
               justReady: !preview.confirmed,
               error: '',
               pct: 100,
+              confidence:
+                data.review?.ocr_confidence_level ??
+                inv.ocr_confidence_level ??
+                current.confidence ??
+                null,
+              createSupplier: preview.needsCreate
+                ? true
+                : Boolean(current.createSupplier),
             },
           };
         });
@@ -391,6 +401,15 @@ export default function InvoiceBulkReviewPage() {
           confirmed: Boolean(current?.confirmed),
           hydrating: Boolean(current?.hydrating),
           justReady: Boolean(current?.justReady),
+          confidence:
+            current?.confidence ??
+            job.result?.ocr_confidence_level ??
+            previewInvoice?.ocr_confidence_level ??
+            null,
+          createSupplier:
+            current?.createSupplier != null
+              ? current.createSupplier
+              : Boolean(preview.needsCreate),
         });
       });
 
@@ -508,7 +527,10 @@ export default function InvoiceBulkReviewPage() {
     }
 
     let supplierId = row.supplierId;
-    if (!supplierId && row.createSupplier && (row.suggested?.name || row.suggested?.GSTIN)) {
+    const shouldCreate =
+      Boolean(row.createSupplier) ||
+      Boolean(row.needsCreate && (row.suggested?.name || row.suggested?.GSTIN));
+    if (!supplierId && shouldCreate && (row.suggested?.name || row.suggested?.GSTIN)) {
       try {
         const { data } = await api.post(`/invoices/${row.invoiceId}/create-supplier`, {
           suggested_supplier: row.suggested,
@@ -695,8 +717,8 @@ export default function InvoiceBulkReviewPage() {
           <p className="invoice-quick-board-eyebrow">Inbox triage</p>
           <h1 className="invoice-quick-board-title">Quick board</h1>
           <p className="invoice-quick-board-sub">
-            {fileCount} invoice{fileCount === 1 ? '' : 's'} · confirm clean rows here, or open
-            any row to fix details
+            {fileCount} invoice{fileCount === 1 ? '' : 's'} · confirm clean rows here · click a
+            row to edit in the full invoice window
           </p>
         </div>
         <div className="invoice-quick-board-hero-actions">
@@ -741,9 +763,8 @@ export default function InvoiceBulkReviewPage() {
         </AlertBanner>
       ) : null}
 
-      <div className="invoice-quick-board-list">
+      <div className="invoice-quick-board-list" role="list">
         {orderedRows.map(({ key, job, row }) => {
-          const editable = row.status === 'ready' || row.status === 'confirming';
           const clickable =
             Boolean(row.invoiceId) &&
             row.status !== 'confirmed' &&
@@ -754,25 +775,37 @@ export default function InvoiceBulkReviewPage() {
             row.status === 'processing' ||
             row.status === 'waiting' ||
             row.status === 'hydrating';
+          const confidencePct = confidenceToPercent(
+            row.confidence ?? job?.result?.ocr_confidence_level
+          );
+          const needsAttention = Boolean(
+            row.needsCreate ||
+              !row.supplierId ||
+              !row.invoiceNumber ||
+              row.status === 'error'
+          );
 
           return (
             <article
               key={key}
+              role="listitem"
               className={[
-                'invoice-quick-card',
+                'invoice-quick-row',
                 row.status === 'confirmed' ? 'is-confirmed' : '',
                 row.status === 'error' ? 'is-error' : '',
                 row.status === 'ready' ? 'is-ready' : '',
                 row.justReady ? 'is-just-ready' : '',
                 busy ? 'is-busy' : '',
+                needsAttention ? 'needs-attention' : '',
                 clickable ? 'is-clickable' : '',
               ]
                 .filter(Boolean)
                 .join(' ')}
-              role={clickable ? 'button' : undefined}
               tabIndex={clickable ? 0 : undefined}
               onClick={() => {
-                if (clickable) openFullEditor({ key, job, row, item: { invoiceId: row.invoiceId } });
+                if (clickable) {
+                  openFullEditor({ key, job, row, item: { invoiceId: row.invoiceId } });
+                }
               }}
               onKeyDown={(event) => {
                 if (!clickable) return;
@@ -782,82 +815,72 @@ export default function InvoiceBulkReviewPage() {
                 }
               }}
             >
-              <div className="invoice-quick-card-main">
-                <div className="invoice-quick-card-file">
-                  <span className="invoice-source-chip">
-                    {row.source === 'folder' ? 'Folder' : 'Upload'}
-                  </span>
-                  <strong>{row.fileName}</strong>
-                  {busy ? (
-                    <div className="invoice-bulk-row-progress">
-                      <ProgressBar value={row.pct ?? 10} max={100} showLabel={false} />
-                    </div>
-                  ) : null}
-                  {clickable ? (
-                    <span className="invoice-quick-card-hint muted">
-                      Click to open editor
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="invoice-quick-card-fields">
-                  <label>
-                    <span>Supplier</span>
-                    <input
-                      className="invoice-bulk-input"
-                      value={row.supplierName || ''}
-                      readOnly
-                      placeholder={busy ? 'Reading…' : '—'}
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                    {row.needsCreate && editable ? (
-                      <label
-                        className="invoice-bulk-create"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={Boolean(row.createSupplier)}
-                          disabled={row.status === 'confirming'}
-                          onChange={(e) =>
-                            patchRow(key, { createSupplier: e.target.checked })
-                          }
-                        />
-                        Create supplier
-                        {row.suggested?.GSTIN ? ` · ${row.suggested.GSTIN}` : ''}
-                      </label>
-                    ) : null}
-                  </label>
-
-                  <label>
-                    <span>Invoice #</span>
-                    <input
-                      className="invoice-bulk-input"
-                      value={row.invoiceNumber || ''}
-                      disabled={!editable || row.status === 'confirming'}
-                      placeholder={busy ? '…' : ''}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => patchRow(key, { invoiceNumber: e.target.value })}
-                    />
-                  </label>
-
-                  <label>
-                    <span>Total</span>
-                    <div className="invoice-bulk-amount" onClick={(e) => e.stopPropagation()}>
-                      <span className="muted">₹</span>
-                      <input
-                        className="invoice-bulk-input invoice-bulk-input--amount"
-                        value={row.totalAmount ?? ''}
-                        disabled={!editable || row.status === 'confirming'}
-                        placeholder={busy ? '…' : ''}
-                        onChange={(e) => patchRow(key, { totalAmount: e.target.value })}
-                      />
-                    </div>
-                  </label>
-                </div>
+              <div className="invoice-quick-row-source">
+                <span className="invoice-source-chip">
+                  {row.source === 'folder' ? 'Folder' : 'Upload'}
+                </span>
               </div>
 
-              <div className="invoice-quick-card-side">
+              <div className="invoice-quick-row-supplier" title={row.supplierName || ''}>
+                <span className="invoice-quick-row-label">Supplier</span>
+                <span className="invoice-quick-row-value is-emphasis">
+                  {busy && !row.supplierName
+                    ? '…'
+                    : row.supplierName || (needsAttention ? 'Missing' : '—')}
+                </span>
+                {row.needsCreate ? (
+                  <span className="invoice-quick-row-flag">New</span>
+                ) : null}
+              </div>
+
+              <div className="invoice-quick-row-number" title={row.invoiceNumber || ''}>
+                <span className="invoice-quick-row-label">Invoice #</span>
+                <span className="invoice-quick-row-value is-emphasis">
+                  {busy && !row.invoiceNumber ? '…' : row.invoiceNumber || '—'}
+                </span>
+              </div>
+
+              <div className="invoice-quick-row-total">
+                <span className="invoice-quick-row-label">Total</span>
+                <span className="invoice-quick-row-value is-total">
+                  {busy && !row.totalAmount
+                    ? '…'
+                    : row.totalAmount !== '' && row.totalAmount != null
+                      ? `₹${formatMoneyInr(row.totalAmount)}`
+                      : '—'}
+                </span>
+              </div>
+
+              <div className="invoice-quick-row-confidence">
+                <span className="invoice-quick-row-label">OCR</span>
+                <span
+                  className={[
+                    'invoice-quick-confidence',
+                    confidencePct == null
+                      ? ''
+                      : confidencePct >= 80
+                        ? 'is-high'
+                        : confidencePct >= 55
+                          ? 'is-mid'
+                          : 'is-low',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {busy && confidencePct == null
+                    ? '…'
+                    : confidencePct == null
+                      ? '—'
+                      : `${confidencePct}%`}
+                </span>
+              </div>
+
+              <div className="invoice-quick-row-status">
+                {busy ? (
+                  <div className="invoice-quick-row-progress">
+                    <ProgressBar value={row.pct ?? 10} max={100} showLabel={false} />
+                  </div>
+                ) : null}
                 {row.status === 'confirmed' ? (
                   <StatusBadge status="success">Confirmed</StatusBadge>
                 ) : row.status === 'confirming' ? (
@@ -865,13 +888,20 @@ export default function InvoiceBulkReviewPage() {
                 ) : row.status === 'ready' ? (
                   <StatusBadge status="warning">Ready</StatusBadge>
                 ) : row.status === 'hydrating' ? (
-                  <StatusBadge status="info">Finishing…</StatusBadge>
+                  <StatusBadge status="info">…</StatusBadge>
                 ) : row.status === 'error' ? (
                   <StatusBadge status="danger">Error</StatusBadge>
                 ) : (
                   <StatusBadge status="info">{job?.label || 'OCR…'}</StatusBadge>
                 )}
-                {row.error ? <p className="invoice-bulk-row-error">{row.error}</p> : null}
+                {row.error ? (
+                  <span className="invoice-quick-row-error" title={row.error}>
+                    {row.error}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="invoice-quick-row-actions">
                 {row.status === 'ready' ? (
                   <button
                     type="button"
@@ -881,9 +911,8 @@ export default function InvoiceBulkReviewPage() {
                   >
                     Confirm
                   </button>
-                ) : null}
-                {row.totalAmount && row.status === 'confirmed' ? (
-                  <span className="muted">₹{formatMoneyInr(row.totalAmount)}</span>
+                ) : clickable ? (
+                  <span className="invoice-quick-row-open muted">Open</span>
                 ) : null}
               </div>
             </article>
@@ -915,4 +944,12 @@ function invoiceStatusFromList(inv) {
   if (raw === 'needs_review' || inv?.review_status === 'needs_review') return 'ready';
   if (isInboxInvoice(inv)) return 'ready';
   return 'waiting';
+}
+
+/** OCR confidence may be 0–1 or already 0–100. */
+function confidenceToPercent(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (n <= 1) return Math.round(n * 100);
+  return Math.round(Math.min(n, 100));
 }

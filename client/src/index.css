@@ -14582,36 +14582,45 @@ select.invoice-field-suspect {
 
 /* Purchase invoices Inbox / Register */
 .invoice-workspace-tabs {
-  display: flex;
-  gap: 6px;
+  display: inline-flex;
+  gap: 4px;
   margin: 0 0 14px;
   padding: 4px;
   width: fit-content;
   max-width: 100%;
-  background: #eef2f7;
-  border-radius: 14px;
+  background: #f1f5f9;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
 }
 
 .invoice-workspace-tab {
   appearance: none;
-  border: none;
-  background: transparent;
+  border: none !important;
+  background: transparent !important;
   color: #475569;
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  padding: 10px 18px;
-  border-radius: 11px;
+  padding: 8px 16px;
+  border-radius: 999px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: none !important;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
-.invoice-workspace-tab.is-active {
-  background: #fff;
+.invoice-workspace-tab:hover:not(:disabled),
+.invoice-workspace-tab:focus-visible {
+  background: #e2e8f0 !important;
   color: #0f172a;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  outline: none;
+}
+
+.invoice-workspace-tab.is-active,
+.invoice-workspace-tab.is-active:hover:not(:disabled) {
+  background: #0f172a !important;
+  color: #fff !important;
 }
 
 .invoice-workspace-tab-count {
@@ -14625,9 +14634,10 @@ select.invoice-field-suspect {
   text-align: center;
 }
 
-.invoice-workspace-tab.is-active .invoice-workspace-tab-count {
-  background: #e0f2fe;
-  color: #0369a1;
+.invoice-workspace-tab.is-active .invoice-workspace-tab-count,
+.invoice-workspace-tab.is-active:hover:not(:disabled) .invoice-workspace-tab-count {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
 }
 
 .invoice-workspace-chips {
@@ -14639,8 +14649,8 @@ select.invoice-field-suspect {
 
 .invoice-workspace-chip {
   appearance: none;
-  border: 1px solid #dbe3ee;
-  background: #fff;
+  border: 1px solid #e2e8f0 !important;
+  background: #fff !important;
   color: #475569;
   font-size: 0.8125rem;
   font-weight: 600;
@@ -14650,17 +14660,23 @@ select.invoice-field-suspect {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+  box-shadow: none !important;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
-.invoice-workspace-chip:hover {
-  border-color: #94a3b8;
+.invoice-workspace-chip:hover:not(:disabled),
+.invoice-workspace-chip:focus-visible {
+  background: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a;
+  outline: none;
 }
 
-.invoice-workspace-chip.is-active {
-  border-color: #0f172a;
-  background: #0f172a;
-  color: #fff;
+.invoice-workspace-chip.is-active,
+.invoice-workspace-chip.is-active:hover:not(:disabled) {
+  border-color: #0f172a !important;
+  background: #0f172a !important;
+  color: #fff !important;
 }
 
 .invoice-workspace-chip-count {
@@ -14784,99 +14800,157 @@ select.invoice-field-suspect {
 .invoice-quick-board-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
-.invoice-quick-card {
+.invoice-quick-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 16px 20px;
-  padding: 18px 20px;
+  grid-template-columns:
+    72px
+    minmax(140px, 1.4fr)
+    minmax(110px, 0.9fr)
+    minmax(100px, 0.8fr)
+    72px
+    minmax(100px, 0.7fr)
+    auto;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 12px 16px;
   background: #fff;
   border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.25s ease,
-    transform 0.2s ease;
+  border-radius: 12px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
 }
 
-.invoice-quick-card.is-clickable {
+.invoice-quick-row.is-clickable {
   cursor: pointer;
 }
 
-.invoice-quick-card.is-clickable:hover {
+.invoice-quick-row.is-clickable:hover {
   border-color: #94a3b8;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
 }
 
-.invoice-quick-card.is-ready {
-  border-color: #cbd5e1;
-}
-
-.invoice-quick-card.is-just-ready {
+.invoice-quick-row.is-just-ready {
   border-color: #86efac;
   background: #f0fdf4;
 }
 
-.invoice-quick-card.is-confirmed {
+.invoice-quick-row.is-confirmed {
   background: #f8fafc;
-  border-color: #e2e8f0;
-  opacity: 0.92;
+  opacity: 0.9;
 }
 
-.invoice-quick-card.is-error {
+.invoice-quick-row.is-error,
+.invoice-quick-row.needs-attention:not(.is-confirmed) {
   border-color: #fecaca;
   background: #fffafa;
 }
 
-.invoice-quick-card-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.invoice-quick-row-label {
+  display: block;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-bottom: 2px;
 }
 
-.invoice-quick-card-file {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+.invoice-quick-row-value {
+  display: block;
+  font-size: 0.875rem;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.invoice-quick-card-file strong {
+.invoice-quick-row-value.is-emphasis {
   font-size: 0.9375rem;
+  font-weight: 700;
   color: #0f172a;
-  word-break: break-word;
 }
 
-.invoice-quick-card-hint {
-  font-size: 0.75rem;
+.invoice-quick-row-value.is-total {
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
 }
 
-.invoice-quick-card-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.9fr) minmax(0, 0.7fr);
-  gap: 12px;
-}
-
-.invoice-quick-card-fields label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.invoice-quick-row-supplier,
+.invoice-quick-row-number,
+.invoice-quick-row-total,
+.invoice-quick-row-confidence,
+.invoice-quick-row-status {
   min-width: 0;
-  margin: 0;
-  font-size: 0.75rem;
-  font-weight: 600;
+}
+
+.invoice-quick-row-flag {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #b45309;
+  background: #fffbeb;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.invoice-quick-confidence {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: #64748b;
 }
 
-.invoice-quick-card-side {
+.invoice-quick-confidence.is-high {
+  color: #15803d;
+}
+
+.invoice-quick-confidence.is-mid {
+  color: #b45309;
+}
+
+.invoice-quick-confidence.is-low {
+  color: #dc2626;
+}
+
+.invoice-quick-row-status {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 110px;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.invoice-quick-row-progress {
+  width: 72px;
+}
+
+.invoice-quick-row-error {
+  font-size: 0.6875rem;
+  color: #dc2626;
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.invoice-quick-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.invoice-quick-row-open {
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
 .invoice-quick-board-done {
@@ -14894,19 +14968,43 @@ select.invoice-field-suspect {
   font-size: 0.9375rem;
 }
 
-@media (max-width: 800px) {
-  .invoice-quick-card {
-    grid-template-columns: 1fr;
+@media (max-width: 900px) {
+  .invoice-quick-row {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      'source status'
+      'supplier supplier'
+      'number total'
+      'confidence actions';
   }
 
-  .invoice-quick-card-fields {
-    grid-template-columns: 1fr;
+  .invoice-quick-row-source {
+    grid-area: source;
   }
 
-  .invoice-quick-card-side {
-    align-items: stretch;
-    flex-direction: row;
-    flex-wrap: wrap;
+  .invoice-quick-row-supplier {
+    grid-area: supplier;
+  }
+
+  .invoice-quick-row-number {
+    grid-area: number;
+  }
+
+  .invoice-quick-row-total {
+    grid-area: total;
+  }
+
+  .invoice-quick-row-confidence {
+    grid-area: confidence;
+  }
+
+  .invoice-quick-row-status {
+    grid-area: status;
+    align-items: flex-end;
+  }
+
+  .invoice-quick-row-actions {
+    grid-area: actions;
   }
 }
 

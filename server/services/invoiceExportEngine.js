@@ -24,6 +24,7 @@ const LIST_SELECT_BASE = `
   IRN,
   status,
   review_status,
+  ocr_confidence_level,
   supplier_id,
   file_url,
   created_at,
