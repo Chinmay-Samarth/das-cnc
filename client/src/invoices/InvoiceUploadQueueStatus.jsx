@@ -113,10 +113,20 @@ export default function InvoiceUploadQueueStatus() {
   const { jobs, dismissJob, queueSummary } = useInvoiceUploadQueue();
   const [expanded, setExpanded] = useState(false);
 
+  const bulkBatchParam =
+    location.pathname.startsWith('/invoices/bulk-review')
+      ? new URLSearchParams(location.search).get('batch')
+      : '';
+
   const visibleJobs = useMemo(
     () =>
-      jobs.filter((job) => !isOnJobEditPath(location.pathname, location.search, job)),
-    [jobs, location.pathname, location.search]
+      jobs.filter((job) => {
+        if (isOnJobEditPath(location.pathname, location.search, job)) return false;
+        // Hide batch jobs while the bulk review window is open for that batch.
+        if (bulkBatchParam && job.batchId === bulkBatchParam) return false;
+        return true;
+      }),
+    [jobs, location.pathname, location.search, bulkBatchParam]
   );
 
   const queuedOnly = useMemo(
@@ -127,6 +137,17 @@ export default function InvoiceUploadQueueStatus() {
   if (!visibleJobs.length) return null;
 
   function openJob(job) {
+    // Multi-file batches open the fast bulk review window.
+    if (job.source === 'invoices' && job.batchId) {
+      const batchSize = jobs.filter(
+        (j) => j.source === 'invoices' && j.batchId === job.batchId
+      ).length;
+      if (batchSize >= 2) {
+        navigate(`/invoices/bulk-review?batch=${encodeURIComponent(job.batchId)}`);
+        return;
+      }
+    }
+
     if (job.editPath) {
       navigate(job.editPath);
       if (job.status === 'done' || job.status === 'error') {
@@ -184,14 +205,40 @@ export default function InvoiceUploadQueueStatus() {
               {summaryParts.join(' · ') || 'Working…'} · one at a time
             </span>
           </div>
-          <button
-            type="button"
-            className="invoice-upload-status-dismiss"
-            aria-label="Collapse queue"
-            onClick={() => setExpanded(false)}
-          >
-            <ChevronRight size={14} />
-          </button>
+          <div className="invoice-upload-queue-summary-actions">
+            {(() => {
+              const bulkBatch = visibleJobs.find(
+                (j) =>
+                  j.source === 'invoices' &&
+                  j.batchId &&
+                  visibleJobs.filter(
+                    (x) => x.batchId === j.batchId && x.source === 'invoices'
+                  ).length >= 2
+              );
+              if (!bulkBatch?.batchId) return null;
+              return (
+                <button
+                  type="button"
+                  className="mes-btn mes-btn-primary mes-btn-sm"
+                  onClick={() =>
+                    navigate(
+                      `/invoices/bulk-review?batch=${encodeURIComponent(bulkBatch.batchId)}`
+                    )
+                  }
+                >
+                  Bulk review
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              className="invoice-upload-status-dismiss"
+              aria-label="Collapse queue"
+              onClick={() => setExpanded(false)}
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
         </div>
 
         <div className="invoice-upload-queue-list">

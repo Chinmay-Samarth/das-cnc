@@ -14573,6 +14573,186 @@ select.invoice-field-suspect {
   }
 }
 
+.invoice-upload-queue-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Bulk OCR review (2+ invoices) */
+.invoice-bulk-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.invoice-bulk-review-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 0 0 16px;
+}
+
+.invoice-bulk-review-table-wrap {
+  overflow: auto;
+  border: 1px solid #d7dee8;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.invoice-bulk-review-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 720px;
+}
+
+.invoice-bulk-review-table th,
+.invoice-bulk-review-table td {
+  padding: 12px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #e8eef5;
+  font-size: 0.875rem;
+}
+
+.invoice-bulk-review-table th {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  background: #f8fafc;
+}
+
+.invoice-bulk-review-table tr {
+  transition: background-color 0.35s ease, box-shadow 0.35s ease;
+}
+
+.invoice-bulk-review-table tr.is-busy td {
+  transition: opacity 0.25s ease;
+}
+
+.invoice-bulk-review-table tr.is-ready {
+  background: #f8fafc;
+}
+
+.invoice-bulk-review-table tr.is-just-ready {
+  background: #ecfdf5;
+  box-shadow: inset 3px 0 0 #16a34a;
+}
+
+.invoice-bulk-review-table tr.is-confirmed {
+  background: #f0fdf4;
+}
+
+.invoice-bulk-review-table tr.is-error {
+  background: #fef2f2;
+}
+
+.invoice-bulk-row-progress {
+  margin-top: 8px;
+  max-width: 160px;
+}
+
+.invoice-bulk-placeholder {
+  display: inline-block;
+  min-height: 1.25em;
+}
+
+.invoice-bulk-file strong {
+  display: block;
+  font-size: 0.8125rem;
+  word-break: break-word;
+  max-width: 180px;
+}
+
+.invoice-bulk-supplier {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+}
+
+.invoice-bulk-create {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: #475569;
+  cursor: pointer;
+}
+
+.invoice-bulk-input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  background: #fff;
+}
+
+.invoice-bulk-input:read-only {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.invoice-bulk-input--narrow {
+  min-width: 120px;
+  max-width: 160px;
+}
+
+.invoice-bulk-amount {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.invoice-bulk-input--amount {
+  width: 110px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.invoice-bulk-row-actions {
+  white-space: nowrap;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.invoice-bulk-row-error {
+  margin: 6px 0 0;
+  font-size: 0.75rem;
+  color: #dc2626;
+  max-width: 200px;
+}
+
+.invoice-bulk-review-error-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.8125rem;
+}
+
+.mes-btn-sm {
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+}
+
+@keyframes invoice-bulk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: invoice-bulk-spin 0.8s linear infinite;
+}
+
 /* Admin factory dashboard */
 .mes-dashboard-kpis {
   display: grid;

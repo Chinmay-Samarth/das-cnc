@@ -1,7 +1,7 @@
 const axios = require('axios');
 const FormData = require('form-data');
 const { createClient } = require('@supabase/supabase-js');
-const { ensureSupplier, supplierPayloadFromOcrDoc } = require('./girnSupplierEngine');
+const { findExistingSupplier, supplierPayloadFromOcrDoc } = require('./girnSupplierEngine');
 const { finalizeOcrReview } = require('./invoiceReviewEngine');
 const { applyOcrMemory } = require('./supplierOcrMemoryEngine');
 
@@ -9,6 +9,21 @@ const supabase = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SERVICE_KEY
 );
+
+/** Cached probe: invoices.uploaded_by may not exist until migration is applied. */
+let uploadedByColumnSupported = null;
+
+async function invoicesSupportUploadedBy() {
+  if (uploadedByColumnSupported != null) return uploadedByColumnSupported;
+  const { error } = await supabase.from('invoices').select('uploaded_by').limit(1);
+  uploadedByColumnSupported = !error;
+  if (error) {
+    console.warn(
+      'invoices.uploaded_by missing — apply server/migrations/20261212_invoice_upload_audit.sql'
+    );
+  }
+  return uploadedByColumnSupported;
+}
 
 function normalizeOcrParseUrl(raw) {
   const trimmed = String(raw || '').trim().replace(/\/+$/, '');
@@ -220,10 +235,14 @@ function normalizeTaxItems(ocrResult) {
   return [{ kind: 'IGST', rate: 18, base: baseAmount, amount: taxAmount }];
 }
 
-async function updateInvoiceStatus(invoiceId, status) {
+async function updateInvoiceStatus(invoiceId, status, extra = null) {
+  const patch = { status };
+  if (extra && typeof extra === 'object') {
+    Object.assign(patch, extra);
+  }
   const { error } = await supabase
     .from('invoices')
-    .update({ status })
+    .update(patch)
     .eq('id', invoiceId);
 
   if (error) throw error;
@@ -262,7 +281,8 @@ async function resolveSupplier(ocrResult) {
   }
 
   try {
-    return await ensureSupplier(payload);
+    // Never auto-create during OCR — review UI asks the user once.
+    return await findExistingSupplier(payload);
   } catch (err) {
     console.error('Supplier resolve error:', err);
     return null;
@@ -341,7 +361,18 @@ async function parseInvoiceWithCustomOcr(file) {
   }
 }
 
-async function uploadInvoiceFile(file) {
+/**
+ * @param {object} file multer-like { buffer, originalname, mimetype }
+ * @param {string|null} uploadedBy
+ * @param {object} [options]
+ * @param {string} [options.preferredRegisterSerial]
+ * @param {string} [options.importSource]
+ * @param {string} [options.importFilename]
+ * @param {string} [options.importPath]
+ * @param {string} [options.initialStatus] default extracting
+ * @param {string|null} [options.importError]
+ */
+async function uploadInvoiceFile(file, uploadedBy = null, options = {}) {
   const fileName = `invoices/${Date.now()}_${file.originalname || 'invoice.pdf'}`;
 
   const { error: storageError } = await supabase.storage
@@ -356,21 +387,83 @@ async function uploadInvoiceFile(file) {
 
   const publicUrl = publicUrlData?.publicUrl || null;
 
-  const { data: invoice, error: dbError } = await supabase
+  const preferred =
+    options.preferredRegisterSerial != null
+      ? String(options.preferredRegisterSerial).trim().toUpperCase()
+      : '';
+
+  const insertRow = {
+    status: options.initialStatus || 'extracting',
+    file_url: publicUrl,
+  };
+  if (preferred) insertRow.register_serial = preferred;
+  if (options.importSource) insertRow.import_source = options.importSource;
+  if (options.importFilename) insertRow.import_filename = options.importFilename;
+  if (options.importPath) insertRow.import_path = options.importPath;
+  if (options.importSource) insertRow.imported_at = new Date().toISOString();
+  if (options.importError != null) insertRow.import_error = options.importError;
+  if (uploadedBy && (await invoicesSupportUploadedBy())) {
+    insertRow.uploaded_by = uploadedBy;
+  }
+
+  let { data: invoice, error: dbError } = await supabase
     .from('invoices')
-    .insert({ status: 'extracting', file_url: publicUrl })
+    .insert(insertRow)
     .select()
     .single();
 
+  // Older DBs may lack folder-import columns until migration is applied.
+  if (
+    dbError &&
+    (dbError.code === 'PGRST204' || /import_/i.test(dbError.message || ''))
+  ) {
+    console.warn(
+      'invoices import_* columns missing — apply server/migrations/20261212_invoice_folder_import.sql'
+    );
+    const fallback = { ...insertRow };
+    delete fallback.import_source;
+    delete fallback.import_filename;
+    delete fallback.import_path;
+    delete fallback.imported_at;
+    delete fallback.import_error;
+    const retry = await supabase.from('invoices').insert(fallback).select().single();
+    invoice = retry.data;
+    dbError = retry.error;
+  }
+
   if (dbError) throw dbError;
+
+  try {
+    const { recordActivityEvent, EVENT_TYPES } = require('./activityFeedEngine');
+    void recordActivityEvent({
+      eventType: EVENT_TYPES.PURCHASE_INVOICE_UPLOADED,
+      title:
+        options.importSource === 'folder'
+          ? 'Purchase invoice imported from folder'
+          : 'Purchase invoice uploaded',
+      body: file.originalname || 'invoice.pdf',
+      entityType: 'purchase_invoice',
+      entityId: invoice.id,
+      href: `/invoices/${invoice.id}/review`,
+      actorId: uploadedBy || null,
+      payload: {
+        file_name: file.originalname || null,
+        import_source: options.importSource || null,
+        register_serial: preferred || null,
+        permanent: true,
+      },
+    });
+  } catch (auditErr) {
+    console.error('Invoice upload audit event failed:', auditErr.message || auditErr);
+  }
 
   return { invoice, file, publicUrl };
 }
 
-async function processInvoiceOCR(invoiceId, file, publicUrl) {
+async function processInvoiceOCR(invoiceId, file, publicUrl, options = {}) {
   let ocrResult = await parseInvoiceWithCustomOcr(file);
 
-  await updateInvoiceStatus(invoiceId, 'saving');
+  await updateInvoiceStatus(invoiceId, 'saving', { import_error: null });
 
   // Resolve supplier from OCR, then fill empty/weak identity from OCR memory.
   let supplierId = await resolveSupplier(ocrResult);
@@ -432,8 +525,14 @@ async function processInvoiceOCR(invoiceId, file, publicUrl) {
   }
 
   const existing = await getInvoice(invoiceId);
+  const preferred =
+    options.preferredRegisterSerial != null
+      ? String(options.preferredRegisterSerial).trim().toUpperCase()
+      : '';
   const registerSerial =
-    existing?.register_serial || (await nextRegisterSerial(existing?.created_at || new Date()));
+    preferred ||
+    existing?.register_serial ||
+    (await nextRegisterSerial(existing?.created_at || new Date()));
 
   const invoiceDraft = {
     file_url: publicUrl,
@@ -452,6 +551,7 @@ async function processInvoiceOCR(invoiceId, file, publicUrl) {
     customer_GSTIN: null,
     IRN: emptyToNull(ocrResult?.invoice?.irn),
     supplier_id: supplierId,
+    import_error: null,
   };
 
   const reviewResult = await finalizeOcrReview(invoiceId, ocrResult, invoiceDraft);
@@ -468,19 +568,46 @@ async function processInvoiceOCR(invoiceId, file, publicUrl) {
   };
 }
 
-async function startInvoiceOCR(file) {
-  const uploaded = await uploadInvoiceFile(file);
+async function markInvoiceOcrFailed(invoiceId, err) {
+  const message =
+    (err && (err.message || String(err))) || 'Invoice OCR processing failed';
+  try {
+    await updateInvoiceStatus(invoiceId, 'error', { import_error: message.slice(0, 2000) });
+  } catch (statusErr) {
+    // Column may be missing before migration — still mark status=error.
+    if (statusErr?.code === 'PGRST204' || /import_error/i.test(statusErr?.message || '')) {
+      try {
+        await updateInvoiceStatus(invoiceId, 'error');
+        return;
+      } catch (fallbackErr) {
+        console.error('Unable to mark invoice processing as failed', fallbackErr);
+        return;
+      }
+    }
+    console.error('Unable to mark invoice processing as failed', statusErr);
+  }
+}
+
+/**
+ * @param {object} file
+ * @param {string|null} uploadedBy
+ * @param {object} [options] same as uploadInvoiceFile + preferredRegisterSerial
+ */
+async function startInvoiceOCR(file, uploadedBy = null, options = {}) {
+  const uploaded = await uploadInvoiceFile(file, uploadedBy, {
+    ...options,
+    initialStatus: options.initialStatus || 'extracting',
+  });
+  const preferred =
+    options.preferredRegisterSerial || uploaded.invoice.register_serial || null;
   const processing = processInvoiceOCR(
     uploaded.invoice.id,
     uploaded.file,
-    uploaded.publicUrl
+    uploaded.publicUrl,
+    { preferredRegisterSerial: preferred }
   ).catch(async (err) => {
     console.error('Invoice processing error', err);
-    try {
-      await updateInvoiceStatus(uploaded.invoice.id, 'error');
-    } catch (statusErr) {
-      console.error('Unable to mark invoice processing as failed', statusErr);
-    }
+    await markInvoiceOcrFailed(uploaded.invoice.id, err);
   });
 
   return {
@@ -489,9 +616,37 @@ async function startInvoiceOCR(file) {
   };
 }
 
-async function extractInvoiceNow(file) {
-  const uploaded = await uploadInvoiceFile(file);
-  return processInvoiceOCR(uploaded.invoice.id, uploaded.file, uploaded.publicUrl);
+async function extractInvoiceNow(file, uploadedBy = null, options = {}) {
+  const uploaded = await uploadInvoiceFile(file, uploadedBy, options);
+  const preferred =
+    options.preferredRegisterSerial || uploaded.invoice.register_serial || null;
+  return processInvoiceOCR(uploaded.invoice.id, uploaded.file, uploaded.publicUrl, {
+    preferredRegisterSerial: preferred,
+  });
+}
+
+/**
+ * Re-run OCR for an existing invoice that already has file_url (e.g. folder import error).
+ * Caller must supply a multer-like file buffer (downloaded from storage or disk).
+ */
+async function retryInvoiceOCR(invoiceId, file, options = {}) {
+  const existing = await getInvoice(invoiceId);
+  if (!existing) throw Object.assign(new Error('Invoice not found'), { status: 404 });
+
+  await updateInvoiceStatus(invoiceId, 'extracting', { import_error: null });
+  const preferred =
+    options.preferredRegisterSerial ||
+    existing.register_serial ||
+    null;
+
+  try {
+    return await processInvoiceOCR(invoiceId, file, existing.file_url, {
+      preferredRegisterSerial: preferred,
+    });
+  } catch (err) {
+    await markInvoiceOcrFailed(invoiceId, err);
+    throw err;
+  }
 }
 
 module.exports = {
@@ -499,7 +654,12 @@ module.exports = {
   getInvoice,
   processInvoiceOCR,
   startInvoiceOCR,
+  retryInvoiceOCR,
+  uploadInvoiceFile,
   updateInvoiceStatus,
+  markInvoiceOcrFailed,
+  nextRegisterSerial,
   toIsoDate,
   parseInvoiceWithCustomOcr,
+  invoicesSupportUploadedBy,
 };

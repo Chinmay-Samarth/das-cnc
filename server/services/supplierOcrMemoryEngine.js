@@ -28,10 +28,14 @@ function isWeakGstin(value) {
   return g.length < 15;
 }
 
+const OWN_COMPANY_NAME_RE =
+  /\bdas\s*c\s*n\s*c\b|\bdas\s*cnc\b|\bdas\s*cnc\s*(?:products?\s*)?(?:pvt|private)?\s*(?:ltd|limited)?\b/i;
+
 function isWeakName(value) {
   const n = clean(value);
   if (!n) return true;
   if (n.length < 4) return true;
+  if (OWN_COMPANY_NAME_RE.test(n)) return true;
   // Address-like OCR noise used as "name"
   if (
     /district|kanchee|layout|cross|peenya|industrial|fac\.|sipcot/i.test(n) &&
@@ -39,6 +43,10 @@ function isWeakName(value) {
   ) {
     return true;
   }
+  const letters = (n.match(/[A-Za-z]/g) || []);
+  if (letters.length < 5) return true;
+  const vowels = letters.filter((c) => /[aeiou]/i.test(c)).length;
+  if (letters.length >= 8 && vowels / letters.length < 0.12) return true;
   return false;
 }
 

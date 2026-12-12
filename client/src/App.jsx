@@ -19,6 +19,7 @@ import ImageLibraryPage from './library/ImageLibraryPage';
 import InvoicesPage from './pages/InvoicesPage';
 import InvoiceDetails from './components/Invoices/InvoiceDetails';
 import InvoiceOcrReviewPage from './invoices/InvoiceOcrReviewPage';
+import InvoiceBulkReviewPage from './invoices/InvoiceBulkReviewPage';
 import CustomersPage from './customers/CustomersPage';
 import CustomerDetailsPage from './customers/CustomerDetailsPage';
 import AddCustomerPage from './customers/AddCustomerPage';
@@ -233,6 +234,7 @@ export default function App() {
               <Route path="/images" element={<ImageLibraryPage />} />
               <Route path="/invoices" element={<InvoicesPage />} />
               <Route path="/purchase-payments" element={<PurchasePaymentsPage />} />
+              <Route path="/invoices/bulk-review" element={<InvoiceBulkReviewPage />} />
               <Route path="/invoices/:id/review" element={<InvoiceOcrReviewPage />} />
               <Route path="/invoices/:id" element={<InvoiceDetails />} />
               <Route path="/sales-invoices" element={<SalesInvoicesPage />} />

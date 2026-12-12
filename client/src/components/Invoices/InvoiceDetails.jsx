@@ -13,7 +13,7 @@ import {
 import api from "../../api/client";
 import { appAlert, appConfirm, appForm } from "../../components/dialog";
 import InvoicePdfViewer from "./InvoicePdfViewer";
-import { formatDisplayDate, toISODateString } from '../../utils/dateFormat';
+import { formatDisplayDate, formatDisplayDateTime, toISODateString } from '../../utils/dateFormat';
 import { useAuth } from '../../auth/authContext';
 import { SkeletonInvoiceDetails } from '../../components/mes';
 
@@ -196,6 +196,18 @@ export default function InvoiceDetails() {
         if (!mounted) return;
 
         const data = invoiceRes.data.invoice;
+        const st = String(data?.status || '');
+        const rs = String(data?.review_status || '');
+        if (
+          st === 'error' ||
+          st === 'needs_review' ||
+          rs === 'needs_review' ||
+          st === 'extracting' ||
+          st === 'saving'
+        ) {
+          navigate(`/invoices/${id}/review`, { replace: true });
+          return;
+        }
         setInvoice(data);
         setTallyEnabled(Boolean(invoiceRes.data.tally_enabled));
         setLineItems(data.line_items ?? []);
@@ -218,7 +230,7 @@ export default function InvoiceDetails() {
 
     loadInvoice();
     return () => { mounted = false; };
-  }, [id]);
+  }, [id, navigate]);
 
   useEffect(() => {
     if (!actionMessage) return undefined;
@@ -561,6 +573,38 @@ export default function InvoiceDetails() {
                 View Details &gt;
               </button>
             )}
+          </section>
+
+          <section style={styles.card}>
+            <span style={styles.sectionTitle}>Audit</span>
+            <div style={styles.taxRows}>
+              <div style={styles.summaryLine}>
+                <span style={styles.summaryLabel}>Uploaded</span>
+                <span style={styles.summaryValue}>
+                  {formatDisplayDateTime(invoice.uploaded_at || invoice.created_at)}
+                </span>
+              </div>
+              <div style={styles.summaryLine}>
+                <span style={styles.summaryLabel}>Uploaded by</span>
+                <span style={styles.summaryValue}>
+                  {invoice.uploaded_by_name || '—'}
+                </span>
+              </div>
+              <div style={styles.summaryLine}>
+                <span style={styles.summaryLabel}>Reviewed</span>
+                <span style={styles.summaryValue}>
+                  {invoice.reviewed_at
+                    ? formatDisplayDateTime(invoice.reviewed_at)
+                    : '—'}
+                </span>
+              </div>
+              <div style={styles.summaryLine}>
+                <span style={styles.summaryLabel}>Reviewed by</span>
+                <span style={styles.summaryValue}>
+                  {invoice.reviewed_by_name || '—'}
+                </span>
+              </div>
+            </div>
           </section>
 
           <section style={styles.card}>

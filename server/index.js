@@ -27,6 +27,10 @@ const { evaluateReorderAlerts } = require('./services/reorderAlertEngine');
 const { evaluatePredictiveReorder } = require('./services/predictiveReorderEngine');
 const { applyCurrentWeek } = require('./services/nightShiftRosterEngine');
 const { migratePlaintextPasswords } = require('./services/passwordService');
+const {
+  importEnabled,
+  runInvoiceFolderImportTick,
+} = require('./services/invoiceFolderImportEngine');
 const cors = require('cors');
 const { initSocket, attachConnectionHandlers } = require('./socket');
 const { isTallyEnabled, tallyCompany, tallyUrl } = require('./services/tallyClient');
@@ -231,6 +235,35 @@ cron.schedule('*/20 * * * *', async () => {
 }, {
   timezone: process.env.TIMEZONE || 'Asia/Kolkata'
 });
+
+// Shared-folder purchase invoice import (filename → register_serial)
+if (importEnabled()) {
+  const importCron = String(process.env.INVOICE_IMPORT_CRON || '*/2 * * * *').trim();
+  if (cron.validate(importCron)) {
+    cron.schedule(
+      importCron,
+      async () => {
+        try {
+          const result = await runInvoiceFolderImportTick();
+          if (result && !result.skipped && (result.processed || result.errors)) {
+            console.log('[cron] Invoice folder import:', result);
+          }
+        } catch (err) {
+          console.error('Invoice folder import failed:', err);
+        }
+      },
+      { timezone: process.env.TIMEZONE || 'Asia/Kolkata' }
+    );
+    console.log(`[boot] Invoice folder import enabled (cron ${importCron})`);
+    setTimeout(() => {
+      runInvoiceFolderImportTick().catch((err) =>
+        console.error('Initial invoice folder import failed:', err)
+      );
+    }, 15000);
+  } else {
+    console.warn(`[boot] Invalid INVOICE_IMPORT_CRON="${importCron}" — folder import not scheduled`);
+  }
+}
 
 // Run once shortly after boot so the inbox is not empty until the first cron tick
 setTimeout(() => {

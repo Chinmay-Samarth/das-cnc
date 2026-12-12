@@ -415,13 +415,15 @@ async function buildReviewPayload(invoiceId) {
     throw err;
   }
 
-  const { supplierPayloadFromInvoice, ensureSupplier } = require('./girnSupplierEngine');
+  const { supplierPayloadFromInvoice, findExistingSupplier } = require('./girnSupplierEngine');
   let suggestedSupplier = supplierPayloadFromInvoice(invoice);
   let supplierLedger = { status: invoice.supplier_id ? 'linked' : 'missing', created: false };
 
+  // Link only if the supplier already exists — never auto-create here.
+  // The review UI asks the user once before creating from scanned name/GSTIN.
   if (!invoice.supplier_id && (suggestedSupplier.name || suggestedSupplier.GSTIN)) {
     try {
-      const supplierId = await ensureSupplier(suggestedSupplier);
+      const supplierId = await findExistingSupplier(suggestedSupplier);
       if (supplierId) {
         const { error: linkErr } = await supabase
           .from('invoices')
@@ -430,14 +432,13 @@ async function buildReviewPayload(invoiceId) {
         if (linkErr) throw linkErr;
         invoice = await getInvoice(invoiceId);
         suggestedSupplier = supplierPayloadFromInvoice(invoice);
-        supplierLedger = {
-          status: 'created',
-          created: true,
-        };
+        supplierLedger = { status: 'linked', created: false };
+      } else {
+        supplierLedger = { status: 'suggested', created: false };
       }
     } catch (err) {
-      console.error('Auto-create supplier on invoice review failed:', err.message || err);
-      supplierLedger = { status: 'missing', created: false };
+      console.error('Supplier lookup on invoice review failed:', err.message || err);
+      supplierLedger = { status: 'suggested', created: false };
     }
   }
 
@@ -475,6 +476,66 @@ async function upsertAliases(supplierId, lines, actorId) {
   return upsertSupplierItemAliases(supplierId, lines, actorId);
 }
 
+/**
+ * Create (or link) a supplier from scanned OCR identity after the user confirms.
+ */
+async function createSupplierForInvoice(invoiceId, body = {}) {
+  const invoice = await getInvoice(invoiceId);
+  if (!invoice) {
+    const err = new Error('Invoice not found');
+    err.status = 404;
+    throw err;
+  }
+
+  if (invoice.supplier_id) {
+    return {
+      invoice,
+      supplier_id: invoice.supplier_id,
+      created: false,
+      supplier_ledger: { status: 'linked', created: false },
+    };
+  }
+
+  const { supplierPayloadFromInvoice, ensureSupplier } = require('./girnSupplierEngine');
+  const suggested = {
+    ...supplierPayloadFromInvoice(invoice),
+    ...(body.suggested_supplier && typeof body.suggested_supplier === 'object'
+      ? body.suggested_supplier
+      : {}),
+  };
+
+  if (!suggested.name && !suggested.GSTIN) {
+    const err = new Error('Scanned supplier name or GSTIN is required to create a supplier');
+    err.status = 400;
+    throw err;
+  }
+
+  const before = await ensureSupplier(suggested, { createIfMissing: false });
+  const supplierId = before || (await ensureSupplier(suggested, { createIfMissing: true }));
+  if (!supplierId) {
+    const err = new Error('Unable to create supplier from scanned details');
+    err.status = 500;
+    throw err;
+  }
+
+  const { error: linkErr } = await supabase
+    .from('invoices')
+    .update({ supplier_id: supplierId })
+    .eq('id', invoiceId);
+  if (linkErr) throw linkErr;
+
+  const linked = await getInvoice(invoiceId);
+  return {
+    invoice: linked,
+    supplier_id: supplierId,
+    created: !before,
+    supplier_ledger: {
+      status: before ? 'linked' : 'created',
+      created: !before,
+    },
+  };
+}
+
 async function confirmReview(invoiceId, body, actorId) {
   const invoice = await getInvoice(invoiceId);
   if (!invoice) {
@@ -486,12 +547,17 @@ async function confirmReview(invoiceId, body, actorId) {
   const lines = Array.isArray(body.lines) ? body.lines : [];
   let supplierId = body.supplier_id || invoice.supplier_id;
 
-  if (!supplierId) {
+  if (!supplierId && body.create_supplier) {
     const { supplierPayloadFromInvoice, ensureSupplier } = require('./girnSupplierEngine');
     try {
-      const suggested = supplierPayloadFromInvoice(invoice);
+      const suggested = {
+        ...supplierPayloadFromInvoice(invoice),
+        ...(body.suggested_supplier && typeof body.suggested_supplier === 'object'
+          ? body.suggested_supplier
+          : {}),
+      };
       if (suggested.name || suggested.GSTIN) {
-        supplierId = await ensureSupplier(suggested);
+        supplierId = await ensureSupplier(suggested, { createIfMissing: true });
         if (supplierId) {
           const { error: linkErr } = await supabase
             .from('invoices')
@@ -501,7 +567,24 @@ async function confirmReview(invoiceId, body, actorId) {
         }
       }
     } catch (ensureErr) {
-      console.error('Confirm-review supplier ensure failed:', ensureErr.message || ensureErr);
+      console.error('Confirm-review supplier create failed:', ensureErr.message || ensureErr);
+    }
+  } else if (!supplierId) {
+    const { supplierPayloadFromInvoice, findExistingSupplier } = require('./girnSupplierEngine');
+    try {
+      const suggested = supplierPayloadFromInvoice(invoice);
+      if (suggested.name || suggested.GSTIN) {
+        supplierId = await findExistingSupplier(suggested);
+        if (supplierId) {
+          const { error: linkErr } = await supabase
+            .from('invoices')
+            .update({ supplier_id: supplierId })
+            .eq('id', invoiceId);
+          if (linkErr) throw linkErr;
+        }
+      }
+    } catch (lookupErr) {
+      console.error('Confirm-review supplier lookup failed:', lookupErr.message || lookupErr);
     }
   }
 
@@ -942,6 +1025,7 @@ module.exports = {
   classifyLinesForReview,
   buildReviewPayload,
   confirmReview,
+  createSupplierForInvoice,
   finalizeOcrReview,
   upsertAliases,
   lookupAlias,

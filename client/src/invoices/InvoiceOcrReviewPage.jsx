@@ -10,7 +10,7 @@ import {
   SkeletonInvoiceReview,
   StatusBadge,
 } from '../components/mes';
-import { appAlert } from '../components/dialog';
+import { appAlert, appConfirm } from '../components/dialog';
 import { getCategoryConfig } from '../girn/girnCategoryConfig';
 import InvoiceRecheckLineTable from './InvoiceRecheckLineTable';
 import InvoiceRecheckTaxTable, { recalcTax, taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
@@ -140,6 +140,7 @@ export default function InvoiceOcrReviewPage() {
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [retryingOcr, setRetryingOcr] = useState(false);
   const [error, setError] = useState('');
   const repairKeyRef = useRef('');
   const [invoice, setInvoice] = useState(null);
@@ -151,6 +152,7 @@ export default function InvoiceOcrReviewPage() {
   const [supplierCreditDays, setSupplierCreditDays] = useState(null);
   const [suggestedSupplier, setSuggestedSupplier] = useState(null);
   const [supplierLedger, setSupplierLedger] = useState(null);
+  const supplierCreatePromptedRef = useRef('');
   const [header, setHeader] = useState({
     invoice_number: '',
     invoice_date: '',
@@ -181,16 +183,17 @@ export default function InvoiceOcrReviewPage() {
         return;
       }
 
-      if (invStatus === 'error') {
-        setInvoice(detail.data.invoice);
-        setError('OCR processing failed for this invoice.');
-        return;
-      }
-
       const { data } = await api.get(`/invoices/${id}/review`);
       const inv = data.invoice;
       setInvoice(inv);
       setReview(data.review);
+      if (invStatus === 'error' || inv?.status === 'error') {
+        setError(
+          inv.import_error ||
+            detail.data?.invoice?.import_error ||
+            'OCR processing failed for this invoice. You can retry OCR or fill fields manually.'
+        );
+      }
       const suggested = data.suggested_supplier || null;
       setSuggestedSupplier(suggested);
       setSupplierLedger(data.supplier_ledger || null);
@@ -240,10 +243,82 @@ export default function InvoiceOcrReviewPage() {
 
   useEffect(() => {
     handledCompleteRef.current = false;
+    supplierCreatePromptedRef.current = '';
     setInvoice(null);
     setLoading(true);
     load();
   }, [load]);
+
+  // Ask once when OCR found a supplier that is not in the ledger yet.
+  useEffect(() => {
+    if (loading || processing || !id) return undefined;
+    if (supplierId) return undefined;
+    if (supplierLedger?.status !== 'suggested') return undefined;
+    const name = String(suggestedSupplier?.name || '').trim();
+    const gstin = String(suggestedSupplier?.GSTIN || '').trim();
+    if (!name && !gstin) return undefined;
+
+    const promptKey = `${id}:${name}|${gstin}`;
+    if (supplierCreatePromptedRef.current === promptKey) return undefined;
+    supplierCreatePromptedRef.current = promptKey;
+
+    let cancelled = false;
+    (async () => {
+      const details = [name, gstin ? `GSTIN ${gstin}` : '']
+        .filter(Boolean)
+        .join(' · ');
+      const ok = await appConfirm({
+        title: 'Create supplier?',
+        tone: 'warning',
+        message:
+          `This supplier is not in the ledger yet:\n\n${details}\n\n` +
+          'Create a supplier with this name and GSTIN?',
+        confirmLabel: 'Create supplier',
+        cancelLabel: 'Select manually',
+      });
+      if (cancelled || !ok) return;
+
+      try {
+        const { data } = await api.post(`/invoices/${id}/create-supplier`, {
+          suggested_supplier: suggestedSupplier,
+        });
+        if (cancelled) return;
+        const createdId = data.supplier_id || data.invoice?.supplier_id || '';
+        const createdName =
+          data.invoice?.suppliers?.name || suggestedSupplier?.name || '';
+        setSupplierId(createdId);
+        setSupplierLabel(createdName);
+        setSupplierLedger(data.supplier_ledger || { status: 'created', created: true });
+        if (data.invoice) {
+          setInvoice((prev) => ({ ...(prev || {}), ...data.invoice }));
+        }
+        const credit = parseCreditDays(data.invoice?.suppliers?.credit_period_days);
+        if (credit != null) setSupplierCreditDays(credit);
+      } catch (err) {
+        if (!cancelled) {
+          await appAlert({
+            title: 'Could not create supplier',
+            tone: 'danger',
+            message:
+              err.response?.data?.error ||
+              err.message ||
+              'Unable to create supplier from the scanned details.',
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    loading,
+    processing,
+    id,
+    supplierId,
+    supplierLedger?.status,
+    suggestedSupplier,
+  ]);
 
   // Poll while OCR is still running (covers refresh / deep-link without queue job)
   useEffect(() => {
@@ -794,6 +869,31 @@ export default function InvoiceOcrReviewPage() {
     navigate('/invoices');
   }
 
+  async function handleRetryOcr() {
+    if (retryingOcr || submitting) return;
+    setRetryingOcr(true);
+    setError('');
+    try {
+      await api.post(`/invoices/${id}/retry-ocr`);
+      setInvoice((prev) => (prev ? { ...prev, status: 'extracting', import_error: null } : prev));
+      // Poll until OCR finishes, then reload review form.
+      for (let i = 0; i < 90; i += 1) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const { data } = await api.get(`/invoices/${id}`);
+        const st = data?.invoice?.status;
+        if (!isProcessingStatus(st)) {
+          await load();
+          return;
+        }
+      }
+      setError('OCR is still running. Refresh this page in a moment.');
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || 'Unable to retry OCR.');
+    } finally {
+      setRetryingOcr(false);
+    }
+  }
+
   // Initial open of details/edit/review, or OCR still running with no form data yet.
   if ((loading && !invoice) || (processing && !invoice)) {
     return (
@@ -866,7 +966,31 @@ export default function InvoiceOcrReviewPage() {
         }
       />
 
-      {error ? <AlertBanner tone="danger" title="Could not load">{error}</AlertBanner> : null}
+      {error ? (
+        <AlertBanner tone="danger" title={invoice?.status === 'error' ? 'Import / OCR error' : 'Could not load'}>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div>{error}</div>
+            {invoice?.status === 'error' && invoice?.file_url ? (
+              <div>
+                <button
+                  type="button"
+                  className="neutral-button"
+                  disabled={retryingOcr || submitting}
+                  onClick={handleRetryOcr}
+                >
+                  {retryingOcr ? 'Retrying OCR…' : 'Retry OCR'}
+                </button>
+              </div>
+            ) : null}
+            {invoice?.register_serial ? (
+              <div className="muted" style={{ fontSize: 13 }}>
+                Register serial: <strong>{invoice.register_serial}</strong>
+                {invoice.import_filename ? ` · File: ${invoice.import_filename}` : ''}
+              </div>
+            ) : null}
+          </div>
+        </AlertBanner>
+      ) : null}
 
       <div className="invoice-recheck-layout">
         <section className="mes-card invoice-recheck-pdf">
@@ -875,8 +999,8 @@ export default function InvoiceOcrReviewPage() {
           </header>
           <InvoicePdfViewer
             file={invoice?.file_url}
-            fileName={invoice?.file_url || ''}
-            title={invoice?.invoice_number || 'Scanned invoice'}
+            fileName={invoice?.import_filename || invoice?.file_url || ''}
+            title={invoice?.invoice_number || invoice?.register_serial || 'Scanned invoice'}
             loading={false}
             emptyTitle="File unavailable"
             emptyDescription="The uploaded file could not be previewed."
@@ -988,12 +1112,15 @@ export default function InvoiceOcrReviewPage() {
                 ) : null}
                 {supplierLedger?.status === 'created' ? (
                   <p className="muted" style={{ margin: '8px 0 0' }}>
-                    This supplier was not in the ledger. It was created automatically from the
-                    scan
+                    Supplier created from the scan
                     {supplierLabel ? (
                       <>
                         {' '}
-                        (<strong>{supplierLabel}</strong>)
+                        (<strong>{supplierLabel}</strong>
+                        {suggestedSupplier?.GSTIN
+                          ? ` · GSTIN ${suggestedSupplier.GSTIN}`
+                          : ''}
+                        )
                       </>
                     ) : null}
                     .
@@ -1003,8 +1130,8 @@ export default function InvoiceOcrReviewPage() {
                   <p className="muted" style={{ margin: '8px 0 0' }}>
                     Scanned supplier <strong>{suggestedSupplier.name}</strong>
                     {suggestedSupplier.GSTIN ? ` · GSTIN ${suggestedSupplier.GSTIN}` : ''} is
-                    not in the ledger and could not be created automatically. Pick or fix the
-                    supplier before confirming.
+                    not in the ledger. Create it when prompted, or pick an existing supplier
+                    before confirming.
                   </p>
                 ) : null}
                 {!supplierId && !suggestedSupplier?.name ? (

@@ -1,7 +1,12 @@
 const express = require('express');
 const multer = require('multer');
 const jwt = require('jsonwebtoken');
-const { getInvoice, startInvoiceOCR } = require('../services/invoiceOcrEngine');
+const axios = require('axios');
+const {
+  getInvoice,
+  startInvoiceOCR,
+  retryInvoiceOCR,
+} = require('../services/invoiceOcrEngine');
 const {
   recordVendorInvoicePayment,
   recordBulkVendorPayments,
@@ -35,6 +40,7 @@ const {
 const {
   buildReviewPayload,
   confirmReview,
+  createSupplierForInvoice,
   abandonReviewDraft,
   assertUniqueSupplierInvoiceNumber,
 } = require('../services/invoiceReviewEngine');
@@ -96,7 +102,7 @@ router.post('/upload', verifyEmployeeAuth, upload.single('invoice'), async (req,
     if (!file) {
       return res.status(400).json({ error: 'No file Uploaded' });
     }
-    const { invoice, processing } = await startInvoiceOCR(file);
+    const { invoice, processing } = await startInvoiceOCR(file, actorId(req));
     res.json({ status: 'extracting', id: invoice.id });
     await processing;
   } catch (err) {
@@ -358,12 +364,76 @@ router.post('/:id/confirm-review', verifyEmployeeAuth, async (req, res) => {
   }
 });
 
+router.post('/:id/create-supplier', verifyEmployeeAuth, async (req, res) => {
+  try {
+    const existing = await getInvoice(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Invoice not found' });
+    }
+    if (!isUnconfirmedInvoiceDraft(existing) && !isAdminUser(req.user)) {
+      return res.status(403).json({ error: 'Only admins can edit saved invoices' });
+    }
+
+    const result = await createSupplierForInvoice(req.params.id, req.body || {});
+    return res.json(result);
+  } catch (err) {
+    console.error('Invoice create-supplier error:', err);
+    return sendServiceError(res, err);
+  }
+});
+
 router.post('/:id/abandon-review', verifyEmployeeAuth, async (req, res) => {
   try {
     const result = await abandonReviewDraft(req.params.id);
     return res.json({ message: 'OCR draft discarded', ...result });
   } catch (err) {
     console.error('Invoice review abandon error:', err);
+    return sendServiceError(res, err);
+  }
+});
+
+/** Re-run OCR for error / failed drafts (e.g. folder import). */
+router.post('/:id/retry-ocr', verifyEmployeeAuth, async (req, res) => {
+  try {
+    const existing = await getInvoice(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Invoice not found' });
+    }
+    if (!isUnconfirmedInvoiceDraft(existing)) {
+      return res.status(400).json({ error: 'Only draft / error invoices can retry OCR' });
+    }
+    if (!existing.file_url) {
+      return res.status(400).json({ error: 'No source file on this invoice' });
+    }
+
+    const fileRes = await axios.get(existing.file_url, {
+      responseType: 'arraybuffer',
+      timeout: 120000,
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity,
+    });
+    const buffer = Buffer.from(fileRes.data);
+    const contentType =
+      fileRes.headers['content-type'] ||
+      (String(existing.import_filename || '').toLowerCase().endsWith('.pdf')
+        ? 'application/pdf'
+        : 'application/octet-stream');
+    const file = {
+      buffer,
+      originalname: existing.import_filename || existing.file_url.split('/').pop() || 'invoice.pdf',
+      mimetype: String(contentType).split(';')[0].trim(),
+      size: buffer.length,
+    };
+
+    res.json({ status: 'extracting', id: existing.id });
+
+    retryInvoiceOCR(existing.id, file, {
+      preferredRegisterSerial: existing.register_serial || null,
+    }).catch((err) => {
+      console.error('Invoice OCR retry failed:', err.message || err);
+    });
+  } catch (err) {
+    console.error('Invoice OCR retry error:', err);
     return sendServiceError(res, err);
   }
 });
@@ -431,9 +501,28 @@ router.get('/:id', verifyEmployeeAuth, async (req, res) => {
     const girns = girnMap.get(invoiceId) || [];
     const primaryGirn = girns[0] || null;
 
+    const {
+      loadInvoiceUploadAudits,
+      resolveActorName,
+    } = require('../services/activityFeedEngine');
+    const auditMap = await loadInvoiceUploadAudits([invoiceId]);
+    const uploadAudit = auditMap.get(String(invoiceId)) || null;
+    const uploadedBy = invoice.uploaded_by || uploadAudit?.actor_id || null;
+    const uploadedByName =
+      (uploadedBy && (await resolveActorName(uploadedBy))) ||
+      uploadAudit?.actor_name ||
+      null;
+    const reviewedByName = invoice.reviewed_by
+      ? await resolveActorName(invoice.reviewed_by)
+      : null;
+
     return res.json({
       invoice: {
         ...invoice,
+        uploaded_by: uploadedBy,
+        uploaded_by_name: uploadedByName,
+        uploaded_at: invoice.created_at || uploadAudit?.uploaded_at || null,
+        reviewed_by_name: reviewedByName,
         po_advance_amount: poAdvance || invoice.po_advance_amount || 0,
         amount_due_after_advance,
         has_girn: girns.length > 0,

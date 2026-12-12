@@ -71,11 +71,15 @@ export default function AddInvoiceButton({ onUploaded }) {
 
     setBulkMode(true);
     setPendingJobId(null);
-    enqueueUploads({
+    const jobsAdded = enqueueUploads({
       files: selected,
       source: 'invoices',
       returnPath: '/invoices',
     });
+    const batchId = jobsAdded?.[0]?.batchId;
+    if (batchId) {
+      navigate(`/invoices/bulk-review?batch=${encodeURIComponent(batchId)}`);
+    }
   };
 
   return (

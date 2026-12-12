@@ -13,7 +13,7 @@ const supabase = createClient(
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-const LIST_SELECT = `
+const LIST_SELECT_BASE = `
   id,
   invoice_number,
   invoice_date,
@@ -32,6 +32,9 @@ const LIST_SELECT = `
   created_at,
   updated_at,
   register_serial,
+  import_source,
+  import_filename,
+  import_error,
   credit_period_days,
   paid_at,
   payment_reference,
@@ -44,10 +47,31 @@ const LIST_SELECT = `
   suppliers(name, GSTIN)
 `;
 
-const EXPORT_SELECT = `
-  ${LIST_SELECT},
+const LIST_SELECT_WITH_UPLOADER = `
+  ${LIST_SELECT_BASE.trim()},
+  uploaded_by
+`;
+
+let listSelectCache = null;
+
+async function resolveListSelect() {
+  if (listSelectCache) return listSelectCache;
+  try {
+    const { invoicesSupportUploadedBy } = require('./invoiceOcrEngine');
+    listSelectCache = (await invoicesSupportUploadedBy())
+      ? LIST_SELECT_WITH_UPLOADER
+      : LIST_SELECT_BASE;
+  } catch {
+    listSelectCache = LIST_SELECT_BASE;
+  }
+  return listSelectCache;
+}
+
+async function resolveExportSelect() {
+  return `${await resolveListSelect()},
   tax_items
 `;
+}
 
 const FIXED_COLUMNS = [
   { header: 'YY', key: 'yy', width: 8 },
@@ -106,10 +130,50 @@ function parseInvoiceDateRange(from, to, { required = false } = {}) {
   };
 }
 
+async function enrichInvoicesWithUploadAudit(invoices = []) {
+  if (!invoices.length) return invoices;
+
+  const { loadInvoiceUploadAudits, resolveActorName } = require('./activityFeedEngine');
+  const auditMap = await loadInvoiceUploadAudits(invoices.map((row) => row.id));
+
+  const nameIds = [
+    ...new Set(
+      invoices
+        .map((row) => row.uploaded_by)
+        .filter(Boolean)
+        .map(String)
+    ),
+  ];
+  const nameById = new Map();
+  await Promise.all(
+    nameIds.map(async (id) => {
+      const name = await resolveActorName(id);
+      if (name) nameById.set(id, name);
+    })
+  );
+
+  return invoices.map((invoice) => {
+    const audit = auditMap.get(String(invoice.id)) || null;
+    const uploadedBy = invoice.uploaded_by || audit?.actor_id || null;
+    const uploadedByName =
+      (uploadedBy && nameById.get(String(uploadedBy))) ||
+      audit?.actor_name ||
+      null;
+    return {
+      ...invoice,
+      uploaded_by: uploadedBy,
+      uploaded_by_name: uploadedByName,
+      uploaded_at: invoice.created_at || audit?.uploaded_at || null,
+    };
+  });
+}
+
 async function listInvoicesByDateRange({ from, to, includeLines = false } = {}) {
+  const listSelect = await resolveListSelect();
+  const exportSelect = includeLines ? await resolveExportSelect() : listSelect;
   let query = supabase
     .from('invoices')
-    .select(includeLines ? EXPORT_SELECT : LIST_SELECT)
+    .select(exportSelect)
     .order('invoice_date', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false });
 
@@ -120,10 +184,13 @@ async function listInvoicesByDateRange({ from, to, includeLines = false } = {}) 
   if (error) throw httpError(error.message, 500);
 
   const invoices = data || [];
-  if (includeLines || !invoices.length) return invoices;
+  if (!invoices.length) return invoices;
 
-  const girnMap = await loadGirnByInvoiceIds(invoices.map((row) => row.id));
-  return invoices.map((invoice) => {
+  const withAudit = await enrichInvoicesWithUploadAudit(invoices);
+  if (includeLines) return withAudit;
+
+  const girnMap = await loadGirnByInvoiceIds(withAudit.map((row) => row.id));
+  return withAudit.map((invoice) => {
     const girns = girnMap.get(invoice.id) || [];
     const primary = girns[0] || null;
     return {

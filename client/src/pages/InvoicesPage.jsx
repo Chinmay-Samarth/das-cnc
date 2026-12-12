@@ -4,7 +4,7 @@ import { Download, Receipt, RefreshCw, Trash2, X } from 'lucide-react';
 import AddInvoiceButton from '../components/Invoices/AddInvoiceButton';
 import { useInvoiceUploadQueue } from '../invoices/InvoiceUploadQueueContext';
 import api from '../api/client';
-import { formatDisplayDate, toISODateString } from '../utils/dateFormat';
+import { formatDisplayDate, formatDisplayDateTime, toISODateString } from '../utils/dateFormat';
 import { PageHeader, EmptyState, StatusBadge, AlertBanner, SkeletonList } from '../components/mes';
 import { appAlert, appConfirm } from '../components/dialog';
 import { useAuth } from '../auth/authContext';
@@ -169,6 +169,22 @@ const INVOICE_COLUMNS = [
     default: true,
     getValue: (row) => row.invoice_date || row.created_at || '',
     render: (row) => formatDisplayDate(row.invoice_date || row.created_at),
+  },
+  {
+    id: 'uploaded_at',
+    label: 'Uploaded',
+    section: 'Audit',
+    default: true,
+    getValue: (row) => row.uploaded_at || row.created_at || '',
+    render: (row) => formatDisplayDateTime(row.uploaded_at || row.created_at),
+  },
+  {
+    id: 'uploaded_by_name',
+    label: 'Uploaded by',
+    section: 'Audit',
+    default: true,
+    getValue: (row) => row.uploaded_by_name || '',
+    render: (row) => row.uploaded_by_name || '—',
   },
   {
     id: 'customer_GSTIN',
@@ -441,7 +457,7 @@ export default function InvoicesPage() {
 
   function openInvoice(item) {
     const displayStatus = invoiceDisplayStatus(item);
-    if (displayStatus === 'needs_review') {
+    if (displayStatus === 'needs_review' || displayStatus === 'error') {
       navigate(`/invoices/${item.id}/review`);
       return;
     }
