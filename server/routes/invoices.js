@@ -99,8 +99,24 @@ router.post('/upload', verifyEmployeeAuth, upload.single('invoice'), async (req,
     if (!file) {
       return res.status(400).json({ error: 'No file Uploaded' });
     }
-    const { invoice, processing } = await startInvoiceOCR(file, actorId(req));
-    res.json({ status: 'extracting', id: invoice.id });
+
+    // Bulk / browser upload: V01.jpg → register_serial V01 (same series rule as folder import).
+    const { parseRegisterSerialFromFilename } = require('../services/invoiceFolderImportEngine');
+    const parsed = parseRegisterSerialFromFilename(file.originalname || '');
+    const options = {
+      importSource: 'upload',
+      importFilename: file.originalname || null,
+    };
+    if (parsed.ok) {
+      options.preferredRegisterSerial = parsed.serial;
+    }
+
+    const { invoice, processing } = await startInvoiceOCR(file, actorId(req), options);
+    res.json({
+      status: 'extracting',
+      id: invoice.id,
+      register_serial: invoice.register_serial || options.preferredRegisterSerial || null,
+    });
     await processing;
   } catch (err) {
     console.error('Invoice processing error ', err);
