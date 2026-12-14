@@ -26,6 +26,17 @@ function resolvePartyLedgerName(customer) {
   return name || null;
 }
 
+async function resolvePartyLedgerNameForTally(customer) {
+  const desired = resolvePartyLedgerName(customer);
+  if (!desired) return null;
+  try {
+    const { resolvePartyLedgerAgainstTally } = require('./tallyLedgerMatch');
+    return (await resolvePartyLedgerAgainstTally(desired, { side: 'debtor' })) || desired;
+  } catch {
+    return desired;
+  }
+}
+
 function buildOutputGstLegs(invoice) {
   const taxType = String(invoice?.tax_type || '').toUpperCase();
   const gstRate = rateToPercent(invoice?.gst_rate) ?? 18;
@@ -96,7 +107,7 @@ function ledgerEntryXml({ ledgerName, isDeemedPositive, amount, billAllocation }
           </ALLLEDGERENTRIES.LIST>`;
 }
 
-function buildSalesVoucherXml({ invoice, customer }) {
+function buildSalesVoucherXml({ invoice, customer, partyLedgerName }) {
   const company = tallyCompany();
   if (!company) {
     throw Object.assign(new Error('TALLY_COMPANY is not configured'), {
@@ -111,7 +122,11 @@ function buildSalesVoucherXml({ invoice, customer }) {
     });
   }
 
-  const partyLedger = resolvePartyLedgerName(customer || invoice?.customer || invoice);
+  const partyLedger = String(
+    partyLedgerName ||
+      resolvePartyLedgerName(customer || invoice?.customer || invoice) ||
+      ''
+  ).trim();
   if (!partyLedger) {
     throw Object.assign(new Error('Set ledger name on customer before syncing to Tally'), {
       code: 'TALLY_PARTY',
@@ -249,7 +264,9 @@ async function syncSalesVoucherForInvoice(invoice, customer) {
   }
 
   try {
-    const xml = buildSalesVoucherXml({ invoice, customer });
+    const party = customer || invoice?.customer || invoice;
+    const partyLedgerName = await resolvePartyLedgerNameForTally(party);
+    const xml = buildSalesVoucherXml({ invoice, customer, partyLedgerName });
     await postTallyXml(xml);
     console.log(`[tally] Sales synced: ${invoice?.invoice_number || '—'}`);
     return {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Check, IndianRupee, Percent, Receipt } from 'lucide-react';
 import api from '../api/client';
 import InvoicePdfViewer from '../components/Invoices/InvoicePdfViewer';
@@ -126,9 +126,71 @@ function isMajorReviewWarning(issue) {
 
 const autoSavedInvoiceIds = new Set();
 
+function applyReviewPayload(data, setters) {
+  const {
+    setInvoice,
+    setReview,
+    setError,
+    setSuggestedSupplier,
+    setSupplierLedger,
+    setSupplierId,
+    setSupplierLabel,
+    setSupplierCreditDays,
+    setLines,
+    setTaxes,
+    setHeader,
+  } = setters;
+  const inv = data.invoice || {};
+  setInvoice(inv);
+  setReview(data.review || null);
+  if (inv.status === 'error') {
+    setError(
+      inv.import_error ||
+        'OCR processing failed for this invoice. You can retry OCR or fill fields manually.'
+    );
+  }
+  const suggested = data.suggested_supplier || null;
+  setSuggestedSupplier(suggested);
+  setSupplierLedger(data.supplier_ledger || null);
+  setSupplierId(inv.supplier_id || '');
+  setSupplierLabel(inv.suppliers?.name || suggested?.name || '');
+  const storedCreditDays = parseCreditDays(inv.suppliers?.credit_period_days);
+  setSupplierCreditDays(storedCreditDays);
+  const invoiceDate = inv.invoice_date || '';
+  const effectiveCredit = storedCreditDays ?? DEFAULT_CREDIT_DAYS;
+  const autoDue = defaultDueDate(invoiceDate, effectiveCredit);
+  const repaired = repairInvoiceDraft({
+    lines: (data.lines || inv.line_items || []).map(recalcLine),
+    taxes: taxRowsFromInvoice(inv.tax_items, inv.base_amount),
+    header: {
+      invoice_number: inv.invoice_number || '',
+      invoice_date: invoiceDate,
+      due_date: autoDue || inv.due_date || '',
+      total_amount: inv.total_amount ?? '',
+      base_amount: inv.base_amount ?? '',
+      round_off: inv.round_off ?? '',
+    },
+  });
+  const scannedTotal = inv.total_amount;
+  const keepScannedTotal = scannedTotal != null && scannedTotal !== '';
+  const derivedTotal = computeHeaderTotal(
+    repaired.header.base_amount,
+    sumTaxAmount(repaired.taxes),
+    repaired.header.round_off,
+    sumUntaxedLineTotal(repaired.lines)
+  );
+  setLines(repaired.lines);
+  setTaxes(repaired.taxes);
+  setHeader({
+    ...repaired.header,
+    total_amount: keepScannedTotal ? scannedTotal : derivedTotal !== '' ? derivedTotal : '',
+  });
+}
+
 export default function InvoiceOcrReviewPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const context = searchParams.get('context') || '';
   const returnTo = searchParams.get('return') || '';
@@ -137,6 +199,16 @@ export default function InvoiceOcrReviewPage() {
     useInvoiceUploadQueue();
   const queueJob = getJobByInvoiceId(id);
   const handledCompleteRef = useRef(false);
+  /** Survives Strict Mode effect re-runs so Quick board seed is not dropped. */
+  const reviewSeedByIdRef = useRef(new Map());
+
+  const incomingSeed = location.state?.reviewSeed;
+  if (
+    incomingSeed?.invoice &&
+    String(incomingSeed.invoice.id || incomingSeed.invoiceId || '') === String(id)
+  ) {
+    reviewSeedByIdRef.current.set(String(id), incomingSeed);
+  }
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -162,92 +234,97 @@ export default function InvoiceOcrReviewPage() {
     round_off: '',
   });
 
+  const reviewSetters = useMemo(
+    () => ({
+      setInvoice,
+      setReview,
+      setError,
+      setSuggestedSupplier,
+      setSupplierLedger,
+      setSupplierId,
+      setSupplierLabel,
+      setSupplierCreditDays,
+      setLines,
+      setTaxes,
+      setHeader,
+    }),
+    []
+  );
+
   const processing = Boolean(
     (queueJob && isInvoiceUploadBusy(queueJob.status)) ||
       isProcessingStatus(invoice?.status)
   );
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ clearForm = true } = {}) => {
     try {
-      setLoading(true);
-      setError('');
-      // Clear prior form so opening another invoice / editor always shows skeleton.
-      setReview(null);
-      setLines([]);
-      setTaxes([]);
+      if (clearForm) {
+        setLoading(true);
+        setError('');
+        // Clear prior form so opening another invoice / editor always shows skeleton.
+        setReview(null);
+        setLines([]);
+        setTaxes([]);
+      }
 
-      const detail = await api.get(`/invoices/${id}`);
-      const invStatus = detail.data?.invoice?.status;
-      if (isProcessingStatus(invStatus)) {
-        setInvoice(detail.data.invoice);
+      // Single endpoint — avoid heavy GET /invoices/:id (GIRN/audit/PO) before review.
+      const { data } = await api.get(`/invoices/${id}/review`);
+      const inv = data.invoice || {};
+      if (isProcessingStatus(inv.status)) {
+        setInvoice(inv);
         return;
       }
 
-      const { data } = await api.get(`/invoices/${id}/review`);
-      const inv = data.invoice;
-      setInvoice(inv);
-      setReview(data.review);
-      if (invStatus === 'error' || inv?.status === 'error') {
-        setError(
-          inv.import_error ||
-            detail.data?.invoice?.import_error ||
-            'OCR processing failed for this invoice. You can retry OCR or fill fields manually.'
-        );
-      }
-      const suggested = data.suggested_supplier || null;
-      setSuggestedSupplier(suggested);
-      setSupplierLedger(data.supplier_ledger || null);
-      setSupplierId(inv.supplier_id || '');
-      setSupplierLabel(
-        inv.suppliers?.name ||
-          suggested?.name ||
-          ''
-      );
-      const storedCreditDays = parseCreditDays(inv.suppliers?.credit_period_days);
-      setSupplierCreditDays(storedCreditDays);
-      const invoiceDate = inv.invoice_date || '';
-      const effectiveCredit = storedCreditDays ?? DEFAULT_CREDIT_DAYS;
-      const autoDue = defaultDueDate(invoiceDate, effectiveCredit);
-      const repaired = repairInvoiceDraft({
-        lines: (data.lines || inv.line_items || []).map(recalcLine),
-        taxes: taxRowsFromInvoice(inv.tax_items, inv.base_amount),
-        header: {
-          invoice_number: inv.invoice_number || '',
-          invoice_date: invoiceDate,
-          due_date: autoDue || inv.due_date || '',
-          total_amount: inv.total_amount ?? '',
-          base_amount: inv.base_amount ?? '',
-          round_off: inv.round_off ?? '',
-        },
-      });
-      const scannedTotal = inv.total_amount;
-      const keepScannedTotal = scannedTotal != null && scannedTotal !== '';
-      const derivedTotal = computeHeaderTotal(
-        repaired.header.base_amount,
-        sumTaxAmount(repaired.taxes),
-        repaired.header.round_off,
-        sumUntaxedLineTotal(repaired.lines)
-      );
-      setLines(repaired.lines);
-      setTaxes(repaired.taxes);
-      setHeader({
-        ...repaired.header,
-        total_amount: keepScannedTotal ? scannedTotal : derivedTotal !== '' ? derivedTotal : '',
-      });
+      applyReviewPayload(data, reviewSetters);
     } catch (err) {
       setError(err.response?.data?.error || 'Unable to load invoice review.');
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, reviewSetters]);
 
   useEffect(() => {
     handledCompleteRef.current = false;
     supplierCreatePromptedRef.current = '';
-    setInvoice(null);
-    setLoading(true);
-    load();
-  }, [load]);
+    repairKeyRef.current = '';
+    let cancelled = false;
+
+    const seed = reviewSeedByIdRef.current.get(String(id)) || null;
+    if (location.state?.reviewSeed) {
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
+    }
+
+    const seedMatches =
+      seed?.invoice &&
+      String(seed.invoice.id || seed.invoiceId || '') === String(id);
+
+    (async () => {
+      if (seedMatches) {
+        try {
+          applyReviewPayload(seed, reviewSetters);
+          if (!cancelled) setLoading(false);
+        } catch {
+          if (!cancelled) {
+            setInvoice(null);
+            setLoading(true);
+          }
+        }
+        if (!cancelled) await load({ clearForm: false });
+        if (!cancelled) reviewSeedByIdRef.current.delete(String(id));
+        return;
+      }
+
+      if (!cancelled) {
+        setInvoice(null);
+        setLoading(true);
+        await load({ clearForm: true });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [load, id]);
 
   // Ask once when OCR found a supplier that is not in the ledger yet.
   useEffect(() => {
@@ -401,6 +478,8 @@ export default function InvoiceOcrReviewPage() {
     () =>
       buildInvoiceReviewIssues({
         supplierId,
+        supplierName: supplierLabel,
+        suggestedSupplierName: suggestedSupplier?.name || '',
         header,
         lines,
         taxes,
@@ -411,6 +490,8 @@ export default function InvoiceOcrReviewPage() {
       }),
     [
       supplierId,
+      supplierLabel,
+      suggestedSupplier?.name,
       header,
       lines,
       taxes,

@@ -65,13 +65,39 @@ function parseRegisterSerialFromFilename(filename) {
   return { ok: true, serial: stem.toUpperCase(), ext };
 }
 
+async function ensureDir(dirPath, label) {
+  let st;
+  try {
+    st = await fsp.stat(dirPath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+      try {
+        await fsp.mkdir(dirPath, { recursive: true });
+        return;
+      } catch (mkdirErr) {
+        const code = mkdirErr && mkdirErr.code ? ` (${mkdirErr.code})` : '';
+        throw new Error(
+          `Cannot create "${label}" folder at ${dirPath}${code}. ` +
+            'Create incoming, processing, and processed under INVOICE_IMPORT_ROOT as an admin, ' +
+            'then grant the server account Modify (Change) on those three folders — Full Control is not required.'
+        );
+      }
+    }
+    throw err;
+  }
+  if (!st.isDirectory()) {
+    throw new Error(`Import path "${label}" exists but is not a folder: ${dirPath}`);
+  }
+}
+
 async function ensureImportDirs(root) {
   const incoming = path.join(root, 'incoming');
   const processing = path.join(root, 'processing');
   const processed = path.join(root, 'processed');
-  await fsp.mkdir(incoming, { recursive: true });
-  await fsp.mkdir(processing, { recursive: true });
-  await fsp.mkdir(processed, { recursive: true });
+  // Prefer pre-created folders on locked-down shares (no Create on parent).
+  await ensureDir(incoming, 'incoming');
+  await ensureDir(processing, 'processing');
+  await ensureDir(processed, 'processed');
   return { incoming, processing, processed };
 }
 
@@ -97,7 +123,7 @@ async function listIncomingFiles(incomingDir) {
 }
 
 async function moveFile(fromPath, toDir, preferredName) {
-  await fsp.mkdir(toDir, { recursive: true });
+  // Do not mkdir here — dirs are ensured once per tick; avoids EPERM on locked shares.
   let destName = preferredName || path.basename(fromPath);
   let dest = path.join(toDir, destName);
   if (fs.existsSync(dest)) {

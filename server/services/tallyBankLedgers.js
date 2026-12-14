@@ -1,4 +1,5 @@
 const { isTallyEnabled, tallyCompany, exportTallyXml } = require('./tallyClient');
+const { resolveCompactName } = require('../utils/compactName');
 
 const CACHE_TTL_MS = 60_000;
 const BANK_PARENT_GROUPS = ['Bank Accounts', 'Bank OD A/c'];
@@ -120,8 +121,24 @@ function clearBankLedgerCache() {
   cache = { at: 0, ledgers: null };
 }
 
+/**
+ * Map a typed/stored bank ledger name to the exact Tally spelling when
+ * they match ignoring case / spaces / punctuation.
+ */
+async function resolveBankLedgerName(desiredName, { force = false } = {}) {
+  const want = String(desiredName || '').trim();
+  if (!want) return '';
+  try {
+    const known = await fetchBankLedgersFromTally({ force });
+    return resolveCompactName(want, known);
+  } catch {
+    return want;
+  }
+}
+
 module.exports = {
   fetchBankLedgersFromTally,
+  resolveBankLedgerName,
   clearBankLedgerCache,
   BANK_PARENT_GROUPS,
   parseLedgerNames,

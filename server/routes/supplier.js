@@ -5,6 +5,7 @@ const { getDb } = require('../lib/db');
 const { uploadFile } = require('../lib/storage');
 const path = require('path');
 const { isValidExpenseType } = require('../config/tallyLedgers');
+const { isAdminUser } = require('../utils/accessLevel');
 
 const router = express.Router();
 const supabase = getDb()
@@ -115,6 +116,38 @@ router.get('/lookup', verifyEmployeeAuth, async (req, res) => {
       .limit(50);
 
     if (search) {
+      const compact = String(search).toLowerCase().replace(/[^a-z0-9]/g, '');
+      const searchHasSeparators = /[^a-z0-9]/i.test(search);
+      // "electrocoats" (no spaces) → match "Electro Coats" via compact key.
+      if (compact && !searchHasSeparators) {
+        const { data: all, error: allErr } = await supabase
+          .from('suppliers')
+          .select('id, name, GSTIN, credit_period_days')
+          .order('name', { ascending: true })
+          .limit(500);
+        if (allErr) throw allErr;
+        const matched = (all || []).filter((row) => {
+          const key = String(row.name || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '');
+          const gst = String(row.GSTIN || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '');
+          return key.includes(compact) || gst.includes(compact);
+        });
+        return res.json({
+          results: matched.slice(0, 50).map((row) => ({
+            id: row.id,
+            label: row.GSTIN ? `${row.name} · ${row.GSTIN}` : row.name,
+            name: row.name,
+            GSTIN: row.GSTIN,
+            credit_period_days:
+              row.credit_period_days == null || row.credit_period_days === ''
+                ? null
+                : Number(row.credit_period_days),
+          })),
+        });
+      }
       query = query.or(`name.ilike.%${search}%,GSTIN.ilike.%${search}%`);
     }
 
@@ -162,9 +195,9 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             credit_period_days,
         } = req.body
 
-        if (!name || !GSTIN || !account_number ){
+        if (!name || !GSTIN){
             return res.status(400).json({
-                error: 'name, GSTIN, account number are required'
+                error: 'name and GSTIN are required'
             })
         }
 
@@ -189,9 +222,13 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             })
         }
 
+        const { normalizeLedgerNameAgainstDb } = require('../services/tallyLedgerMatch');
+        const rawLedger = cleanText(ledger_name) || cleanText(name);
+        const normalizedLedger = await normalizeLedgerNameAgainstDb(rawLedger);
+
         const insertPayload = {
             name: name,
-            ledger_name: cleanText(ledger_name),
+            ledger_name: normalizedLedger,
             tally_expense_ledger_type: expense?.value ?? null,
             official_address: official_address,
             billing_address: billing_address || null,
@@ -201,10 +238,10 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             contact_phone: contact_number || null,
             email: email || null,
             customer_recommended: customer_recommended === 'true' || customer_recommended === true,
-            bank_name: bank_name,
-            account_number: account_number,
+            bank_name: bank_name || null,
+            account_number: account_number || null,
             account_type: account_type || null,
-            ifsc: IFSC,
+            ifsc: IFSC || null,
             payment_details: payment_details || null,
             lead_time_days: lead_time_days != null && lead_time_days !== '' ? Number(lead_time_days) : null,
             credit_period_days: credit_period_days != null && credit_period_days !== '' ? Number(credit_period_days) : null,
@@ -271,9 +308,9 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             credit_period_days,
         } = req.body
 
-        if (!name || !GSTIN || !account_number ){
+        if (!name || !GSTIN){
             return res.status(400).json({
-                error: 'name, GSTIN, account number are required'
+                error: 'name and GSTIN are required'
             })
         }
 
@@ -282,9 +319,15 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
           return res.status(400).json({ error: expense.error });
         }
 
+        const { normalizeLedgerNameAgainstDb } = require('../services/tallyLedgerMatch');
+        const rawLedger = cleanText(ledger_name) || cleanText(name);
+        const normalizedLedger = await normalizeLedgerNameAgainstDb(rawLedger, {
+          excludeSupplierId: supplierId,
+        });
+
         const updatePayload = {
             name: name,
-            ledger_name: cleanText(ledger_name),
+            ledger_name: normalizedLedger,
             tally_expense_ledger_type: expense?.value ?? null,
             official_address: official_address || null,
             billing_address: billing_address || null,
@@ -295,7 +338,7 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             email: email || null,
             customer_recommended: customer_recommended === 'true' || customer_recommended === true,
             bank_name: bank_name || null,
-            account_number: account_number,
+            account_number: account_number || null,
             account_type: account_type || null,
             ifsc: IFSC || null,
             payment_details: payment_details || null,
@@ -331,6 +374,46 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
     }
 })
 
+router.delete('/:id', verifyEmployeeAuth, async (req, res) => {
+  try {
+    if (!isAdminUser(req.user)) {
+      return res.status(403).json({ error: 'Only admins can delete suppliers' });
+    }
 
+    const supplierId = req.params.id;
+    const { data: existing, error: findErr } = await supabase
+      .from('suppliers')
+      .select('id, name')
+      .eq('id', supplierId)
+      .maybeSingle();
+
+    if (findErr) throw findErr;
+    if (!existing) {
+      return res.status(404).json({ error: 'Supplier not found' });
+    }
+
+    const { error: delErr } = await supabase
+      .from('suppliers')
+      .delete()
+      .eq('id', supplierId);
+
+    if (delErr) {
+      if (String(delErr.code) === '23503') {
+        return res.status(409).json({
+          error: `${existing.name || 'This supplier'} is linked to other records and cannot be deleted.`,
+        });
+      }
+      throw delErr;
+    }
+
+    return res.json({ message: 'Supplier deleted successfully', id: supplierId });
+  } catch (err) {
+    console.error('Supplier delete error', err);
+    return res.status(500).json({
+      error: err.message || 'Unable to delete supplier',
+      details: err.details || err.hint || undefined,
+    });
+  }
+});
 
 module.exports = router

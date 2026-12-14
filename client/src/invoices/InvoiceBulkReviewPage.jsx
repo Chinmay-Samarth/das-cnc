@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Loader2 } from 'lucide-react';
 import api from '../api/client';
-import { AlertBanner, PageHeader, ProgressBar, StatusBadge } from '../components/mes';
+import {
+  AlertBanner,
+  PageHeader,
+  ProgressBar,
+  SkeletonQuickBoard,
+} from '../components/mes';
 import { appAlert, appConfirm } from '../components/dialog';
 import {
   INVOICE_UPLOAD_STAGES,
@@ -13,14 +18,118 @@ import {
   buildConfirmPayloadFromReview,
   formatMoneyInr,
 } from './invoiceBulkConfirm';
+import { taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
+import {
+  buildInvoiceReviewIssues,
+  isOwnCompanySupplierName,
+  sumUntaxedLineTotal,
+} from './invoiceReviewIssues';
 import { isInboxInvoice } from './invoiceWorkspace';
 
 function isReadyStatus(status) {
   return status === 'needs_review' || status === 'done';
 }
 
+function rowHasErrors(row) {
+  if (!row) return false;
+  if (row.status === 'error' || row.error || row.hasReviewErrors) return true;
+  if (isOwnCompanySupplierName(row.supplierName) || isOwnCompanySupplierName(row.suggested?.name)) {
+    return true;
+  }
+  // Ready rows must be linked to a ledger supplier — not a free-typed / missing name.
+  if (row.status === 'ready' && row.review && !row.supplierId) return true;
+  return false;
+}
+
 function jobKey(job) {
   return String(job?.id || '');
+}
+
+function round2(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+function taxAmountFromInvoice(invoice) {
+  if (!invoice) return '';
+  if (invoice.tax_amount != null && invoice.tax_amount !== '') {
+    return String(invoice.tax_amount);
+  }
+  const taxes = taxRowsFromInvoice(invoice.tax_items, invoice.base_amount);
+  if (!taxes.length) return '';
+  const sum = taxes.reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
+  return Number.isFinite(sum) ? String(round2(sum)) : '';
+}
+
+function computeExpectedGrand(baseAmount, taxAmount, roundOff, untaxedAmount = 0) {
+  const base = Number(baseAmount);
+  const tax = Number(taxAmount);
+  const round = Number(roundOff);
+  const untaxed = Number(untaxedAmount);
+  if (!Number.isFinite(base) || !Number.isFinite(tax)) return '';
+  return round2(
+    base + (Number.isFinite(untaxed) ? untaxed : 0) + tax + (Number.isFinite(round) ? round : 0)
+  );
+}
+
+/** True when the hydrated review still has blocking validation errors. */
+function reviewHasBlockingErrors(reviewData, row = {}) {
+  if (!reviewData) return false;
+  const inv = reviewData.invoice || {};
+  const lines = Array.isArray(reviewData.lines)
+    ? reviewData.lines
+    : Array.isArray(inv.line_items)
+      ? inv.line_items
+      : [];
+  const taxes = taxRowsFromInvoice(inv.tax_items, inv.base_amount);
+  const taxTotal = round2(taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
+  const header = {
+    invoice_number: row.invoiceNumber ?? inv.invoice_number,
+    invoice_date: inv.invoice_date,
+    due_date: inv.due_date,
+    base_amount: inv.base_amount,
+    tax_amount: inv.tax_amount,
+    total_amount:
+      row.totalAmount != null && row.totalAmount !== ''
+        ? row.totalAmount
+        : inv.total_amount,
+    round_off: inv.round_off,
+  };
+  const untaxed = sumUntaxedLineTotal(lines);
+  const expectedGrandTotal = computeExpectedGrand(
+    header.base_amount,
+    taxTotal,
+    header.round_off,
+    untaxed
+  );
+  const grand = Number(header.total_amount);
+  const totalsBalanced =
+    expectedGrandTotal !== '' &&
+    Number.isFinite(grand) &&
+    Math.abs(grand - Number(expectedGrandTotal)) < 0.005;
+  try {
+    const issues = buildInvoiceReviewIssues({
+      supplierId: row.supplierId || inv.supplier_id || '',
+      supplierName:
+        row.supplierName ||
+        inv.suppliers?.name ||
+        reviewData.suggested_supplier?.name ||
+        '',
+      suggestedSupplierName:
+        row.suggested?.name || reviewData.suggested_supplier?.name || '',
+      header,
+      lines,
+      taxes,
+      taxTotal,
+      expectedGrandTotal,
+      totalsBalanced,
+      ocrWarnings: reviewData.review?.ocr_warnings || inv.ocr_warnings || [],
+    });
+    return issues.errors.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function previewFromInvoice(invoice, suggested) {
@@ -35,10 +144,12 @@ function previewFromInvoice(invoice, suggested) {
     needsCreate,
     createSupplier: needsCreate,
     invoiceNumber: invoice?.invoice_number || '',
+    registerSerial: String(invoice?.register_serial || '').trim().toUpperCase(),
     totalAmount:
       invoice?.total_amount == null || invoice?.total_amount === ''
         ? ''
         : String(invoice.total_amount),
+    taxAmount: taxAmountFromInvoice(invoice),
     confirmed: invoice?.review_status === 'confirmed',
     source: invoice?.import_source === 'folder' ? 'folder' : 'upload',
   };
@@ -69,10 +180,13 @@ export default function InvoiceBulkReviewPage() {
   const [rows, setRows] = useState({});
   const hydrateRef = useRef(new Set());
   const hydratedRef = useRef(new Set());
-  const inboxSeededRef = useRef(false);
+  const hydrateQueueRef = useRef([]);
+  const hydrateActiveRef = useRef(0);
   const [confirming, setConfirming] = useState(false);
   const [globalError, setGlobalError] = useState('');
   const [seeding, setSeeding] = useState(false);
+
+  const HYDRATE_CONCURRENCY = 3;
 
   const queueBatchJobs = useMemo(() => {
     const invoicesJobs = jobs.filter((j) => j.source === 'invoices');
@@ -142,17 +256,20 @@ export default function InvoiceBulkReviewPage() {
     });
   }, [queueBatchJobs]);
 
-  // When opened from Inbox without a live batch, load inbox drafts once.
+  // When opened from Inbox without a live batch, load inbox drafts.
+  // Do not gate with a ref — React Strict Mode runs effect → cleanup → effect on the
+  // same instance; a sticky ref would skip the second run and leave the board empty.
   useEffect(() => {
     if (queueBatchJobs.length) return;
-    if (inboxSeededRef.current) return;
-    inboxSeededRef.current = true;
     let cancelled = false;
 
     (async () => {
       setSeeding(true);
+      setGlobalError('');
       try {
-        const { data } = await api.get('/invoices/list');
+        const { data } = await api.get('/invoices/list', {
+          params: { workspace: 'inbox', limit: 80 },
+        });
         if (cancelled) return;
         const drafts = (Array.isArray(data) ? data : []).filter(isInboxInvoice);
         const focused = focusId
@@ -191,6 +308,11 @@ export default function InvoiceBulkReviewPage() {
           };
         });
         setRows(nextRows);
+        // Allow hydrate to re-run for freshly seeded inbox rows.
+        hydrateRef.current.clear();
+        hydratedRef.current.clear();
+        hydrateQueueRef.current = [];
+        hydrateActiveRef.current = 0;
       } catch (err) {
         if (!cancelled) {
           setGlobalError(
@@ -225,12 +347,13 @@ export default function InvoiceBulkReviewPage() {
     });
   }, []);
 
-  const hydrateRow = useCallback(
+  const runHydrateRow = useCallback(
     async (item, job) => {
       const key = item.key;
       const invoiceId = job?.invoiceId || item.invoiceId;
       if (!invoiceId) return;
-      if (hydrateRef.current.has(key) || hydratedRef.current.has(key)) return;
+      if (hydratedRef.current.has(key)) return;
+      if (hydrateRef.current.has(key)) return;
       hydrateRef.current.add(key);
       patchRow(key, { hydrating: true });
 
@@ -252,36 +375,40 @@ export default function InvoiceBulkReviewPage() {
             current.totalAmount != null &&
             current.totalAmount !== '' &&
             String(current.totalAmount) !== String(preview.totalAmount || '');
+          const nextTaxAmount = preview.taxAmount || current.taxAmount || '';
+          const mergedPreview = {
+            ...current,
+            ...preview,
+            jobId: job?.id || current.jobId || item.jobId,
+            invoiceId,
+            fileName: job?.fileName || item.fileName || current.fileName,
+            review: data,
+            invoiceNumber: userTouchedNumber
+              ? current.invoiceNumber
+              : preview.invoiceNumber || current.invoiceNumber || '',
+            totalAmount: userTouchedTotal
+              ? current.totalAmount
+              : preview.totalAmount || current.totalAmount || '',
+            taxAmount: nextTaxAmount,
+            status: preview.confirmed ? 'confirmed' : 'ready',
+            hydrating: false,
+            justReady: !preview.confirmed,
+            error: '',
+            pct: 100,
+            confidence:
+              data.review?.ocr_confidence_level ??
+              inv.ocr_confidence_level ??
+              current.confidence ??
+              null,
+            createSupplier: preview.needsCreate
+              ? true
+              : Boolean(current.createSupplier),
+          };
+          mergedPreview.hasReviewErrors = reviewHasBlockingErrors(data, mergedPreview);
 
           return {
             ...prev,
-            [key]: {
-              ...current,
-              ...preview,
-              jobId: job?.id || current.jobId || item.jobId,
-              invoiceId,
-              fileName: job?.fileName || item.fileName || current.fileName,
-              review: data,
-              invoiceNumber: userTouchedNumber
-                ? current.invoiceNumber
-                : preview.invoiceNumber || current.invoiceNumber || '',
-              totalAmount: userTouchedTotal
-                ? current.totalAmount
-                : preview.totalAmount || current.totalAmount || '',
-              status: preview.confirmed ? 'confirmed' : 'ready',
-              hydrating: false,
-              justReady: !preview.confirmed,
-              error: '',
-              pct: 100,
-              confidence:
-                data.review?.ocr_confidence_level ??
-                inv.ocr_confidence_level ??
-                current.confidence ??
-                null,
-              createSupplier: preview.needsCreate
-                ? true
-                : Boolean(current.createSupplier),
-            },
+            [key]: mergedPreview,
           };
         });
 
@@ -311,6 +438,38 @@ export default function InvoiceBulkReviewPage() {
     [patchRow]
   );
 
+  const pumpHydrateQueue = useCallback(() => {
+    while (
+      hydrateActiveRef.current < HYDRATE_CONCURRENCY &&
+      hydrateQueueRef.current.length
+    ) {
+      const next = hydrateQueueRef.current.shift();
+      if (!next) break;
+      const { item, job } = next;
+      const key = item.key;
+      if (hydratedRef.current.has(key) || hydrateRef.current.has(key)) continue;
+      hydrateActiveRef.current += 1;
+      runHydrateRow(item, job).finally(() => {
+        hydrateActiveRef.current = Math.max(0, hydrateActiveRef.current - 1);
+        pumpHydrateQueue();
+      });
+    }
+  }, [HYDRATE_CONCURRENCY, runHydrateRow]);
+
+  const enqueueHydrate = useCallback(
+    (item, job) => {
+      const key = item?.key;
+      if (!key) return;
+      if (hydratedRef.current.has(key) || hydrateRef.current.has(key)) return;
+      if (hydrateQueueRef.current.some((entry) => entry.item.key === key)) return;
+      hydrateQueueRef.current.push({ item, job });
+      pumpHydrateQueue();
+    },
+    [pumpHydrateQueue]
+  );
+
+  const hydrateRow = enqueueHydrate;
+
   // Soft-sync queue job progress.
   useEffect(() => {
     setRows((prev) => {
@@ -326,7 +485,9 @@ export default function InvoiceBulkReviewPage() {
           current.supplierName === nextRow.supplierName &&
           current.invoiceNumber === nextRow.invoiceNumber &&
           current.totalAmount === nextRow.totalAmount &&
-          current.error === nextRow.error
+          current.taxAmount === nextRow.taxAmount &&
+          current.error === nextRow.error &&
+          current.hasReviewErrors === nextRow.hasReviewErrors
         ) {
           return;
         }
@@ -387,7 +548,7 @@ export default function InvoiceBulkReviewPage() {
           createSupplier:
             current?.createSupplier != null
               ? current.createSupplier
-              : Boolean(preview.createSupplier),
+              : Boolean(preview.needsCreate || preview.createSupplier),
           invoiceNumber:
             current?.invoiceNumber != null && current.invoiceNumber !== ''
               ? current.invoiceNumber
@@ -396,20 +557,25 @@ export default function InvoiceBulkReviewPage() {
             current?.totalAmount != null && current.totalAmount !== ''
               ? current.totalAmount
               : preview.totalAmount || '',
+          taxAmount:
+            current?.taxAmount != null && current.taxAmount !== ''
+              ? current.taxAmount
+              : preview.taxAmount || '',
+          registerSerial:
+            current?.registerSerial != null && current.registerSerial !== ''
+              ? current.registerSerial
+              : preview.registerSerial || '',
           review: current?.review || null,
           source: current?.source || preview.source || 'upload',
           confirmed: Boolean(current?.confirmed),
           hydrating: Boolean(current?.hydrating),
           justReady: Boolean(current?.justReady),
+          hasReviewErrors: Boolean(current?.hasReviewErrors),
           confidence:
             current?.confidence ??
             job.result?.ocr_confidence_level ??
             previewInvoice?.ocr_confidence_level ??
             null,
-          createSupplier:
-            current?.createSupplier != null
-              ? current.createSupplier
-              : Boolean(preview.needsCreate),
         });
       });
 
@@ -461,15 +627,18 @@ export default function InvoiceBulkReviewPage() {
               inv?.total_amount == null || inv?.total_amount === ''
                 ? ''
                 : String(inv.total_amount),
+            taxAmount: taxAmountFromInvoice(inv),
+            registerSerial: String(inv?.register_serial || '').trim().toUpperCase(),
             hydrating: false,
             error: '',
+            hasReviewErrors: false,
           });
           if (entry.jobId) dismissJob(entry.jobId);
           return;
         }
-        await hydrateRow(entry, entry.jobId ? jobsById.get(entry.jobId) : null);
+        await runHydrateRow(entry, entry.jobId ? jobsById.get(entry.jobId) : null);
       } catch {
-        await hydrateRow(entry, entry.jobId ? jobsById.get(entry.jobId) : null);
+        await runHydrateRow(entry, entry.jobId ? jobsById.get(entry.jobId) : null);
       }
     })();
 
@@ -480,7 +649,7 @@ export default function InvoiceBulkReviewPage() {
     location.search,
     sessionOrder,
     jobsById,
-    hydrateRow,
+    runHydrateRow,
     patchRow,
     dismissJob,
     navigate,
@@ -501,26 +670,42 @@ export default function InvoiceBulkReviewPage() {
     });
   }, [sessionOrder, jobsById, rows]);
 
-  const readyCount = orderedRows.filter((r) => r.row.status === 'ready' && r.row.review).length;
+  const readyCount = orderedRows.filter(
+    (r) => r.row.status === 'ready' && r.row.review && !rowHasErrors(r.row)
+  ).length;
+  const reviewNeededCount = orderedRows.filter(
+    (r) =>
+      (r.row.status === 'ready' && r.row.review && rowHasErrors(r.row)) ||
+      r.row.status === 'error' ||
+      Boolean(r.row.error)
+  ).length;
   const confirmedCount = orderedRows.filter(
     (r) => r.row.status === 'confirmed' || r.row.confirmed
   ).length;
   const processingCount = orderedRows.filter((r) =>
     ['processing', 'waiting', 'hydrating'].includes(r.row.status)
   ).length;
-  const failedCount = orderedRows.filter((r) => r.row.status === 'error').length;
+  const failedCount = orderedRows.filter((r) => rowHasErrors(r.row)).length;
 
   function openFullEditor(entry) {
     const invoiceId = entry.row.invoiceId || entry.item.invoiceId;
     if (!invoiceId) return;
     const returnQs = encodeURIComponent(returnPath);
-    navigate(`/invoices/${invoiceId}/review?return=${returnQs}`);
+    navigate(`/invoices/${invoiceId}/review?return=${returnQs}`, {
+      state: entry.row.review ? { reviewSeed: entry.row.review } : undefined,
+    });
   }
 
   async function confirmOne(entry, { skipAlerts = false } = {}) {
     const { key, row } = entry;
     if (!row?.invoiceId || row.status !== 'ready' || !row.review) {
       return { ok: false, error: row?.hydrating ? 'Still loading details…' : 'Not ready' };
+    }
+    if (rowHasErrors(row)) {
+      return {
+        ok: false,
+        error: 'This invoice has errors — open Review and fix them before confirming',
+      };
     }
     if (!String(row.invoiceNumber || '').trim()) {
       return { ok: false, error: 'Invoice number is required' };
@@ -615,13 +800,17 @@ export default function InvoiceBulkReviewPage() {
   }
 
   async function handleConfirmAll() {
-    const eligible = orderedRows.filter((e) => e.row.status === 'ready' && e.row.review);
+    const eligible = orderedRows.filter(
+      (e) => e.row.status === 'ready' && e.row.review && !rowHasErrors(e.row)
+    );
     if (!eligible.length) {
       await appAlert({
         title: 'Nothing to confirm',
         message: processingCount
           ? 'Wait for OCR to finish on remaining files.'
-          : 'No invoices are ready to confirm.',
+          : reviewNeededCount
+            ? 'Rows with errors must be fixed in Review first.'
+            : 'No invoices are ready to confirm.',
         tone: 'warning',
       });
       return;
@@ -686,31 +875,48 @@ export default function InvoiceBulkReviewPage() {
 
   const fileCount = sessionOrder.length;
 
+  if (!fileCount && seeding) {
+    return (
+      <main className="mes-shell page-shell invoice-quick-board-shell">
+        <div className="invoice-quick-board">
+          <SkeletonQuickBoard rows={6} statusLabel="Loading Quick board…" />
+        </div>
+      </main>
+    );
+  }
+
   if (!fileCount && !batchIdParam && !seeding) {
     return (
-      <div className="invoice-quick-board">
-        <PageHeader
-          title="Quick board"
-          subtitle="Upload two or more invoices, or open Needs review from Inbox."
-          actions={
-            <button
-              type="button"
-              className="mes-btn mes-btn-ghost"
-              onClick={() => navigate('/invoices')}
-            >
-              <ArrowLeft size={15} />
-              Back to invoices
-            </button>
-          }
-        />
-        <AlertBanner tone="info">
-          No drafts to review right now.
-        </AlertBanner>
-      </div>
+      <main className="mes-shell page-shell invoice-quick-board-shell">
+        <div className="invoice-quick-board">
+          <PageHeader
+            title="Quick board"
+            subtitle="Upload two or more invoices, or open Needs review from Inbox."
+            actions={
+              <button
+                type="button"
+                className="mes-btn mes-btn-ghost"
+                onClick={() => navigate('/invoices')}
+              >
+                <ArrowLeft size={15} />
+                Back to invoices
+              </button>
+            }
+          />
+          {globalError ? (
+            <AlertBanner tone="danger">
+              <pre className="invoice-bulk-review-error-pre">{globalError}</pre>
+            </AlertBanner>
+          ) : (
+            <AlertBanner tone="info">No drafts to review right now.</AlertBanner>
+          )}
+        </div>
+      </main>
     );
   }
 
   return (
+    <main className="mes-shell page-shell invoice-quick-board-shell">
     <div className="invoice-quick-board">
       <header className="invoice-quick-board-hero">
         <div>
@@ -744,16 +950,17 @@ export default function InvoiceBulkReviewPage() {
       </header>
 
       <div className="invoice-quick-board-meta">
-        <StatusBadge status={processingCount ? 'info' : failedCount ? 'danger' : 'success'}>
+        <span className="invoice-status-pill">
           {seeding
-            ? 'Loading…'
+            ? 'Loading'
             : processingCount
               ? `${processingCount} processing`
               : 'Ready to confirm'}
-        </StatusBadge>
+        </span>
         <span className="muted">
-          {readyCount} ready · {confirmedCount} confirmed
-          {failedCount ? ` · ${failedCount} failed` : ''}
+          {readyCount} ready to confirm
+          {reviewNeededCount ? ` · ${reviewNeededCount} need review` : ''}
+          {confirmedCount ? ` · ${confirmedCount} confirmed` : ''}
         </span>
       </div>
 
@@ -778,12 +985,13 @@ export default function InvoiceBulkReviewPage() {
           const confidencePct = confidenceToPercent(
             row.confidence ?? job?.result?.ocr_confidence_level
           );
+          const hasErrors = rowHasErrors(row);
           const needsAttention = Boolean(
-            row.needsCreate ||
-              !row.supplierId ||
-              !row.invoiceNumber ||
-              row.status === 'error'
+            !hasErrors &&
+              (row.needsCreate || !row.supplierId || !row.invoiceNumber)
           );
+          const canConfirm =
+            row.status === 'ready' && Boolean(row.review) && !hasErrors;
 
           return (
             <article
@@ -792,7 +1000,7 @@ export default function InvoiceBulkReviewPage() {
               className={[
                 'invoice-quick-row',
                 row.status === 'confirmed' ? 'is-confirmed' : '',
-                row.status === 'error' ? 'is-error' : '',
+                hasErrors ? 'is-error' : '',
                 row.status === 'ready' ? 'is-ready' : '',
                 row.justReady ? 'is-just-ready' : '',
                 busy ? 'is-busy' : '',
@@ -818,6 +1026,13 @@ export default function InvoiceBulkReviewPage() {
               <div className="invoice-quick-row-source">
                 <span className="invoice-source-chip">
                   {row.source === 'folder' ? 'Folder' : 'Upload'}
+                </span>
+              </div>
+
+              <div className="invoice-quick-row-series" title={row.registerSerial || ''}>
+                <span className="invoice-quick-row-label">Series</span>
+                <span className="invoice-quick-row-value is-emphasis is-series">
+                  {busy && !row.registerSerial ? '…' : row.registerSerial || '—'}
                 </span>
               </div>
 
@@ -847,6 +1062,17 @@ export default function InvoiceBulkReviewPage() {
                     ? '…'
                     : row.totalAmount !== '' && row.totalAmount != null
                       ? `₹${formatMoneyInr(row.totalAmount)}`
+                      : '—'}
+                </span>
+              </div>
+
+              <div className="invoice-quick-row-tax">
+                <span className="invoice-quick-row-label">Tax</span>
+                <span className="invoice-quick-row-value is-tax">
+                  {busy && !row.taxAmount
+                    ? '…'
+                    : row.taxAmount !== '' && row.taxAmount != null
+                      ? `₹${formatMoneyInr(row.taxAmount)}`
                       : '—'}
                 </span>
               </div>
@@ -881,19 +1107,22 @@ export default function InvoiceBulkReviewPage() {
                     <ProgressBar value={row.pct ?? 10} max={100} showLabel={false} />
                   </div>
                 ) : null}
-                {row.status === 'confirmed' ? (
-                  <StatusBadge status="success">Confirmed</StatusBadge>
-                ) : row.status === 'confirming' ? (
-                  <StatusBadge status="info">Saving…</StatusBadge>
-                ) : row.status === 'ready' ? (
-                  <StatusBadge status="warning">Ready</StatusBadge>
-                ) : row.status === 'hydrating' ? (
-                  <StatusBadge status="info">…</StatusBadge>
-                ) : row.status === 'error' ? (
-                  <StatusBadge status="danger">Error</StatusBadge>
-                ) : (
-                  <StatusBadge status="info">{job?.label || 'OCR…'}</StatusBadge>
-                )}
+                <span className="invoice-status-pill">
+                  {row.status === 'confirmed'
+                    ? 'Confirmed'
+                    : row.status === 'confirming'
+                      ? 'Saving'
+                      : row.status === 'ready'
+                        ? 'Needs review'
+                        : row.status === 'error' || hasErrors
+                          ? 'Error'
+                          : busy ||
+                              row.status === 'processing' ||
+                              row.status === 'waiting' ||
+                              row.status === 'hydrating'
+                            ? 'Processing'
+                            : 'Needs review'}
+                </span>
                 {row.error ? (
                   <span className="invoice-quick-row-error" title={row.error}>
                     {row.error}
@@ -902,14 +1131,26 @@ export default function InvoiceBulkReviewPage() {
               </div>
 
               <div className="invoice-quick-row-actions">
-                {row.status === 'ready' ? (
+                {canConfirm ? (
                   <button
                     type="button"
-                    className="mes-btn mes-btn-primary mes-btn-sm"
+                    className="mes-btn mes-btn-primary invoice-quick-action-btn"
                     disabled={confirming}
                     onClick={(event) => handleConfirmOne({ key, job, row }, event)}
                   >
                     Confirm
+                  </button>
+                ) : hasErrors && row.invoiceId ? (
+                  <button
+                    type="button"
+                    className="mes-btn invoice-quick-action-btn invoice-quick-review-btn"
+                    disabled={confirming}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openFullEditor({ key, job, row, item: { invoiceId: row.invoiceId } });
+                    }}
+                  >
+                    Review
                   </button>
                 ) : clickable ? (
                   <span className="invoice-quick-row-open muted">Open</span>
@@ -920,7 +1161,10 @@ export default function InvoiceBulkReviewPage() {
         })}
       </div>
 
-      {confirmedCount > 0 && readyCount === 0 && processingCount === 0 ? (
+      {confirmedCount > 0 &&
+      readyCount === 0 &&
+      reviewNeededCount === 0 &&
+      processingCount === 0 ? (
         <div className="invoice-quick-board-done">
           <p>All set on this board.</p>
           <button
@@ -933,6 +1177,7 @@ export default function InvoiceBulkReviewPage() {
         </div>
       ) : null}
     </div>
+    </main>
   );
 }
 

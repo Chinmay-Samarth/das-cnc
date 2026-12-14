@@ -251,16 +251,26 @@ cron.schedule('*/20 * * * *', async () => {
 if (importEnabled()) {
   const importCron = String(process.env.INVOICE_IMPORT_CRON || '*/2 * * * *').trim();
   if (cron.validate(importCron)) {
+    // An offline share fails every tick; log the failure once and the recovery once
+    let lastImportError = null;
     cron.schedule(
       importCron,
       async () => {
         try {
           const result = await runInvoiceFolderImportTick();
+          if (lastImportError && !result?.skipped) {
+            console.log('[invoice-import] folder reachable again');
+            lastImportError = null;
+          }
           if (result && !result.skipped && (result.processed || result.errors)) {
-            console.log('[cron] Invoice folder import:', result);
+            console.log(`[invoice-import] imported ${result.processed} file(s), ${result.errors} error(s)`);
           }
         } catch (err) {
-          console.error('Invoice folder import failed:', err);
+          const message = err?.message || String(err);
+          if (message !== lastImportError) {
+            console.error('[invoice-import] failed (repeats suppressed until it changes):', message);
+          }
+          lastImportError = message;
         }
       },
       { timezone: process.env.TIMEZONE || 'Asia/Kolkata' }

@@ -5,7 +5,14 @@ import AddInvoiceButton from '../components/Invoices/AddInvoiceButton';
 import { useInvoiceUploadQueue } from '../invoices/InvoiceUploadQueueContext';
 import api from '../api/client';
 import { formatDisplayDate, formatDisplayDateTime, toISODateString } from '../utils/dateFormat';
-import { PageHeader, EmptyState, StatusBadge, AlertBanner, SkeletonList } from '../components/mes';
+import {
+  PageHeader,
+  EmptyState,
+  AlertBanner,
+  SkeletonList,
+  SlidingPillBar,
+  StatusBadge,
+} from '../components/mes';
 import { appAlert, appConfirm } from '../components/dialog';
 import TableColumnPicker from '../components/shared/TableColumnPicker';
 import useTableColumns from '../components/shared/useTableColumns';
@@ -688,53 +695,65 @@ export default function InvoicesPage() {
         }
       />
 
-      <div className="invoice-workspace-tabs" role="tablist" aria-label="Purchase invoice workspace">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeWorkspace === 'inbox'}
-          className={`invoice-workspace-tab${activeWorkspace === 'inbox' ? ' is-active' : ''}`}
-          onClick={() => setWorkspace('inbox')}
+      <div className="mrd-pill-stack invoice-workspace-pill-stack">
+        <SlidingPillBar
+          variant="brand"
+          className="mrd-tab-bar mrd-tab-bar-primary"
+          role="tablist"
+          aria-label="Purchase invoice workspace"
         >
-          Inbox
-          {inboxCount ? <span className="invoice-workspace-tab-count">{inboxCount}</span> : null}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeWorkspace === 'register'}
-          className={`invoice-workspace-tab${activeWorkspace === 'register' ? ' is-active' : ''}`}
-          onClick={() => setWorkspace('register')}
-        >
-          Register
-          {registerInvoices.length ? (
-            <span className="invoice-workspace-tab-count">{registerInvoices.length}</span>
-          ) : null}
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeWorkspace === 'inbox'}
+            className={`mrd-tab${activeWorkspace === 'inbox' ? ' is-active' : ''}`}
+            onClick={() => setWorkspace('inbox')}
+          >
+            Inbox
+            {inboxCount ? <span className="mrd-tab-count">{inboxCount}</span> : null}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeWorkspace === 'register'}
+            className={`mrd-tab${activeWorkspace === 'register' ? ' is-active' : ''}`}
+            onClick={() => setWorkspace('register')}
+          >
+            Register
+            {registerInvoices.length ? (
+              <span className="mrd-tab-count">{registerInvoices.length}</span>
+            ) : null}
+          </button>
+        </SlidingPillBar>
 
-      <div className="invoice-workspace-chips" role="tablist" aria-label="Filter">
-        {chips.map((chip) => {
-          const count = chipCounts[chip.id] ?? 0;
-          const selected = activeChip === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              className={`invoice-workspace-chip${selected ? ' is-active' : ''}`}
-              onClick={() =>
-                activeWorkspace === 'inbox'
-                  ? setInboxChip(chip.id)
-                  : setRegisterChip(chip.id)
-              }
-            >
-              {chip.label}
-              <span className="invoice-workspace-chip-count">{count}</span>
-            </button>
-          );
-        })}
+        <SlidingPillBar
+          variant="slate"
+          className="mrd-tab-bar mrd-tab-bar-secondary"
+          role="tablist"
+          aria-label="Filter"
+        >
+          {chips.map((chip) => {
+            const count = chipCounts[chip.id] ?? 0;
+            const selected = activeChip === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={`mrd-tab${selected ? ' is-active' : ''}`}
+                onClick={() =>
+                  activeWorkspace === 'inbox'
+                    ? setInboxChip(chip.id)
+                    : setRegisterChip(chip.id)
+                }
+              >
+                {chip.label}
+                <span className="mrd-tab-count">{count}</span>
+              </button>
+            );
+          })}
+        </SlidingPillBar>
       </div>
 
       {exportOpen && activeWorkspace === 'register' ? (

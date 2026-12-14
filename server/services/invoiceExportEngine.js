@@ -210,6 +210,31 @@ async function listInvoicesByDateRange({ from, to, includeLines = false } = {}) 
   });
 }
 
+/** Lean inbox drafts for Quick board — no line_items, GIRN, or audit enrichment. */
+async function listInboxDrafts({ limit = 80 } = {}) {
+  const listSelect = await resolveListSelect();
+  // Drop bulky JSON so the board paints quickly; /review still loads lines on demand.
+  const leanSelect = String(listSelect)
+    .replace(/\n\s*line_items,/, '\n')
+    .replace(/\n\s*tax_items,/, '\n');
+
+  const capped = Math.min(Math.max(Number(limit) || 80, 1), 200);
+  const { data, error } = await supabase
+    .from('invoices')
+    .select(leanSelect)
+    .or(
+      [
+        'status.in.(needs_review,extracting,saving,error,queued,uploading)',
+        'review_status.eq.needs_review',
+      ].join(',')
+    )
+    .order('created_at', { ascending: false })
+    .limit(capped);
+
+  if (error) throw httpError(error.message, 500);
+  return data || [];
+}
+
 function toNumberOrNull(value) {
   if (value == null || value === '') return null;
   if (typeof value === 'object') return null;
@@ -573,6 +598,7 @@ async function exportVendorInvoicesExcel({ from, to } = {}) {
 module.exports = {
   parseInvoiceDateRange,
   listInvoicesByDateRange,
+  listInboxDrafts,
   buildVendorInvoiceWorkbook,
   exportVendorInvoicesExcel,
   loadGirnByInvoiceIds,

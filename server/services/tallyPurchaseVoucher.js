@@ -44,6 +44,17 @@ function resolvePartyLedgerName(supplier) {
   return name || null;
 }
 
+async function resolvePartyLedgerNameForTally(supplier) {
+  const desired = resolvePartyLedgerName(supplier);
+  if (!desired) return null;
+  try {
+    const { resolvePartyLedgerAgainstTally } = require('./tallyLedgerMatch');
+    return (await resolvePartyLedgerAgainstTally(desired, { side: 'creditor' })) || desired;
+  } catch {
+    return desired;
+  }
+}
+
 function untaxedLineTotal(invoice) {
   const lines = Array.isArray(invoice?.line_items) ? invoice.line_items : [];
   return round2(
@@ -115,7 +126,7 @@ function ledgerEntryXml({ ledgerName, isDeemedPositive, amount, billAllocation }
           </ALLLEDGERENTRIES.LIST>`;
 }
 
-function buildPurchaseVoucherXml({ invoice, supplier, expenseType }) {
+function buildPurchaseVoucherXml({ invoice, supplier, expenseType, partyLedgerName }) {
   const company = tallyCompany();
   if (!company) {
     throw Object.assign(new Error('TALLY_COMPANY is not configured'), {
@@ -130,7 +141,7 @@ function buildPurchaseVoucherXml({ invoice, supplier, expenseType }) {
     });
   }
 
-  const partyLedger = resolvePartyLedgerName(supplier);
+  const partyLedger = String(partyLedgerName || resolvePartyLedgerName(supplier) || '').trim();
   if (!partyLedger) {
     throw Object.assign(new Error('Set ledger name on supplier before syncing to Tally'), {
       code: 'TALLY_PARTY',
@@ -285,7 +296,13 @@ async function syncPurchaseVoucherForInvoice(invoice, supplier) {
 
   try {
     const expenseType = resolveExpenseType(invoice, supplier);
-    const xml = buildPurchaseVoucherXml({ invoice, supplier, expenseType });
+    const partyLedgerName = await resolvePartyLedgerNameForTally(supplier);
+    const xml = buildPurchaseVoucherXml({
+      invoice,
+      supplier,
+      expenseType,
+      partyLedgerName,
+    });
     await postTallyXml(xml);
     console.log(`[tally] Purchase synced: ${invoice?.invoice_number || '—'}`);
     return {
@@ -325,6 +342,7 @@ module.exports = {
   syncPurchaseVoucherForInvoice,
   resolveExpenseType,
   resolvePartyLedgerName,
+  resolvePartyLedgerNameForTally,
   assertReadyForTallySync,
   toTallyDate,
 };

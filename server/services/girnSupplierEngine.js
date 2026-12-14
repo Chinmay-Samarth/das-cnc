@@ -8,6 +8,27 @@ function clean(value) {
   return text || null;
 }
 
+const { compactNameKey: compactSupplierKey } = require('../utils/compactName');
+
+let supplierNameIndexCache = { at: 0, rows: null };
+
+function invalidateSupplierNameIndex() {
+  supplierNameIndexCache = { at: 0, rows: null };
+}
+
+async function loadSupplierNameIndex() {
+  const now = Date.now();
+  if (supplierNameIndexCache.rows && now - supplierNameIndexCache.at < 60_000) {
+    return supplierNameIndexCache.rows;
+  }
+  const { data, error } = await supabase
+    .from('suppliers')
+    .select('id, name, GSTIN, created_at');
+  if (error) throw error;
+  supplierNameIndexCache = { at: now, rows: data || [] };
+  return supplierNameIndexCache.rows;
+}
+
 async function findSupplierByGstin(gstin) {
   if (!gstin) return null;
 
@@ -21,18 +42,59 @@ async function findSupplierByGstin(gstin) {
   return data?.id ?? null;
 }
 
+/**
+ * Match ledger supplier by name: case-insensitive and ignoring spaces/punctuation.
+ * If several share the same compact key, prefer GSTIN-bearing / oldest row.
+ */
 async function findSupplierByName(name) {
   if (!name) return null;
 
-  const { data, error } = await supabase
-    .from('suppliers')
-    .select('id, name')
-    .ilike('name', name)
-    .limit(1)
-    .maybeSingle();
+  const key = compactSupplierKey(name);
+  if (!key) return null;
 
-  if (error) throw error;
-  return data?.id ?? null;
+  // Fast path: exact case-insensitive match (preserves spaced name).
+  const { data: exact, error: exactErr } = await supabase
+    .from('suppliers')
+    .select('id, name, GSTIN, created_at')
+    .ilike('name', name)
+    .limit(5);
+  if (exactErr) throw exactErr;
+  if (exact?.length === 1) return exact[0].id;
+  if (exact?.length > 1) {
+    return pickCanonicalSupplier(exact).id;
+  }
+
+  const rows = await loadSupplierNameIndex();
+  const matches = rows.filter((row) => compactSupplierKey(row.name) === key);
+  if (!matches.length) return null;
+  if (matches.length === 1) return matches[0].id;
+  return pickCanonicalSupplier(matches).id;
+}
+
+function pickCanonicalSupplier(rows = []) {
+  const list = [...rows];
+  const hasMsPrefix = (name) => /^m\s*\/?\s*s\.?\s*/i.test(String(name || '').trim());
+  const hasSpaces = (name) => /\s/.test(String(name || ''));
+  list.sort((a, b) => {
+    const aGst = a.GSTIN ? 1 : 0;
+    const bGst = b.GSTIN ? 1 : 0;
+    if (bGst !== aGst) return bGst - aGst;
+    // Prefer a normal ledger name over an "M/s …" OCR variant.
+    const aMs = hasMsPrefix(a.name) ? 1 : 0;
+    const bMs = hasMsPrefix(b.name) ? 1 : 0;
+    if (aMs !== bMs) return aMs - bMs;
+    // Prefer spaced display names ("Electro Coats") over compacted OCR ("ELECTROCOATS").
+    const aSp = hasSpaces(a.name) ? 1 : 0;
+    const bSp = hasSpaces(b.name) ? 1 : 0;
+    if (bSp !== aSp) return bSp - aSp;
+    const aName = String(a.name || '');
+    const bName = String(b.name || '');
+    if (bName.length !== aName.length) return bName.length - aName.length;
+    const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return aTime - bTime;
+  });
+  return list[0];
 }
 
 /** Das CNC is the buyer — never treat as an inbound supplier name. */
@@ -125,7 +187,103 @@ async function ensureSupplier(supplierData = {}, options = {}) {
     contact_number: clean(supplierData.contact_phone),
   });
 
+  invalidateSupplierNameIndex();
   return created?.[0]?.id ?? null;
+}
+
+const SUPPLIER_FK_TABLES = [
+  { table: 'invoices', column: 'supplier_id' },
+  { table: 'girns', column: 'supplier_id' },
+  { table: 'purchase_orders', column: 'supplier_id' },
+  { table: 'supplier_invoice_item_aliases', column: 'supplier_id' },
+  { table: 'rm_rate_history', column: 'supplier_id' },
+  { table: 'outsource_shipments', column: 'supplier_id' },
+  { table: 'outsource_batches', column: 'supplier_id' },
+  { table: 'activity_flow_nodes', column: 'supplier_id' },
+];
+
+async function reassignSupplierFk(fromId, toId) {
+  const results = [];
+  for (const { table, column } of SUPPLIER_FK_TABLES) {
+    try {
+      const { data, error } = await supabase
+        .from(table)
+        .update({ [column]: toId })
+        .eq(column, fromId)
+        .select('id');
+      if (error) {
+        // Table may not exist in this deployment — skip quietly.
+        if (
+          /does not exist|Could not find|PGRST/i.test(String(error.message || '')) ||
+          error.code === '42P01' ||
+          error.code === 'PGRST205'
+        ) {
+          continue;
+        }
+        // Unique conflicts on aliases: delete losing rows instead.
+        if (table === 'supplier_invoice_item_aliases' && error.code === '23505') {
+          await supabase.from(table).delete().eq(column, fromId);
+          results.push({ table, deleted: true });
+          continue;
+        }
+        throw error;
+      }
+      results.push({ table, moved: (data || []).length });
+    } catch (err) {
+      if (/does not exist|Could not find|PGRST/i.test(String(err.message || ''))) continue;
+      throw err;
+    }
+  }
+  return results;
+}
+
+/**
+ * Merge suppliers that collide when spaces/case/punctuation are ignored.
+ * Keeps the canonical row (GSTIN preferred, then longer name, then oldest).
+ */
+async function mergeDuplicateSuppliersByCompactName({ dryRun = false } = {}) {
+  invalidateSupplierNameIndex();
+  const { data, error } = await supabase
+    .from('suppliers')
+    .select('id, name, GSTIN, created_at, ledger_name, email, billing_address, account_number, ifsc');
+  if (error) throw error;
+
+  const groups = new Map();
+  for (const row of data || []) {
+    const key = compactSupplierKey(row.name);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+
+  const plan = [];
+  for (const [key, rows] of groups.entries()) {
+    if (rows.length < 2) continue;
+    const keeper = pickCanonicalSupplier(rows);
+    const losers = rows.filter((r) => r.id !== keeper.id);
+    plan.push({
+      key,
+      keep: { id: keeper.id, name: keeper.name },
+      merge: losers.map((r) => ({ id: r.id, name: r.name })),
+    });
+  }
+
+  if (dryRun) {
+    return { dryRun: true, groups: plan.length, merges: plan };
+  }
+
+  const applied = [];
+  for (const group of plan) {
+    for (const loser of group.merge) {
+      const moves = await reassignSupplierFk(loser.id, group.keep.id);
+      const { error: delErr } = await supabase.from('suppliers').delete().eq('id', loser.id);
+      if (delErr) throw delErr;
+      applied.push({ from: loser, to: group.keep, moves });
+    }
+  }
+
+  invalidateSupplierNameIndex();
+  return { dryRun: false, groups: plan.length, merged: applied.length, details: applied };
 }
 
 function supplierPayloadFromOcrDoc(doc) {
@@ -214,6 +372,11 @@ function supplierPayloadFromInvoice(invoice) {
 module.exports = {
   ensureSupplier,
   findExistingSupplier,
+  findSupplierByName,
+  compactSupplierKey,
+  mergeDuplicateSuppliersByCompactName,
+  invalidateSupplierNameIndex,
   supplierPayloadFromInvoice,
   supplierPayloadFromOcrDoc,
+  isOwnCompanyName,
 };

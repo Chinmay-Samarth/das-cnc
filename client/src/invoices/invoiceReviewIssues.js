@@ -168,12 +168,35 @@ function ocrSeverity(warning) {
   return 'warning';
 }
 
+/** Compact form of a supplier name for matching (letters/digits only). */
+function compactSupplierName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * True when OCR/label is our own company (Das CNC Pvt Ltd) rather than a vendor.
+ * Matches common OCR variants: Das Cnc PVT LTD, DasCNC, Das CNC Private Limited, etc.
+ */
+export function isOwnCompanySupplierName(name) {
+  const compact = compactSupplierName(name);
+  if (!compact) return false;
+  if (compact === 'dascnc') return true;
+  if (compact.startsWith('dascncpvt')) return true;
+  if (compact.startsWith('dascncprivate')) return true;
+  if (compact.startsWith('dascncltd') || compact.startsWith('dascnclimited')) return true;
+  return false;
+}
+
 /**
  * Build prioritized review issues for the invoice edit window.
  * Errors block save; warnings flag potential wrong values.
  */
 export function buildInvoiceReviewIssues({
   supplierId,
+  supplierName = '',
+  suggestedSupplierName = '',
   header,
   lines,
   taxes,
@@ -190,13 +213,28 @@ export function buildInvoiceReviewIssues({
     issues.push(issue);
   };
 
-  if (!supplierId) {
+  const linkedName = String(supplierName || '').trim();
+  const suggestedName = String(suggestedSupplierName || '').trim();
+  const displayName = linkedName || suggestedName;
+
+  if (isOwnCompanySupplierName(linkedName) || isOwnCompanySupplierName(suggestedName)) {
+    push({
+      id: 'supplier_own_company',
+      severity: 'error',
+      target: 'supplier',
+      title: 'Wrong supplier (own company)',
+      message:
+        'Supplier cannot be Das CNC Pvt Ltd. Select the actual vendor from the supplier list.',
+    });
+  } else if (!supplierId) {
     push({
       id: 'supplier',
       severity: 'error',
       target: 'supplier',
-      title: 'Supplier missing',
-      message: 'Choose the supplier from the ledger before saving.',
+      title: 'Supplier not in list',
+      message: displayName
+        ? `"${displayName}" is not in the supplier list. Select an existing supplier from the ledger.`
+        : 'Choose the supplier from the ledger before saving.',
     });
   }
 

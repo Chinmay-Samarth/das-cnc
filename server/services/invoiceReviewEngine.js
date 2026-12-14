@@ -395,11 +395,21 @@ function shouldAutoAccept({ ocr_confidence_level, ocr_warnings }) {
 
 async function buildReviewLines(invoice) {
   const rawLines = Array.isArray(invoice.line_items) ? invoice.line_items : [];
-  const classified = await classifyLinesForReview(invoice.supplier_id, rawLines);
-  return rawLines.map((line, idx) =>
+  // Do not re-run master classification on every review open — that does N×slug
+  // DB lookups per line and made the editor feel stuck after Quick board.
+  // Lines are already classified during OCR finalize; AP review clears master ids.
+  return rawLines.map((line) =>
     enrichLineForReview(
-      { ...line, scanned_description: line.scanned_description || line.description || '' },
-      classified[idx] || {}
+      {
+        ...line,
+        scanned_description: line.scanned_description || line.description || '',
+      },
+      {
+        item_category: line.item_category,
+        item_code: line.item_code,
+        match_confidence: line.match_confidence,
+        match_source: line.match_source,
+      }
     )
   );
 }
@@ -587,7 +597,49 @@ async function confirmReview(invoiceId, body, actorId) {
 
   if (!supplierId) {
     const err = new Error(
-      'Supplier is required before confirming review. The scanned supplier could not be linked automatically — select a supplier and try again.'
+      'Supplier is not in the supplier list. Select an existing supplier from the ledger before confirming.'
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  // Block confirming when OCR picked our own company as the vendor.
+  const compactName = (value) =>
+    String(value || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+  const isOwnCompanyName = (value) => {
+    const compact = compactName(value);
+    if (!compact) return false;
+    return (
+      compact === 'dascnc' ||
+      compact.startsWith('dascncpvt') ||
+      compact.startsWith('dascncprivate') ||
+      compact.startsWith('dascncltd') ||
+      compact.startsWith('dascnclimited')
+    );
+  };
+  const suggestedName =
+    body?.suggested_supplier?.name ||
+    invoice?.suppliers?.name ||
+    invoice?.supplier_name ||
+    '';
+  let linkedSupplierName = invoice?.suppliers?.name || '';
+  if (supplierId && !linkedSupplierName) {
+    try {
+      const { data: supplierRow } = await supabase
+        .from('suppliers')
+        .select('name')
+        .eq('id', supplierId)
+        .maybeSingle();
+      linkedSupplierName = supplierRow?.name || '';
+    } catch (_) {
+      /* ignore */
+    }
+  }
+  if (isOwnCompanyName(linkedSupplierName) || isOwnCompanyName(suggestedName)) {
+    const err = new Error(
+      'Supplier cannot be Das CNC Pvt Ltd. Select the actual vendor from the supplier list.'
     );
     err.status = 400;
     throw err;

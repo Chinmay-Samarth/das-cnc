@@ -12,6 +12,7 @@
  *   BIOMETRIC_SYNC_INTERVAL_MS       plant-hours interval (default 30000)
  *   BIOMETRIC_SYNC_OFFHOURS_MS       off-hours interval (default 300000)
  *   BIOMETRIC_INOUT_RECHECK_MS       INOUT double-check interval (default 600000)
+ *   BIOMETRIC_INOUT_REFRESH_MS       min gap between full INOUT re-reads inside the poll (default 180000)
  *   BIOMETRIC_SYNC_PLANT_START_HOUR  local hour inclusive (default 6)
  *   BIOMETRIC_SYNC_PLANT_END_HOUR    local hour exclusive (default 22)
  *   TIMEZONE                         plant timezone (default Asia/Kolkata)
@@ -41,6 +42,18 @@ let lastResult = null;
 let lastError = null;
 let lastInOutRecheck = null;
 let tickCount = 0;
+let loggedLastPunchError = null;
+
+/** The device API can stay down for hours; log when it breaks and when it recovers, not every poll. */
+function logLastPunchIssue(message) {
+  if (message === loggedLastPunchError) return;
+  if (message) {
+    console.warn(`[biometric-poller] DownloadLastPunchData unavailable, using INOUT: ${message}`);
+  } else {
+    console.log('[biometric-poller] DownloadLastPunchData working again');
+  }
+  loggedLastPunchError = message;
+}
 
 function plantHourNow() {
   const hourStr = new Intl.DateTimeFormat('en-GB', {
@@ -90,16 +103,22 @@ async function runBiometricSyncTick(reason = 'poll') {
       retriableFailures: result?.retriableFailures ?? 0,
       cursorAdvancedTo: result?.cursorAdvancedTo ?? null,
     };
+    if (lastError) console.log('[biometric-poller] sync recovered');
     lastError = null;
-    if (result?.punchCount > 0) {
+    logLastPunchIssue(result?.lastPunchError || null);
+    if (result?.newPunches > 0 || result?.inoutChanges > 0) {
       console.log(
-        `[biometric-poller] ${reason}: ${result.punchCount} punch(es); cursor=${result.cursorAdvancedTo}`
+        `[biometric-poller] ${result.newPunches || 0} new punch(es), ` +
+          `${result.inoutChanges || 0} attendance update(s) from INOUT`
       );
     }
     return result;
   } catch (err) {
-    lastError = err?.message || String(err);
-    console.error(`[biometric-poller] ${reason} failed:`, lastError);
+    const message = err?.message || String(err);
+    if (message !== lastError) {
+      console.error(`[biometric-poller] sync failed (repeats suppressed until it changes): ${message}`);
+    }
+    lastError = message;
     throw err;
   } finally {
     lastFinishedAt = new Date().toISOString();
@@ -128,17 +147,11 @@ async function runInOutRecheckTick(reason = 'inout') {
       eveningOutApplied: summary?.apply?.eveningOutApplied ?? 0,
       lunchBreakOutApplied: summary?.apply?.lunchBreakOutApplied ?? 0,
     };
-    if (
-      (summary?.apply?.eveningOutApplied || 0) > 0 ||
-      (summary?.apply?.lunchBreakOutApplied || 0) > 0 ||
-      (summary?.missingOut?.length || 0) > 0
-    ) {
-      console.log(
-        `[biometric-poller] ${reason}: scanned=${summary.scanned} ` +
-          `missingOut=${summary.missingOut?.length || 0} ` +
-          `eveningOut=${summary.apply?.eveningOutApplied || 0} ` +
-          `lunchOut=${summary.apply?.lunchBreakOutApplied || 0}`
-      );
+    // People still inside always show as "missing out"; only real fixes are worth a log line
+    const evening = summary?.apply?.eveningOutApplied || 0;
+    const lunch = summary?.apply?.lunchBreakOutApplied || 0;
+    if (evening > 0 || lunch > 0) {
+      console.log(`[biometric-poller] INOUT check fixed ${evening} punch-out(s), ${lunch} lunch-out(s)`);
     }
     return summary;
   } catch (err) {

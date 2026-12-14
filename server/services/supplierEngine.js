@@ -10,6 +10,7 @@ function clean(value) {
 /**
  * Create a supplier from OCR / invoice scan data.
  * Uses insert (not upsert) so missing unique keys do not fail the write.
+ * Reuses an existing ledger row when the compact name already matches.
  */
 async function createSupplierFromInvoice(dataBody = {}) {
   const name = clean(dataBody.name);
@@ -18,9 +19,36 @@ async function createSupplierFromInvoice(dataBody = {}) {
     throw new Error('Supplier name or GSTIN is required');
   }
 
+  // Prefer existing supplier matched without spaces / case (avoids electrocoats vs Electro Coats).
+  try {
+    const { findExistingSupplier, invalidateSupplierNameIndex } = require('./girnSupplierEngine');
+    const existingId = await findExistingSupplier({ name, GSTIN: gstin });
+    if (existingId) {
+      const { data: existing, error } = await supabase
+        .from('suppliers')
+        .select('*')
+        .eq('id', existingId)
+        .maybeSingle();
+      if (error) throw error;
+      if (existing) return [existing];
+    }
+    invalidateSupplierNameIndex();
+  } catch (err) {
+    // Fall through to insert if lookup fails unexpectedly.
+    console.warn('Supplier compact-match before create failed:', err.message || err);
+  }
+
+  let ledgerName = name || `Supplier ${gstin}`;
+  try {
+    const { normalizeLedgerNameAgainstDb } = require('./tallyLedgerMatch');
+    ledgerName = (await normalizeLedgerNameAgainstDb(ledgerName)) || ledgerName;
+  } catch (_) {
+    /* keep name */
+  }
+
   const insertPayload = {
     name: name || `Supplier ${gstin}`,
-    ledger_name: name || `Supplier ${gstin}`,
+    ledger_name: ledgerName,
     contact_phone: clean(dataBody.contact_number || dataBody.contact_phone),
     GSTIN: gstin,
     state: clean(dataBody.state),
@@ -38,6 +66,11 @@ async function createSupplierFromInvoice(dataBody = {}) {
     .single();
 
   if (dbError) throw dbError;
+  try {
+    require('./girnSupplierEngine').invalidateSupplierNameIndex();
+  } catch (_) {
+    /* ignore */
+  }
   return [newSupplier];
 }
 

@@ -207,6 +207,10 @@ router.post('/', verifyEmployeeAuth, async (req, res) => {
       }
     }
 
+    const { normalizeLedgerNameAgainstDb } = require('../services/tallyLedgerMatch');
+    const rawLedger = payload.ledger_name || payload.name;
+    payload.ledger_name = (await normalizeLedgerNameAgainstDb(rawLedger)) || rawLedger;
+
     const { data, error } = await supabase
       .from('customers')
       .insert(payload)
@@ -247,6 +251,17 @@ router.put('/:id', verifyEmployeeAuth, async (req, res) => {
       if (checkError && checkError.code !== 'PGRST116') throw checkError;
       if (existing) {
         return res.status(409).json({ error: 'Customer GSTIN already exists' });
+      }
+    }
+
+    if (payload.ledger_name || payload.name) {
+      const { normalizeLedgerNameAgainstDb } = require('../services/tallyLedgerMatch');
+      const rawLedger = payload.ledger_name || payload.name;
+      if (rawLedger) {
+        payload.ledger_name =
+          (await normalizeLedgerNameAgainstDb(rawLedger, {
+            excludeCustomerId: req.params.id,
+          })) || rawLedger;
       }
     }
 

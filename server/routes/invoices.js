@@ -31,6 +31,7 @@ const {
 const {
   parseInvoiceDateRange,
   listInvoicesByDateRange,
+  listInboxDrafts,
   exportVendorInvoicesExcel,
   loadGirnByInvoiceIds,
 } = require('../services/invoiceExportEngine');
@@ -126,6 +127,13 @@ router.post('/upload', verifyEmployeeAuth, upload.single('invoice'), async (req,
 
 router.get('/list', verifyEmployeeAuth, async (req, res) => {
   try {
+    const workspace = String(req.query.workspace || '').trim().toLowerCase();
+    if (workspace === 'inbox') {
+      const invoices = await listInboxDrafts({
+        limit: req.query.limit,
+      });
+      return res.json(invoices);
+    }
     const range = parseInvoiceDateRange(req.query.from, req.query.to);
     const invoices = await listInvoicesByDateRange(range);
     res.json(invoices);
@@ -222,9 +230,15 @@ router.get(
         return res.status(404).json({ error: 'Supplier not found' });
       }
 
-      const ledger =
+      let ledger =
         String(supplier.ledger_name || '').trim() ||
         String(supplier.name || '').trim();
+      try {
+        const { resolvePartyLedgerAgainstTally } = require('../services/tallyLedgerMatch');
+        ledger = (await resolvePartyLedgerAgainstTally(ledger, { side: 'creditor' })) || ledger;
+      } catch {
+        /* keep stored ledger name */
+      }
       const result = await fetchSupplierOutstandingFromTally(ledger);
       return res.json({
         supplier_id: supplier.id,

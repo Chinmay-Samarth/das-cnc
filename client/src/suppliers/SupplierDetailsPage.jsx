@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client';
 import ImageLightbox from '../components/shared/ImageLightBox';
 import { mediaUrl } from '../utils/mediaUrl';
-import { Banknote, Pencil } from 'lucide-react';
+import { Banknote, Pencil, Trash2 } from 'lucide-react';
 import { formatDisplayDate } from '../utils/dateFormat';
 import {
   AlertBanner,
@@ -13,7 +13,8 @@ import {
   SkeletonList,
   SlidingPillBar,
 } from '../components/mes';
-import { appAlert } from '../components/dialog';
+import { appAlert, appConfirm } from '../components/dialog';
+import { useAuth } from '../auth/authContext';
 import {
   openPurchasePaymentDialog,
   formatInr,
@@ -57,6 +58,7 @@ export default function SupplierDetailsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { id } = useParams();
+  const { isAdmin } = useAuth();
   const [supplier, setSupplier] = useState(null);
   const [invoices, setInvoices] = useState([]);
   const [tab, setTab] = useState('details');
@@ -65,6 +67,7 @@ export default function SupplierDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [invoicesLoading, setInvoicesLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
   const [invoicesError, setInvoicesError] = useState(null);
   const [lightBox, setLightBox] = useState('')
@@ -311,6 +314,33 @@ export default function SupplierDetailsPage() {
     }
   };
 
+  const handleDelete = async () => {
+    const label = supplier?.name || 'this supplier';
+    if (
+      !(await appConfirm({
+        title: 'Delete supplier',
+        message: `Permanently delete ${label}? This cannot be undone.`,
+        confirmLabel: 'Delete',
+        tone: 'danger',
+      }))
+    ) {
+      return;
+    }
+
+    setDeleting(true);
+    try {
+      await api.delete(`/suppliers/${id}`);
+      navigate('/suppliers', { replace: true });
+    } catch (err) {
+      setDeleting(false);
+      await appAlert({
+        title: 'Cannot delete supplier',
+        message: err.response?.data?.error || 'Unable to delete supplier.',
+        tone: 'danger',
+      });
+    }
+  };
+
   return (
     <main className="mes-shell employee-shell">
       <header className="app-header employee-card">
@@ -330,15 +360,27 @@ export default function SupplierDetailsPage() {
               {paying ? 'Paying…' : 'Pay invoices'}
             </button>
             <button
-            type="button"
-            className={'neutral-button'}
-            onClick={() => {
-              setTab('edit');
-              navigate(`/suppliers/${id}/edit`);
-            }}
-          >
-            < Pencil size={16} style={{marginRight: 4, display: "inline"}}/>Edit
-          </button>
+              type="button"
+              className="neutral-button"
+              onClick={() => {
+                setTab('edit');
+                navigate(`/suppliers/${id}/edit`);
+              }}
+            >
+              <Pencil size={16} style={{ marginRight: 4, display: 'inline' }} />
+              Edit
+            </button>
+            {isAdmin() ? (
+              <button
+                type="button"
+                className="neutral-button neutral-button--danger"
+                onClick={handleDelete}
+                disabled={deleting || loading || !supplier}
+              >
+                <Trash2 size={16} style={{ marginRight: 4, display: 'inline' }} />
+                {deleting ? 'Deleting…' : 'Delete'}
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -748,14 +790,13 @@ export default function SupplierDetailsPage() {
             </label>
 
             <label htmlFor="account_number">
-              Account Number <span style={{ color: '#b91c1c' }}>*</span>
+              Account Number
               <input
                 id="account_number"
                 type="text"
                 name="account_number"
                 value={formData.account_number}
                 onChange={handleChange}
-                required
                 disabled={submitting}
               />
             </label>

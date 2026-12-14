@@ -19,6 +19,7 @@ export {
   SkeletonAuth,
   SkeletonInvoiceReview,
   SkeletonInvoiceDetails,
+  SkeletonQuickBoard,
 } from './SkeletonLayouts';
 export {
   ShopCardPrintDialog,

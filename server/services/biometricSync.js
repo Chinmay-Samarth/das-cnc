@@ -585,6 +585,28 @@ async function syncAttendanceFromInOut({
   return summary;
 }
 
+// The INOUT report re-applies every punch for today + yesterday, so it must not run on
+// every 30 s poll. LastPunch (incremental) stays on the fast loop.
+const INOUT_REFRESH_MS = (() => {
+  const n = Number(process.env.BIOMETRIC_INOUT_REFRESH_MS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 3 * 60_000;
+})();
+let lastInOutRefreshAt = 0;
+
+async function refreshFromInOutIfDue({ force = false } = {}) {
+  if (!force && Date.now() - lastInOutRefreshAt < INOUT_REFRESH_MS) return null;
+  lastInOutRefreshAt = Date.now();
+  return syncAttendanceFromInOut({
+    fromDate: plantDateYmd(-1),
+    toDate: plantDateYmd(0),
+  });
+}
+
+function inOutChanges(summary) {
+  if (!summary) return 0;
+  return (summary.checkInsApplied || 0) + (summary.breakOutsApplied || 0) + (summary.checkOutsApplied || 0);
+}
+
 async function syncBiometricData() {
   try {
     const result = {
@@ -597,6 +619,9 @@ async function syncBiometricData() {
       retriableFailures: 0,
       source: 'DownloadLastPunchData',
       inoutFallback: null,
+      newPunches: 0,
+      inoutChanges: 0,
+      lastPunchError: null,
     };
 
     const { data: state, error: stateError } = await supabase
@@ -640,6 +665,7 @@ async function syncBiometricData() {
 
           const processedResults = await processBiometricEvent(recordsToProcess);
           result.punchCount = Array.isArray(processedResults) ? processedResults.length : 0;
+          result.newPunches = result.punchCount;
           result.processedRecords = processedResults;
 
           const newCursor = MaxRecord == null ? String(lastRecord) : String(MaxRecord);
@@ -663,37 +689,39 @@ async function syncBiometricData() {
             : `Biometric sync completed successfully; cursor=${result.cursorAdvancedTo}`;
 
           await stampBiometricSyncSuccess();
-          // Still refresh today from INOUT so lunch/out stay aligned.
-          result.inoutFallback = await syncAttendanceFromInOut({
-            fromDate: plantDateYmd(-1),
-            toDate: plantDateYmd(0),
-          });
+          // Keep lunch/out aligned from INOUT, but only every INOUT_REFRESH_MS
+          result.inoutFallback = await refreshFromInOutIfDue();
+          result.inoutChanges = inOutChanges(result.inoutFallback);
           return result;
         }
       }
     } catch (err) {
       lastPunchFailed = true;
       lastPunchMsg = err?.message || String(err);
-      console.error('DownloadLastPunchData failed, falling back to INOUT:', lastPunchMsg);
     }
+    result.lastPunchError = lastPunchFailed ? lastPunchMsg : null;
 
-    // LastPunch empty or broken → seed/refresh from INOUT (today + yesterday).
-    const inout = await syncAttendanceFromInOut({
-      fromDate: plantDateYmd(-1),
-      toDate: plantDateYmd(0),
-    });
+    // LastPunch empty or broken → seed/refresh from INOUT (today + yesterday), throttled
+    const inout = await refreshFromInOutIfDue();
     result.success = true;
+    result.cursorAdvancedTo = String(lastRecord);
+    if (!inout) {
+      result.message = lastPunchFailed
+        ? `LastPunch unavailable (${lastPunchMsg}); INOUT refresh not due`
+        : 'No new punches';
+      return result;
+    }
     result.source = 'DownloadInOutPunchData';
     result.inoutFallback = inout;
+    result.inoutChanges = inOutChanges(inout);
     result.punchCount = inout.punchCount;
     result.processedRecords = inout.processedRecords;
-    result.cursorAdvancedTo = String(lastRecord);
     result.message = lastPunchFailed
       ? `LastPunch unavailable (${lastPunchMsg}); ${inout.message}`
       : `No LastPunch rows; ${inout.message}`;
     return result;
   } catch (err) {
-    console.error('Sync Failed', err?.message ?? err, err?.stack ? err.stack : '');
+    // Logged (once per distinct error) by the poller
     throw err;
   }
 }

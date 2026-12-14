@@ -257,6 +257,49 @@ export function SkeletonInvoiceReview({
 }
 
 /**
+ * Purchase invoice Quick board — hero + row bones.
+ */
+export function SkeletonQuickBoard({
+  showHeader = true,
+  rows = 6,
+  className = '',
+  statusLabel = 'Loading Quick board…',
+}) {
+  return (
+    <div
+      className={`skeleton-layout skeleton-quick-board fade-up${className ? ` ${className}` : ''}`}
+    >
+      {showHeader ? <SkeletonPageHeader /> : null}
+      {statusLabel ? (
+        <div className="skeleton-review-status" role="status" aria-live="polite">
+          <Skeleton height={12} width={12} circle />
+          <span>{statusLabel}</span>
+        </div>
+      ) : null}
+      <div className="skeleton-quick-board-rows">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="skeleton-quick-board-row mes-card skeleton-card">
+            <Skeleton height={22} width={56} radius={999} />
+            <div className="skeleton-quick-board-row-main">
+              <Skeleton height={10} width="28%" />
+              <Skeleton height={18} width="62%" />
+            </div>
+            <div className="skeleton-quick-board-row-main">
+              <Skeleton height={10} width="36%" />
+              <Skeleton height={16} width="48%" />
+            </div>
+            <Skeleton height={18} width={72} />
+            <Skeleton height={18} width={64} />
+            <Skeleton height={22} width={52} radius={999} />
+            <Skeleton height={32} width={76} radius={10} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
  * Saved invoice details — summary + line cards on the left, PDF on the right.
  */
 export function SkeletonInvoiceDetails({ className = '' }) {

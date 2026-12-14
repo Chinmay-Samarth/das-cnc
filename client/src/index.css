@@ -5394,7 +5394,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 .mrd-pill-stack {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 10px;
   margin-bottom: 16px;
   width: 100%;
@@ -5402,9 +5402,9 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 
 .mrd-pill-stack .mrd-tab-bar {
   margin-bottom: 0;
-  width: 100%;
+  width: fit-content;
   max-width: 100%;
-  display: flex;
+  display: inline-flex;
 }
 
 .mrd-tab-bar {
@@ -5431,9 +5431,9 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 
 .mrd-tab-bar-secondary {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.22)),
-    #f1f5f4;
-  border-color: rgba(15, 118, 110, 0.14);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.28)),
+    #eef1f8;
+  border-color: rgba(15, 23, 42, 0.08);
 }
 
 .mrd-tab-bar::-webkit-scrollbar {
@@ -10418,10 +10418,10 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .mes-pill-bar--slate .mes-pill-bar-thumb {
-  background: linear-gradient(180deg, #2dd4bf 0%, #0f766e 100%);
+  background: #0f172a;
   box-shadow:
-    0 8px 18px rgba(15, 118, 110, 0.28),
-    0 1px 0 rgba(255, 255, 255, 0.28) inset;
+    0 8px 18px rgba(15, 23, 42, 0.22),
+    0 1px 0 rgba(255, 255, 255, 0.12) inset;
 }
 
 .mes-pill-bar > :not(.mes-pill-bar-thumb) {
@@ -14640,6 +14640,18 @@ select.invoice-field-suspect {
   color: #fff;
 }
 
+.invoice-workspace-pill-stack {
+  margin-bottom: 18px;
+  align-items: flex-start;
+}
+
+.invoice-workspace-pill-stack .mes-pill-bar,
+.invoice-workspace-pill-stack .mrd-tab-bar {
+  width: fit-content;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+
 .invoice-workspace-chips {
   display: flex;
   flex-wrap: wrap;
@@ -14693,7 +14705,8 @@ select.invoice-field-suspect {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-.invoice-source-chip {
+.invoice-source-chip,
+.invoice-status-pill {
   display: inline-flex;
   align-items: center;
   font-size: 0.6875rem;
@@ -14702,8 +14715,10 @@ select.invoice-field-suspect {
   text-transform: uppercase;
   color: #64748b;
   background: #f1f5f9;
-  border-radius: 6px;
-  padding: 3px 7px;
+  border-radius: 999px;
+  padding: 3px 8px;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
 }
 
 .invoice-status-stack {
@@ -14741,10 +14756,43 @@ select.invoice-field-suspect {
 }
 
 /* Quick board (modern triage) */
+.invoice-quick-board-shell {
+  max-width: 1180px;
+}
+
 .invoice-quick-board {
   max-width: 1100px;
   margin: 0 auto;
   padding: 8px 4px 48px;
+}
+
+.skeleton-quick-board-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.skeleton-quick-board-row {
+  display: grid;
+  grid-template-columns:
+    64px
+    minmax(120px, 1.3fr)
+    minmax(90px, 0.9fr)
+    72px
+    64px
+    64px
+    auto;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 14px 16px;
+}
+
+.skeleton-quick-board-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 .invoice-quick-board-hero {
@@ -14807,17 +14855,20 @@ select.invoice-field-suspect {
   display: grid;
   grid-template-columns:
     72px
-    minmax(140px, 1.4fr)
-    minmax(110px, 0.9fr)
-    minmax(100px, 0.8fr)
-    72px
-    minmax(100px, 0.7fr)
-    auto;
+    64px
+    minmax(130px, 1.3fr)
+    minmax(100px, 0.85fr)
+    minmax(90px, 0.7fr)
+    minmax(80px, 0.65fr)
+    64px
+    minmax(90px, 0.65fr)
+    96px;
   align-items: center;
-  gap: 12px 16px;
+  gap: 12px 14px;
   padding: 12px 16px;
   background: #fff;
   border: 1px solid #e2e8f0;
+  border-left: 3px solid transparent;
   border-radius: 12px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
 }
@@ -14841,10 +14892,15 @@ select.invoice-field-suspect {
   opacity: 0.9;
 }
 
-.invoice-quick-row.is-error,
-.invoice-quick-row.needs-attention:not(.is-confirmed) {
+.invoice-quick-row.needs-attention:not(.is-confirmed):not(.is-error) {
   border-color: #fecaca;
   background: #fffafa;
+}
+
+.invoice-quick-row.is-error {
+  border-color: #fecaca;
+  border-left-color: #dc2626;
+  background: #fff5f5;
 }
 
 .invoice-quick-row-label {
@@ -14872,19 +14928,32 @@ select.invoice-field-suspect {
   color: #0f172a;
 }
 
-.invoice-quick-row-value.is-total {
+.invoice-quick-row-value.is-total,
+.invoice-quick-row-value.is-tax {
   font-size: 1rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: #0f172a;
 }
 
+.invoice-quick-row-value.is-tax {
+  font-size: 0.9375rem;
+  color: #334155;
+}
+
 .invoice-quick-row-supplier,
+.invoice-quick-row-series,
 .invoice-quick-row-number,
 .invoice-quick-row-total,
+.invoice-quick-row-tax,
 .invoice-quick-row-confidence,
 .invoice-quick-row-status {
   min-width: 0;
+}
+
+.invoice-quick-row-value.is-series {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 
 .invoice-quick-row-flag {
@@ -14948,6 +15017,31 @@ select.invoice-field-suspect {
   gap: 8px;
 }
 
+.invoice-quick-action-btn {
+  min-width: 88px;
+  height: 32px;
+  padding: 0 12px !important;
+  font-size: 0.8125rem !important;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.invoice-quick-review-btn {
+  background: #dbeafe !important;
+  color: #1d4ed8 !important;
+  border: 1px solid #bfdbfe !important;
+  box-shadow: none !important;
+}
+
+.invoice-quick-review-btn:hover:not(:disabled) {
+  background: #bfdbfe !important;
+  color: #1e40af !important;
+  border-color: #93c5fd !important;
+}
+
 .invoice-quick-row-open {
   font-size: 0.75rem;
   font-weight: 600;
@@ -14972,14 +15066,19 @@ select.invoice-field-suspect {
   .invoice-quick-row {
     grid-template-columns: 1fr 1fr;
     grid-template-areas:
-      'source status'
+      'source series'
       'supplier supplier'
       'number total'
-      'confidence actions';
+      'tax confidence'
+      'status actions';
   }
 
   .invoice-quick-row-source {
     grid-area: source;
+  }
+
+  .invoice-quick-row-series {
+    grid-area: series;
   }
 
   .invoice-quick-row-supplier {
@@ -14994,13 +15093,17 @@ select.invoice-field-suspect {
     grid-area: total;
   }
 
+  .invoice-quick-row-tax {
+    grid-area: tax;
+  }
+
   .invoice-quick-row-confidence {
     grid-area: confidence;
   }
 
   .invoice-quick-row-status {
     grid-area: status;
-    align-items: flex-end;
+    align-items: flex-start;
   }
 
   .invoice-quick-row-actions {

@@ -66,8 +66,9 @@ export function statusLabel(status) {
   if (status === 'overdue') return 'Overdue';
   if (status === 'girn_due') return 'GIRN due';
   if (status === 'tally_unsynced') return 'Not Tally synced';
-  if (status === 'extracting') return 'Extracting';
-  if (status === 'saving') return 'Saving';
+  if (status === 'extracting' || status === 'saving' || status === 'processing') {
+    return 'Processing';
+  }
   if (status === 'error') return 'Error';
   return String(status || 'Due').replace(/_/g, ' ');
 }

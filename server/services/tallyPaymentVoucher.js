@@ -20,6 +20,17 @@ function resolvePartyLedgerName(party) {
   return name || null;
 }
 
+async function resolvePartyLedgerNameForTally(party) {
+  const desired = resolvePartyLedgerName(party);
+  if (!desired) return null;
+  try {
+    const { resolvePartyLedgerAgainstTally } = require('./tallyLedgerMatch');
+    return (await resolvePartyLedgerAgainstTally(desired, { side: 'creditor' })) || desired;
+  } catch {
+    return desired;
+  }
+}
+
 function ledgerEntryXml({ ledgerName, isDeemedPositive, amount, billAllocations, billAllocation }) {
   const amt = round2(amount);
   const signed = isDeemedPositive ? -Math.abs(amt) : Math.abs(amt);
@@ -71,6 +82,7 @@ function buildPaymentVoucherXml({
   billRefName,
   billAllocations,
   voucherDate,
+  partyLedgerName,
 }) {
   const company = tallyCompany();
   if (!company) {
@@ -79,7 +91,7 @@ function buildPaymentVoucherXml({
     });
   }
 
-  const partyLedger = resolvePartyLedgerName(party);
+  const partyLedger = String(partyLedgerName || resolvePartyLedgerName(party) || '').trim();
   if (!partyLedger) {
     throw Object.assign(new Error('Set ledger name on supplier before Payment voucher sync'), {
       code: 'TALLY_PARTY',
@@ -184,7 +196,19 @@ async function syncPaymentVoucher(opts) {
   }
 
   try {
-    const xml = buildPaymentVoucherXml(opts);
+    const partyLedgerName = await resolvePartyLedgerNameForTally(opts.party);
+    let bank = String(opts.bankLedger || '').trim();
+    try {
+      const { resolveBankLedgerName } = require('./tallyBankLedgers');
+      bank = (await resolveBankLedgerName(bank)) || bank;
+    } catch {
+      /* keep typed bank name */
+    }
+    const xml = buildPaymentVoucherXml({
+      ...opts,
+      partyLedgerName,
+      bankLedger: bank,
+    });
     await postTallyXml(xml);
     console.log(
       `[tally] Payment synced: ${opts.voucherNumber || opts.reference || '—'}`

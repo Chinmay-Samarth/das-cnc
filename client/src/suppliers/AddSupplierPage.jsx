@@ -139,8 +139,8 @@ export default function AddSupplierPage() {
             <input id="bank_name" type="text" name="bank_name" value={formData.bank_name} onChange={handleChange} placeholder="Bank name" disabled={submitting} />
           </label>
           <label htmlFor="account_number">
-            Account number <span className="required-mark">*</span>
-            <input id="account_number" type="text" name="account_number" value={formData.account_number} onChange={handleChange} placeholder="Supplier account number" required disabled={submitting} />
+            Account number
+            <input id="account_number" type="text" name="account_number" value={formData.account_number} onChange={handleChange} placeholder="Supplier account number" disabled={submitting} />
           </label>
           <label htmlFor="account_type">
             Account type
