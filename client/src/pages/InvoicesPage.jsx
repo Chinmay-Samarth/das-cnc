@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Download, LayoutList, Receipt, RefreshCw, Trash2, X } from 'lucide-react';
+import { Download, LayoutList, Receipt, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import AddInvoiceButton from '../components/Invoices/AddInvoiceButton';
 import { useInvoiceUploadQueue } from '../invoices/InvoiceUploadQueueContext';
 import api from '../api/client';
@@ -327,6 +327,8 @@ export default function InvoicesPage() {
   const [exporting, setExporting] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [rerunningOcr, setRerunningOcr] = useState(false);
+  const [ocrRerunActive, setOcrRerunActive] = useState(false);
   const { visibleColumns, columnGroups, toggleColumn, resetColumns } = useTableColumns(
     'das-cnc-purchase-invoice-columns',
     INVOICE_COLUMNS
@@ -479,6 +481,59 @@ export default function InvoicesPage() {
   );
 
   const needsReviewCount = inboxChipCounts.needs_review || 0;
+  const extractingCount = useMemo(
+    () => invoices.filter((invoice) => invoice.status === 'extracting').length,
+    [invoices]
+  );
+
+  // While a bulk OCR re-run is going, refresh so rows move from extracting back to the inbox
+  useEffect(() => {
+    if (!ocrRerunActive) return undefined;
+    const timer = setInterval(() => {
+      loadInvoices();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [ocrRerunActive, loadInvoices]);
+
+  useEffect(() => {
+    if (ocrRerunActive && !rerunningOcr && extractingCount === 0) setOcrRerunActive(false);
+  }, [ocrRerunActive, rerunningOcr, extractingCount]);
+
+  async function handleRerunNeedsReviewOcr() {
+    if (!needsReviewCount || rerunningOcr) return;
+    const ok = await appConfirm({
+      title: 'Re-run OCR on Needs review?',
+      message: `Send all ${needsReviewCount} invoice${
+        needsReviewCount === 1 ? '' : 's'
+      } in Needs review back through OCR. Any unsaved edits on those drafts will be replaced by the new scan. They run one at a time and return to Needs review when done.`,
+      confirmLabel: 'Re-run OCR',
+      cancelLabel: 'Cancel',
+    });
+    if (!ok) return;
+
+    setRerunningOcr(true);
+    try {
+      const { data } = await api.post('/invoices/retry-ocr/needs-review');
+      const queued = Number(data?.queued) || 0;
+      if (queued) setOcrRerunActive(true);
+      await loadInvoices();
+      await appAlert({
+        title: queued ? 'OCR re-run started' : 'Nothing to re-run',
+        message: queued
+          ? `${queued} invoice${queued === 1 ? '' : 's'} sent back to OCR. This page refreshes as they finish.`
+          : 'No invoices with a stored file are waiting in Needs review.',
+        tone: queued ? 'success' : 'info',
+      });
+    } catch (err) {
+      await appAlert({
+        title: 'Could not re-run OCR',
+        message: err.response?.data?.error || err.message || 'Unable to start the OCR re-run',
+        tone: 'danger',
+      });
+    } finally {
+      setRerunningOcr(false);
+    }
+  }
 
   const handleSort = (key) => {
     if (sortKey === key) setSortAsc((current) => !current);
@@ -679,6 +734,22 @@ export default function InvoicesPage() {
                   Export
                 </button>
               </>
+            ) : null}
+            {needsReviewCount > 0 || ocrRerunActive ? (
+              <button
+                type="button"
+                className="mes-btn mes-btn-secondary"
+                onClick={handleRerunNeedsReviewOcr}
+                disabled={rerunningOcr || ocrRerunActive || needsReviewCount === 0}
+                title="Send every Needs review invoice back through OCR"
+              >
+                <RotateCcw size={15} />
+                {rerunningOcr
+                  ? 'Starting…'
+                  : ocrRerunActive
+                    ? `Re-running OCR (${extractingCount} left)`
+                    : `Re-run OCR (${needsReviewCount})`}
+              </button>
             ) : null}
             {needsReviewCount > 0 ? (
               <button

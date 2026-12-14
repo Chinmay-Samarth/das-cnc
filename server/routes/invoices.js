@@ -5,6 +5,8 @@ const {
   getInvoice,
   startInvoiceOCR,
   retryInvoiceOCR,
+  updateInvoiceStatus,
+  markInvoiceOcrFailed,
 } = require('../services/invoiceOcrEngine');
 const {
   recordVendorInvoicePayment,
@@ -419,7 +421,84 @@ router.post('/:id/abandon-review', verifyEmployeeAuth, async (req, res) => {
   }
 });
 
-/** Re-run OCR for error / failed drafts (e.g. folder import). */
+async function loadInvoiceSourceFile(existing) {
+  const stored = await readFileByUrl(existing.file_url);
+  const buffer = stored.buffer;
+  const contentType =
+    (stored.contentType && stored.contentType !== 'application/octet-stream'
+      ? stored.contentType
+      : null) ||
+    (String(existing.import_filename || '').toLowerCase().endsWith('.pdf')
+      ? 'application/pdf'
+      : 'application/octet-stream');
+  return {
+    buffer,
+    originalname: existing.import_filename || existing.file_url.split('/').pop() || 'invoice.pdf',
+    mimetype: String(contentType).split(';')[0].trim(),
+    size: buffer.length,
+  };
+}
+
+let bulkRetryRunning = false;
+
+/**
+ * Re-run OCR on every invoice waiting in Needs review.
+ * Runs one file at a time in the background so the OCR service is not flooded;
+ * each invoice shows "extracting" until its turn finishes.
+ */
+router.post('/retry-ocr/needs-review', verifyEmployeeAuth, async (req, res) => {
+  try {
+    if (bulkRetryRunning) {
+      return res.status(409).json({ error: 'A bulk OCR re-run is already in progress' });
+    }
+    const { data, error } = await supabaseAdmin
+      .from('invoices')
+      .select('id, status, review_status, file_url, import_filename, register_serial')
+      .or('status.eq.needs_review,review_status.eq.needs_review')
+      .not('file_url', 'is', null)
+      .order('created_at', { ascending: true })
+      .limit(1000);
+    if (error) throw error;
+
+    const queue = (data || []).filter(isUnconfirmedInvoiceDraft);
+    if (!queue.length) {
+      return res.json({ queued: 0, ids: [] });
+    }
+
+    await Promise.all(
+      queue.map((inv) => updateInvoiceStatus(inv.id, 'extracting', { import_error: null }))
+    );
+    res.json({ queued: queue.length, ids: queue.map((inv) => inv.id) });
+
+    bulkRetryRunning = true;
+    (async () => {
+      let ok = 0;
+      let failed = 0;
+      for (const inv of queue) {
+        try {
+          const file = await loadInvoiceSourceFile(inv);
+          await retryInvoiceOCR(inv.id, file, {
+            preferredRegisterSerial: inv.register_serial || null,
+          });
+          ok += 1;
+        } catch (err) {
+          failed += 1;
+          await markInvoiceOcrFailed(inv.id, err).catch(() => {});
+        }
+      }
+      console.log(`[invoice-ocr] Needs-review re-run finished: ${ok} done, ${failed} failed`);
+    })()
+      .catch((err) => console.error('[invoice-ocr] Needs-review re-run stopped:', err.message || err))
+      .finally(() => {
+        bulkRetryRunning = false;
+      });
+  } catch (err) {
+    console.error('Bulk OCR retry error:', err);
+    return sendServiceError(res, err);
+  }
+});
+
+/** Re-run OCR for error / failed / needs-review drafts (e.g. folder import). */
 router.post('/:id/retry-ocr', verifyEmployeeAuth, async (req, res) => {
   try {
     const existing = await getInvoice(req.params.id);
@@ -433,21 +512,7 @@ router.post('/:id/retry-ocr', verifyEmployeeAuth, async (req, res) => {
       return res.status(400).json({ error: 'No source file on this invoice' });
     }
 
-    const stored = await readFileByUrl(existing.file_url);
-    const buffer = stored.buffer;
-    const contentType =
-      (stored.contentType && stored.contentType !== 'application/octet-stream'
-        ? stored.contentType
-        : null) ||
-      (String(existing.import_filename || '').toLowerCase().endsWith('.pdf')
-        ? 'application/pdf'
-        : 'application/octet-stream');
-    const file = {
-      buffer,
-      originalname: existing.import_filename || existing.file_url.split('/').pop() || 'invoice.pdf',
-      mimetype: String(contentType).split(';')[0].trim(),
-      size: buffer.length,
-    };
+    const file = await loadInvoiceSourceFile(existing);
 
     res.json({ status: 'extracting', id: existing.id });
 
