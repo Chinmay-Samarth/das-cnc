@@ -28,6 +28,7 @@ import MasterBuilderPage from './masters/MasterBuilderPage';
 import MasterRecordDetailPage from './masters/MasterRecordDetailPage';
 import MasterRecordEditPage from './masters/MasterRecordEditPage';
 import MasterRecordCreatePage from './masters/MasterRecordCreatePage';
+import RawMaterialRateTrackingPage from './masters/RawMaterialRateTrackingPage';
 import GIRNListPage from './girn/GIRNListPage';
 import CreateGIRNPage from './girn/CreateGIRNPage';
 import GIRNDetailPage from './girn/GIRNDetailPage';
@@ -233,6 +234,7 @@ export default function App() {
               <Route path="/components/:id" element={<ComponentDetailRedirect />} />
               <Route path="/images" element={<ImageLibraryPage />} />
               <Route path="/invoices" element={<InvoicesPage />} />
+              <Route path="/raw-material-rates" element={<RawMaterialRateTrackingPage />} />
               <Route path="/purchase-payments" element={<PurchasePaymentsPage />} />
               <Route path="/invoices/bulk-review" element={<InvoiceBulkReviewPage />} />
               <Route path="/invoices/:id/review" element={<InvoiceOcrReviewPage />} />

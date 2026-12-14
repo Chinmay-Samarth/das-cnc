@@ -296,7 +296,7 @@ async function warmInvoiceOcr() {
   }
 }
 
-function buildOcrForm(file) {
+function buildOcrForm(file, ocrMemory = null) {
   const form = new FormData();
   const filename = file.originalname || 'invoice.pdf';
   const mime = file.mimetype || 'application/pdf';
@@ -304,6 +304,9 @@ function buildOcrForm(file) {
     filename,
     contentType: mime,
   });
+  if (ocrMemory && typeof ocrMemory === 'object') {
+    form.append('ocr_memory', JSON.stringify(ocrMemory));
+  }
   return form;
 }
 
@@ -335,7 +338,12 @@ function wrapOcrError(err) {
   return wrapped;
 }
 
-async function parseInvoiceWithCustomOcr(file) {
+/**
+ * @param {object} file
+ * @param {object} [options]
+ * @param {object} [options.ocrMemory] suppliers.ocr_memory blob for layout/identity hints
+ */
+async function parseInvoiceWithCustomOcr(file, options = {}) {
   if (!file?.buffer?.length) {
     throw new Error('Empty invoice file');
   }
@@ -343,7 +351,7 @@ async function parseInvoiceWithCustomOcr(file) {
   await warmInvoiceOcr();
 
   try {
-    const form = buildOcrForm(file);
+    const form = buildOcrForm(file, options.ocrMemory || null);
     const { data } = await axios.post(INVOICE_OCR_URL, form, {
       timeout: INVOICE_OCR_TIMEOUT_MS,
       maxBodyLength: Infinity,
@@ -451,12 +459,30 @@ async function uploadInvoiceFile(file, uploadedBy = null, options = {}) {
 }
 
 async function processInvoiceOCR(invoiceId, file, publicUrl, options = {}) {
-  let ocrResult = await parseInvoiceWithCustomOcr(file);
+  // When the caller already knows the supplier (e.g. folder import), send
+  // layout/identity memory into InvoiceOCR so column maps apply during extract.
+  let priorMemory = options.ocrMemory || null;
+  if (!priorMemory && options.supplierId) {
+    try {
+      const { loadSupplierOcrMemory } = require('./supplierOcrMemoryEngine');
+      priorMemory = await loadSupplierOcrMemory(options.supplierId);
+      if (!priorMemory?.samples && !priorMemory?.layout?.columns) {
+        priorMemory = null;
+      }
+    } catch (memLoadErr) {
+      console.warn('Load prior OCR memory failed:', memLoadErr.message || memLoadErr);
+      priorMemory = null;
+    }
+  }
+
+  let ocrResult = await parseInvoiceWithCustomOcr(file, {
+    ocrMemory: priorMemory,
+  });
 
   await updateInvoiceStatus(invoiceId, 'saving', { import_error: null });
 
   // Resolve supplier from OCR, then fill empty/weak identity from OCR memory.
-  let supplierId = await resolveSupplier(ocrResult);
+  let supplierId = options.supplierId || (await resolveSupplier(ocrResult));
   const invoiceDate = toIsoDate(ocrResult?.invoice?.date);
   let dueDate = toIsoDate(ocrResult?.invoice?.due_date);
   let creditPeriodDays = daysBetweenYmd(invoiceDate, dueDate);
@@ -488,6 +514,33 @@ async function processInvoiceOCR(invoiceId, file, publicUrl, options = {}) {
 
     try {
       if (supplier?.ocr_memory) {
+        // If layout memory exists and this parse did not already use it, and
+        // validators asked for review, re-OCR once with memory so column maps apply.
+        const hasLayout =
+          supplier.ocr_memory?.layout?.columns &&
+          typeof supplier.ocr_memory.layout.columns === 'object';
+        const alreadyUsedLayout = Boolean(priorMemory?.layout?.columns);
+        if (
+          hasLayout &&
+          !alreadyUsedLayout &&
+          ocrResult?.needs_review &&
+          file?.buffer?.length
+        ) {
+          try {
+            const retry = await parseInvoiceWithCustomOcr(file, {
+              ocrMemory: supplier.ocr_memory,
+            });
+            if (retry && typeof retry === 'object') {
+              ocrResult = retry;
+            }
+          } catch (retryErr) {
+            console.warn(
+              'OCR memory layout re-parse failed (using first pass):',
+              retryErr.message || retryErr
+            );
+          }
+        }
+
         ocrResult = applyOcrMemory(ocrResult, supplier.ocr_memory);
         if (ocrResult?.ocr_memory_applied) {
           const again = await resolveSupplier(ocrResult);

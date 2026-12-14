@@ -78,6 +78,8 @@ function emptyMemory() {
     supplier: {},
     bank: {},
     tax: null,
+    layout: {},
+    invoice: {},
     updated_at: null,
   };
 }
@@ -92,8 +94,41 @@ function normalizeMemory(raw) {
     supplier: raw.supplier && typeof raw.supplier === 'object' ? { ...raw.supplier } : {},
     bank: raw.bank && typeof raw.bank === 'object' ? { ...raw.bank } : {},
     tax: raw.tax && typeof raw.tax === 'object' ? { ...raw.tax } : null,
+    layout: raw.layout && typeof raw.layout === 'object' ? { ...raw.layout } : {},
+    invoice: raw.invoice && typeof raw.invoice === 'object' ? { ...raw.invoice } : {},
     updated_at: raw.updated_at || null,
   };
+}
+
+function mergeLayout(existing, patch) {
+  const out = { ...(existing || {}) };
+  const nextCols = patch?.columns;
+  if (nextCols && typeof nextCols === 'object' && !Array.isArray(nextCols)) {
+    const cols = { ...(out.columns || {}) };
+    for (const [role, ratio] of Object.entries(nextCols)) {
+      const n = Number(ratio);
+      if (!Number.isFinite(n) || n < 0 || n > 1) continue;
+      // Running average so one noisy OCR does not lock the profile
+      if (Number.isFinite(Number(cols[role]))) {
+        cols[role] = Math.round(((Number(cols[role]) + n) / 2) * 10000) / 10000;
+      } else {
+        cols[role] = Math.round(n * 10000) / 10000;
+      }
+    }
+    out.columns = cols;
+  }
+  return out;
+}
+
+function inferInvoiceLabelPattern(invoiceNumber) {
+  const num = clean(invoiceNumber);
+  if (!num) return null;
+  // Remember a coarse pattern class for debugging / future extract hints
+  if (/^CM[\/-]?\d+/i.test(num)) return 'cash_memo';
+  if (/^INV/i.test(num)) return 'invoice';
+  if (/^\d{2,6}$/.test(num)) return 'numeric';
+  if (/[A-Za-z].*\d|\d.*[A-Za-z]/.test(num)) return 'alphanumeric';
+  return 'other';
 }
 
 function mergeIdentity(target, patch) {
@@ -228,6 +263,19 @@ function buildPatchFromConfirmed({ invoice, supplierRow, body }) {
   const documentType = clean(raw?.document_type);
   const tax = taxModeFromItems(taxItems);
 
+  const invoiceNumber =
+    clean(body?.invoice_number) ||
+    clean(invoice?.invoice_number) ||
+    clean(raw?.invoice?.number);
+
+  const detectedLayout =
+    (raw?.detected_layout && typeof raw.detected_layout === 'object'
+      ? raw.detected_layout
+      : null) ||
+    (body?.detected_layout && typeof body.detected_layout === 'object'
+      ? body.detected_layout
+      : null);
+
   return {
     document_type: documentType,
     supplier: {
@@ -243,6 +291,11 @@ function buildPatchFromConfirmed({ invoice, supplierRow, body }) {
       ifsc,
     },
     tax,
+    layout: detectedLayout || {},
+    invoice: {
+      number_label_pattern: inferInvoiceLabelPattern(invoiceNumber),
+      last_number: invoiceNumber,
+    },
   };
 }
 
@@ -262,6 +315,12 @@ function mergeMemory(existing, patch) {
       mode: patch.tax.mode,
       rates: Array.isArray(patch.tax.rates) ? patch.tax.rates : [],
     };
+  }
+  if (patch.layout) {
+    mem.layout = mergeLayout(mem.layout, patch.layout);
+  }
+  if (patch.invoice && typeof patch.invoice === 'object') {
+    mem.invoice = mergeIdentity(mem.invoice, patch.invoice);
   }
   return mem;
 }
@@ -341,4 +400,6 @@ module.exports = {
   taxModeFromItems,
   buildPatchFromConfirmed,
   mergeMemory,
+  mergeLayout,
+  inferInvoiceLabelPattern,
 };

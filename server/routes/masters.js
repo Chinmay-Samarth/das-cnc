@@ -389,6 +389,20 @@ router.get('/:slug/records', wrap(async (req, res) => {
   res.json({ records: result, total: count, page, limit })
 }))
  
+// GET /api/masters/:slug/rate-tracking — RM picker list (must stay before /:slug/records/:id)
+router.get('/:slug/rate-tracking', wrap(async (req, res) => {
+  const master = await getMaster(req.params.slug)
+  if (master.slug !== 'raw-material') {
+    throw { status: 404, message: 'Rate tracking is only available for raw materials' }
+  }
+  const { listRawMaterialsForRateTracking } = require('../services/rmCommercialRateEngine')
+  const records = await listRawMaterialsForRateTracking({
+    search: req.query.search || '',
+    limit: req.query.limit,
+  })
+  res.json({ records })
+}))
+
 // GET /api/masters/:slug/records/:id
 // Fetch a single record with all its values (flat + repeatable sections)
 // GET /api/masters/:slug/records/:id/rate-history

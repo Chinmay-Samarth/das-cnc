@@ -71,6 +71,13 @@ export const SEARCHABLE_PAGES = [
     keywords: ['purchase invoices', 'invoices', 'invoice'],
   },
   {
+    id: 'page-raw-material-rates',
+    title: 'RM rate tracking',
+    subtitle: 'Supplier rates and price history for raw materials',
+    path: '/raw-material-rates',
+    keywords: ['raw material', 'rate', 'price', 'supplier rate', 'rm rate'],
+  },
+  {
     id: 'page-sales-invoices',
     title: 'Sales Invoices',
     path: '/sales-invoices',

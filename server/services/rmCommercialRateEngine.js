@@ -271,7 +271,7 @@ async function maybeNotifyRateIncrease({
       previous_rate: previousRate,
       new_rate: rate,
       tax_gst: taxGst,
-      href: `/masters/${MASTER_SLUG}/records/${masterRecordId}?tab=commercials`,
+      href: `/raw-material-rates?record=${masterRecordId}`,
     },
   });
 }
@@ -391,9 +391,75 @@ async function listCurrentCommercialRates(masterRecordId) {
   }));
 }
 
+/**
+ * Searchable RM list for the rate-tracking page picker.
+ * @param {{ search?: string, limit?: number }} [opts]
+ */
+async function listRawMaterialsForRateTracking({ search = '', limit = 80 } = {}) {
+  const capped = Math.min(Math.max(Number(limit) || 80, 1), 200);
+  const term = String(search || '').trim();
+
+  let query = supabase
+    .from('v_master_lookup')
+    .select('record_id, label')
+    .eq('master_slug', MASTER_SLUG)
+    .order('label')
+    .limit(capped);
+
+  if (term) {
+    query = query.ilike('label', `%${term}%`);
+  }
+
+  const { data: records, error } = await query;
+  if (error) throw error;
+  if (!records?.length) return [];
+
+  const ids = records.map((r) => r.record_id);
+  const { data: history, error: hErr } = await supabase
+    .from('rm_rate_history')
+    .select('master_record_id, supplier_id, rate, observed_at')
+    .in('master_record_id', ids)
+    .order('observed_at', { ascending: false });
+  if (hErr) throw hErr;
+
+  const stats = {};
+  for (const row of history || []) {
+    const id = row.master_record_id;
+    if (!stats[id]) {
+      stats[id] = {
+        supplierIds: new Set(),
+        latest_rate: toNumber(row.rate),
+        latest_observed_at: row.observed_at,
+      };
+    }
+    stats[id].supplierIds.add(row.supplier_id);
+  }
+
+  const mapped = records.map((r) => {
+    const s = stats[r.record_id];
+    return {
+      id: r.record_id,
+      label: r.label || '(unnamed)',
+      supplier_count: s ? s.supplierIds.size : 0,
+      latest_rate: s?.latest_rate ?? null,
+      latest_observed_at: s?.latest_observed_at ?? null,
+    };
+  });
+
+  mapped.sort((a, b) => {
+    const aHas = a.supplier_count > 0 ? 1 : 0;
+    const bHas = b.supplier_count > 0 ? 1 : 0;
+    if (bHas !== aHas) return bHas - aHas;
+    return String(a.label).localeCompare(String(b.label));
+  });
+
+  return mapped;
+}
+
 module.exports = {
   applyInvoiceLineRates,
   listRateHistoryForRecord,
   listCurrentCommercialRates,
+  listRawMaterialsForRateTracking,
   deriveTaxGst,
 };

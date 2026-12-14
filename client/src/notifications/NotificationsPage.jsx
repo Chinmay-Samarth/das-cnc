@@ -258,8 +258,8 @@ function navigateForNotification(navigate, n) {
       const recordId = p.master_record_id;
       navigate(
         recordId
-          ? `/masters/raw-material/records/${recordId}?tab=commercials`
-          : '/masters/raw-material'
+          ? `/raw-material-rates?record=${encodeURIComponent(recordId)}`
+          : '/raw-material-rates'
       );
       return;
     }
