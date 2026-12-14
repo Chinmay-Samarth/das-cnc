@@ -268,7 +268,7 @@ export default function InvoiceBulkReviewPage() {
       setGlobalError('');
       try {
         const { data } = await api.get('/invoices/list', {
-          params: { workspace: 'inbox', limit: 80 },
+          params: { workspace: 'inbox' },
         });
         if (cancelled) return;
         const drafts = (Array.isArray(data) ? data : []).filter(isInboxInvoice);
