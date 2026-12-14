@@ -439,60 +439,41 @@ async function loadInvoiceSourceFile(existing) {
   };
 }
 
-let bulkRetryRunning = false;
+const {
+  getBulkOcrRetryStatus,
+  startBulkNeedsReviewRetry,
+} = require('../services/invoiceBulkOcrRetry');
+
+/** Live progress for the sequential needs-review OCR re-run. */
+router.get('/retry-ocr/needs-review/status', verifyEmployeeAuth, async (_req, res) => {
+  try {
+    return res.json(getBulkOcrRetryStatus());
+  } catch (err) {
+    console.error('Bulk OCR status error:', err);
+    return sendServiceError(res, err);
+  }
+});
 
 /**
- * Re-run OCR on every invoice waiting in Needs review.
- * Runs one file at a time in the background so the OCR service is not flooded;
- * each invoice shows "extracting" until its turn finishes.
+ * Re-run OCR on every invoice waiting in Needs review (and stuck extracting drafts).
+ * Runs one file at a time. Pass force=true to supersede a hung run.
  */
 router.post('/retry-ocr/needs-review', verifyEmployeeAuth, async (req, res) => {
   try {
-    if (bulkRetryRunning) {
-      return res.status(409).json({ error: 'A bulk OCR re-run is already in progress' });
-    }
-    const { data, error } = await supabaseAdmin
-      .from('invoices')
-      .select('id, status, review_status, file_url, import_filename, register_serial')
-      .or('status.eq.needs_review,review_status.eq.needs_review')
-      .not('file_url', 'is', null)
-      .order('created_at', { ascending: true })
-      .limit(1000);
-    if (error) throw error;
-
-    const queue = (data || []).filter(isUnconfirmedInvoiceDraft);
-    if (!queue.length) {
-      return res.json({ queued: 0, ids: [] });
-    }
-
-    await Promise.all(
-      queue.map((inv) => updateInvoiceStatus(inv.id, 'extracting', { import_error: null }))
-    );
-    res.json({ queued: queue.length, ids: queue.map((inv) => inv.id) });
-
-    bulkRetryRunning = true;
-    (async () => {
-      let ok = 0;
-      let failed = 0;
-      for (const inv of queue) {
-        try {
-          const file = await loadInvoiceSourceFile(inv);
-          await retryInvoiceOCR(inv.id, file, {
-            preferredRegisterSerial: inv.register_serial || null,
-          });
-          ok += 1;
-        } catch (err) {
-          failed += 1;
-          await markInvoiceOcrFailed(inv.id, err).catch(() => {});
-        }
-      }
-      console.log(`[invoice-ocr] Needs-review re-run finished: ${ok} done, ${failed} failed`);
-    })()
-      .catch((err) => console.error('[invoice-ocr] Needs-review re-run stopped:', err.message || err))
-      .finally(() => {
-        bulkRetryRunning = false;
-      });
+    const force =
+      req.body?.force === true ||
+      req.body?.force === 'true' ||
+      req.query?.force === '1' ||
+      req.query?.force === 'true';
+    const result = await startBulkNeedsReviewRetry({ force });
+    return res.json(result);
   } catch (err) {
+    if (err.status === 409) {
+      return res.status(409).json({
+        error: err.message,
+        progress: err.progress || getBulkOcrRetryStatus(),
+      });
+    }
     console.error('Bulk OCR retry error:', err);
     return sendServiceError(res, err);
   }

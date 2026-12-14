@@ -500,27 +500,38 @@ export default function InvoicesPage() {
   }, [ocrRerunActive, rerunningOcr, extractingCount]);
 
   async function handleRerunNeedsReviewOcr() {
-    if (!needsReviewCount || rerunningOcr) return;
+    if (rerunningOcr) return;
+    const restarting = ocrRerunActive || extractingCount > 0;
+    const countLabel = restarting
+      ? extractingCount || needsReviewCount
+      : needsReviewCount;
+    if (!countLabel && !restarting) return;
+
     const ok = await appConfirm({
-      title: 'Re-run OCR on Needs review?',
-      message: `Send all ${needsReviewCount} invoice${
-        needsReviewCount === 1 ? '' : 's'
-      } in Needs review back through OCR. Any unsaved edits on those drafts will be replaced by the new scan. They run one at a time and return to Needs review when done.`,
-      confirmLabel: 'Re-run OCR',
+      title: restarting ? 'Restart OCR re-run?' : 'Re-run OCR on Needs review?',
+      message: restarting
+        ? `Restart OCR for the remaining draft invoices (about ${countLabel}). Any hung run is cancelled and processing continues one at a time.`
+        : `Send all ${needsReviewCount} invoice${
+            needsReviewCount === 1 ? '' : 's'
+          } in Needs review back through OCR. Any unsaved edits on those drafts will be replaced by the new scan. They run one at a time and return to Needs review when done.`,
+      confirmLabel: restarting ? 'Restart OCR' : 'Re-run OCR',
       cancelLabel: 'Cancel',
     });
     if (!ok) return;
 
     setRerunningOcr(true);
     try {
-      const { data } = await api.post('/invoices/retry-ocr/needs-review');
+      const { data } = await api.post('/invoices/retry-ocr/needs-review', {
+        force: restarting,
+      });
       const queued = Number(data?.queued) || 0;
       if (queued) setOcrRerunActive(true);
+      else setOcrRerunActive(false);
       await loadInvoices();
       await appAlert({
-        title: queued ? 'OCR re-run started' : 'Nothing to re-run',
+        title: queued ? (restarting ? 'OCR re-run restarted' : 'OCR re-run started') : 'Nothing to re-run',
         message: queued
-          ? `${queued} invoice${queued === 1 ? '' : 's'} sent back to OCR. This page refreshes as they finish.`
+          ? `${queued} invoice${queued === 1 ? '' : 's'} queued for OCR. Progress shows in the OCR side panel.`
           : 'No invoices with a stored file are waiting in Needs review.',
         tone: queued ? 'success' : 'info',
       });
@@ -735,19 +746,23 @@ export default function InvoicesPage() {
                 </button>
               </>
             ) : null}
-            {needsReviewCount > 0 || ocrRerunActive ? (
+            {needsReviewCount > 0 || ocrRerunActive || extractingCount > 0 ? (
               <button
                 type="button"
                 className="mes-btn mes-btn-secondary"
                 onClick={handleRerunNeedsReviewOcr}
-                disabled={rerunningOcr || ocrRerunActive || needsReviewCount === 0}
-                title="Send every Needs review invoice back through OCR"
+                disabled={rerunningOcr || (needsReviewCount === 0 && extractingCount === 0 && !ocrRerunActive)}
+                title={
+                  ocrRerunActive || extractingCount > 0
+                    ? 'Restart the stuck or in-progress OCR re-run'
+                    : 'Send every Needs review invoice back through OCR'
+                }
               >
                 <RotateCcw size={15} />
                 {rerunningOcr
                   ? 'Starting…'
-                  : ocrRerunActive
-                    ? `Re-running OCR (${extractingCount} left)`
+                  : ocrRerunActive || extractingCount > 0
+                    ? `Restart OCR (${extractingCount || needsReviewCount} left)`
                     : `Re-run OCR (${needsReviewCount})`}
               </button>
             ) : null}

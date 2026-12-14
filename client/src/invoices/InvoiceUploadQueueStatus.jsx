@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, FileText, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, RotateCcw, X } from 'lucide-react';
+import api from '../api/client';
 import { ProgressBar } from '../components/mes';
 import {
   INVOICE_UPLOAD_STAGES,
@@ -88,6 +89,61 @@ function JobStatusCard({ job, variant = 'floating', queueIndex, queueTotal, onOp
   );
 }
 
+function BulkOcrRerunCard({ progress, restarting, onRestart }) {
+  if (!progress) return null;
+  const total = Number(progress.total) || 0;
+  const done = Number(progress.done) || 0;
+  const failed = Number(progress.failed) || 0;
+  const remaining = Number(progress.remaining) || 0;
+  const processed = done + failed;
+  const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
+  const show =
+    progress.running ||
+    (total > 0 && remaining > 0) ||
+    (progress.finishedAt && processed > 0 && Date.now() - Date.parse(progress.finishedAt) < 120000);
+  if (!show) return null;
+
+  return (
+    <div className={`invoice-upload-status${progress.running ? '' : ' is-ready'}`}>
+      <div className="invoice-upload-status-top">
+        <div className="invoice-upload-status-title">
+          <RotateCcw size={16} />
+          <div>
+            <strong>Bulk OCR re-run</strong>
+            <span className="muted">
+              {progress.running
+                ? `${remaining} left · ${done} done${failed ? ` · ${failed} failed` : ''}`
+                : remaining > 0
+                  ? `Stopped · ${remaining} still waiting`
+                  : `Finished · ${done} done${failed ? ` · ${failed} failed` : ''}`}
+            </span>
+          </div>
+        </div>
+      </div>
+      <ProgressBar value={pct} max={100} showLabel={false} />
+      {progress.running && progress.currentLabel ? (
+        <p className="invoice-upload-status-hint muted">
+          Processing now: {progress.currentLabel}
+        </p>
+      ) : null}
+      {progress.lastError ? (
+        <p className="invoice-upload-status-error">{progress.lastError}</p>
+      ) : null}
+      <div className="invoice-upload-queue-summary-actions" style={{ marginTop: 8 }}>
+        <button
+          type="button"
+          className="mes-btn mes-btn-primary mes-btn-sm"
+          disabled={restarting}
+          onClick={onRestart}
+        >
+          <RotateCcw size={14} />
+          {restarting ? 'Restarting…' : progress.running ? 'Restart now' : 'Resume / restart'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Inline progress for the review / edit window. */
 export function InvoiceUploadInlineStatus({ invoiceId }) {
   const { getJobByInvoiceId, dismissJob } = useInvoiceUploadQueue();
@@ -114,11 +170,43 @@ export default function InvoiceUploadQueueStatus() {
   const [expanded, setExpanded] = useState(false);
   const openedReviewRef = useRef(new Set());
   const dismissedDoneRef = useRef(new Set());
+  const [bulkProgress, setBulkProgress] = useState(null);
+  const [restartingBulk, setRestartingBulk] = useState(false);
 
   const bulkBatchParam =
     location.pathname.startsWith('/invoices/bulk-review')
       ? new URLSearchParams(location.search).get('batch')
       : '';
+
+  const refreshBulkProgress = useCallback(async () => {
+    try {
+      const { data } = await api.get('/invoices/retry-ocr/needs-review/status');
+      setBulkProgress(data || null);
+    } catch {
+      // Status endpoint may be unavailable on older servers — ignore.
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshBulkProgress();
+    const timer = setInterval(refreshBulkProgress, 4000);
+    return () => clearInterval(timer);
+  }, [refreshBulkProgress]);
+
+  const restartBulkOcr = useCallback(async () => {
+    if (restartingBulk) return;
+    setRestartingBulk(true);
+    try {
+      const { data } = await api.post('/invoices/retry-ocr/needs-review', { force: true });
+      setBulkProgress(data?.progress || null);
+      await refreshBulkProgress();
+      setExpanded(true);
+    } catch (err) {
+      console.error('Bulk OCR restart failed', err);
+    } finally {
+      setRestartingBulk(false);
+    }
+  }, [restartingBulk, refreshBulkProgress]);
 
   // Auto-accepted purchase invoices go straight to the normal table — clear them from the dock.
   useEffect(() => {
@@ -132,7 +220,6 @@ export default function InvoiceUploadQueueStatus() {
   }, [jobs, dismissJob]);
 
   // Progress-only while Quick board is open — never auto-hijack to the full editor.
-  // Single-file uploads still open the editor from AddInvoiceButton.
   const onQuickBoard = location.pathname.startsWith('/invoices/bulk-review');
 
   const visibleJobs = useMemo(
@@ -153,7 +240,12 @@ export default function InvoiceUploadQueueStatus() {
     [visibleJobs]
   );
 
-  if (!visibleJobs.length) return null;
+  const bulkActive =
+    Boolean(bulkProgress?.running) ||
+    (Number(bulkProgress?.remaining) || 0) > 0 ||
+    (Number(bulkProgress?.total) || 0) > 0;
+
+  if (!visibleJobs.length && !bulkActive) return null;
 
   function openJob(job) {
     if (job.source === 'invoices' && job.status === 'done') {
@@ -195,6 +287,12 @@ export default function InvoiceUploadQueueStatus() {
   }
 
   const summaryParts = [];
+  if (bulkProgress?.running) {
+    summaryParts.push(
+      `bulk ${Number(bulkProgress.done) + Number(bulkProgress.failed)}/${bulkProgress.total}`
+    );
+    if (bulkProgress.remaining) summaryParts.push(`${bulkProgress.remaining} left`);
+  }
   if (queueSummary.busy) summaryParts.push(`${queueSummary.busy} processing`);
   if (queueSummary.queued) summaryParts.push(`${queueSummary.queued} waiting`);
   if (queueSummary.ready) summaryParts.push(`${queueSummary.ready} ready`);
@@ -204,7 +302,14 @@ export default function InvoiceUploadQueueStatus() {
     (job) => job.status === 'needs_review' || job.status === 'done'
   );
   const hasError = visibleJobs.some((job) => job.status === 'error');
-  const tabTone = hasError ? 'is-error' : hasReady ? 'is-ready' : 'is-busy';
+  const tabTone = hasError
+    ? 'is-error'
+    : hasReady
+      ? 'is-ready'
+      : bulkProgress?.running || queueSummary.busy
+        ? 'is-busy'
+        : 'is-busy';
+  const dockCount = visibleJobs.length + (bulkActive ? 1 : 0);
 
   return (
     <div
@@ -222,13 +327,13 @@ export default function InvoiceUploadQueueStatus() {
           {expanded ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
         </span>
         <span className="invoice-upload-queue-tab-label">OCR</span>
-        <span className="invoice-upload-queue-tab-count">{visibleJobs.length}</span>
+        <span className="invoice-upload-queue-tab-count">{dockCount}</span>
       </button>
 
       <div className="invoice-upload-queue-panel">
         <div className="invoice-upload-queue-summary">
           <div>
-            <strong>OCR queue · {visibleJobs.length}</strong>
+            <strong>OCR queue · {dockCount}</strong>
             <span className="muted">
               {summaryParts.join(' · ') || 'Working…'} · one at a time
             </span>
@@ -270,6 +375,11 @@ export default function InvoiceUploadQueueStatus() {
         </div>
 
         <div className="invoice-upload-queue-list">
+          <BulkOcrRerunCard
+            progress={bulkProgress}
+            restarting={restartingBulk}
+            onRestart={restartBulkOcr}
+          />
           {visibleJobs.map((job) => {
             const queueIndex =
               job.status === 'queued'
