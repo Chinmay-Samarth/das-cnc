@@ -13866,7 +13866,8 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   text-align: left;
 }
 
-.invoice-issue-row:hover {
+/* Beat global button:hover (brand blue) — issue rows are <button>s. */
+.invoice-issue-row:hover:not(:disabled) {
   border-color: #cbd5e1;
   background: #f1f5f9;
 }
@@ -13887,8 +13888,9 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   background: #ef4444;
 }
 
-.invoice-issue-row.is-error:hover {
+.invoice-issue-row.is-error:hover:not(:disabled) {
   border-color: #fca5a5;
+  background: #fff1f2;
 }
 
 .invoice-issue-row.is-warning {
@@ -13899,8 +13901,9 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   background: #f59e0b;
 }
 
-.invoice-issue-row.is-warning:hover {
+.invoice-issue-row.is-warning:hover:not(:disabled) {
   border-color: #fcd34d;
+  background: #fffbeb;
 }
 
 .invoice-issue-row-main {

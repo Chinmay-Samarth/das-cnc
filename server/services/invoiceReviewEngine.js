@@ -266,14 +266,26 @@ function enrichLineForReview(lineItem, classification = {}) {
   const scanned = lineItem.scanned_description || lineItem.description || '';
   const category = classification.item_category || lineItem.item_category || 'other';
   const cfg = getCategoryConfig(category);
+  // Keep high-confidence alias / grade+size maps so confirm + commercials can use them.
+  const conf = String(classification.match_confidence || '').toLowerCase();
+  const source = String(classification.match_source || '').toLowerCase();
+  const keepMaster =
+    Boolean(classification.master_record_id) &&
+    (conf === 'high' ||
+      source === 'alias' ||
+      source === 'rm_grade_size' ||
+      source === 'rm_id' ||
+      source === 'rm_regex');
 
   return {
     scanned_description: scanned,
     description: scanned,
     item_category: category,
-    master_record_id: null,
-    master_record_label: '',
-    master_slug: cfg.masterSlug || null,
+    master_record_id: keepMaster ? classification.master_record_id : null,
+    master_record_label: keepMaster ? classification.master_record_label || '' : '',
+    master_slug: keepMaster
+      ? classification.master_slug || cfg.masterSlug || null
+      : cfg.masterSlug || null,
     item_code: classification.item_code || lineItem.item_code || inferItemCode(scanned),
     quantity: lineItem.quantity ?? null,
     unit: lineItem.unit || '',
@@ -648,29 +660,35 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
 
   const baseLines = lines.map((line) => {
     const scanned = line.scanned_description || line.description || '';
-    const category = line.item_category || 'other';
+    const hasMaster = Boolean(line.master_record_id);
+    const category = line.item_category || (hasMaster ? 'raw_material' : 'other');
     const cfg = getCategoryConfig(category);
     return {
       scanned_description: scanned,
       description: scanned,
       item_category: category,
-      master_record_id: null,
-      master_record_label: '',
-      master_slug: cfg.masterSlug,
+      // Keep a review-time / client mapping when present; else remap below.
+      master_record_id: hasMaster ? line.master_record_id : null,
+      master_record_label: hasMaster ? line.master_record_label || '' : '',
+      master_slug: hasMaster
+        ? line.master_slug || cfg.masterSlug || 'raw-material'
+        : cfg.masterSlug,
       quantity: line.quantity ?? null,
       unit: line.unit || '',
       unit_price: line.unit_price ?? null,
       total: line.total ?? null,
       round_off: line.round_off ?? 0,
       taxable: line.taxable !== false,
-      match_confidence: 'none',
+      match_confidence: hasMaster ? line.match_confidence || 'manual' : 'none',
+      match_source: hasMaster ? line.match_source || 'client' : null,
     };
   });
 
   let normalizedLines = baseLines;
   try {
     const { mapInvoiceLinesToRawMaterials } = require('./rmLineMapper');
-    normalizedLines = await mapInvoiceLinesToRawMaterials(baseLines);
+    // Alias memory → grade+size / RM id. Writes commercials after save.
+    normalizedLines = await mapInvoiceLinesToRawMaterials(baseLines, { supplierId });
   } catch (mapErr) {
     console.error('RM line mapping failed:', mapErr.message || mapErr);
     normalizedLines = baseLines;
@@ -791,6 +809,7 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
     id: invoiceId,
     supplier_id: supplierId,
     suppliers: invoice.suppliers || null,
+    line_items: normalizedLines,
   };
 
   void (async () => {
@@ -800,6 +819,7 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
       console.error('Supplier credit period learn failed:', err.message || err);
     }
     try {
+      // Remember grade+size / alias maps for this supplier description.
       await upsertAliases(supplierId, normalizedLines, actorId);
     } catch (err) {
       console.error('Invoice alias upsert failed:', err.message || err);
@@ -814,10 +834,26 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
       console.error('Supplier OCR memory learn failed:', memErr.message || memErr);
     }
     try {
+      // Ensure supplier name is available for RM commercials display.
+      let invoiceForRates = confirmed;
+      if (!invoiceForRates.suppliers?.name) {
+        const { data: supplierRow } = await supabase
+          .from('suppliers')
+          .select('id, name')
+          .eq('id', supplierId)
+          .maybeSingle();
+        if (supplierRow) {
+          invoiceForRates = {
+            ...confirmed,
+            suppliers: supplierRow,
+            supplier_name: supplierRow.name,
+          };
+        }
+      }
       const { applyInvoiceLineRates } = require('./rmCommercialRateEngine');
       await applyInvoiceLineRates({
-        invoice: confirmed,
-        lines: confirmed?.line_items || normalizedLines,
+        invoice: invoiceForRates,
+        lines: normalizedLines,
       });
     } catch (rateErr) {
       console.error('RM commercial rate sync failed:', rateErr.message || rateErr);

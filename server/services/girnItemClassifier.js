@@ -71,6 +71,29 @@ async function classifyLineItem(lineItem = {}, options = {}) {
     if (aliasHit) return aliasHit;
   }
 
+  // Grade + size (or RM id) on the line → map to raw material.
+  try {
+    const { loadRmCatalog, matchDescriptionToRm } = require('./rmLineMapper');
+    const catalog = await loadRmCatalog();
+    const rmHit = matchDescriptionToRm(description, catalog);
+    if (rmHit?.master_record_id) {
+      const cfg = getCategoryConfig('raw_material');
+      return {
+        item_category: 'raw_material',
+        master_record_id: rmHit.master_record_id,
+        master_record_label: rmHit.master_record_label || '',
+        master_slug: rmHit.master_slug || 'raw-material',
+        item_code: lineItem.item_code || inferItemCode(description),
+        item_description: description,
+        quantity_type: cfg.quantityType,
+        match_confidence: 'high',
+        match_source: rmHit.match_source || 'rm_grade_size',
+      };
+    }
+  } catch (rmErr) {
+    console.error('RM grade/size classify failed:', rmErr.message || rmErr);
+  }
+
   const itemCode = lineItem.item_code || inferItemCode(description);
   const searchTerms = [itemCode, description].filter(Boolean);
 
@@ -95,10 +118,12 @@ async function classifyLineItem(lineItem = {}, options = {}) {
       item_category: itemCategory,
       master_record_id: best.record_id,
       master_record_label: best.label,
+      master_slug: best.master_slug || cfg.masterSlug,
       item_code: itemCode,
       item_description: description,
       quantity_type: cfg.quantityType,
       match_confidence: bestScore >= 100 ? 'high' : bestScore >= 50 ? 'medium' : 'low',
+      match_source: 'lookup',
     };
   }
 

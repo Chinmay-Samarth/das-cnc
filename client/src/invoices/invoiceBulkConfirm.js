@@ -59,8 +59,7 @@ function normalizeLines(lines = []) {
       ...line,
       scanned_description:
         line.scanned_description || line.description || line.item_description || '',
-      master_record_id: null,
-      master_record_label: '',
+      // Keep high-confidence RM maps from OCR/alias; server remaps if missing.
       taxable: line.taxable !== false,
     }));
 }

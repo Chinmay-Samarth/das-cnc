@@ -212,6 +212,7 @@ function scoreItemAgainstDescription(item, descriptionNorm) {
 
 /**
  * Map a single line description to an RM record when confidence is clear.
+ * Accept only when RM id matches, or both grade AND size are found on the line.
  */
 function matchDescriptionToRm(description, catalog) {
   const descriptionNorm = normalizeText(description);
@@ -224,38 +225,74 @@ function matchDescriptionToRm(description, catalog) {
 
   if (!scored.length) return null;
 
-  const top = scored[0];
-  const tied = scored.filter((r) => r.score === top.score);
+  // Prefer exact RM-id hits; otherwise require grade + size together.
+  const eligible = scored.filter((row) => row.idHit || (row.sizeHit && row.gradeHit));
+  if (!eligible.length) return null;
+
+  const top = eligible[0];
+  const tied = eligible.filter((r) => r.score === top.score);
   if (tied.length > 1) return null;
-
-  // Require size hit, unless RM ID matched exactly
-  if (!top.idHit && !top.sizeHit) return null;
-
-  // If size matched multiple distinct RMs, require grade (or id) to disambiguate
-  if (top.sizeHit && !top.idHit) {
-    const sameSize = scored.filter((r) => r.sizeHit && r.score >= 80);
-    if (sameSize.length > 1 && !top.gradeHit) return null;
-  }
-
-  const confidence = top.idHit || (top.sizeHit && top.gradeHit) ? 'high' : 'medium';
 
   return {
     master_record_id: top.item.recordId,
     master_record_label: top.item.label,
     master_slug: MASTER_SLUG,
     item_category: 'raw_material',
-    match_confidence: confidence,
-    match_source: 'rm_regex',
+    match_confidence: 'high',
+    match_source: top.idHit ? 'rm_id' : 'rm_grade_size',
   };
 }
 
-async function mapInvoiceLinesToRawMaterials(lines = []) {
+/**
+ * Map invoice lines → raw materials.
+ * Order: keep existing id → supplier alias memory → grade+size / RM id regex.
+ */
+async function mapInvoiceLinesToRawMaterials(lines = [], options = {}) {
   const catalog = await loadRmCatalog();
-  return (lines || []).map((line) => {
+  const supplierId = options.supplierId || null;
+  let lookupAlias = null;
+  if (supplierId) {
+    try {
+      ({ lookupSupplierItemAlias: lookupAlias } = require('./invoiceAliasEngine'));
+    } catch {
+      lookupAlias = null;
+    }
+  }
+
+  const result = [];
+  for (const line of lines || []) {
     const description = line.scanned_description || line.description || '';
+    if (line.master_record_id) {
+      result.push({ ...line });
+      continue;
+    }
+
+    if (lookupAlias && description) {
+      try {
+        const aliasHit = await lookupAlias(supplierId, description);
+        if (aliasHit?.master_record_id) {
+          result.push({
+            ...line,
+            item_category: aliasHit.item_category || 'raw_material',
+            master_record_id: aliasHit.master_record_id,
+            master_record_label: aliasHit.master_record_label || '',
+            master_slug: aliasHit.master_slug || MASTER_SLUG,
+            match_confidence: aliasHit.match_confidence || 'high',
+            match_source: aliasHit.match_source || 'alias',
+          });
+          continue;
+        }
+      } catch (aliasErr) {
+        console.error('RM alias lookup failed:', aliasErr.message || aliasErr);
+      }
+    }
+
     const hit = matchDescriptionToRm(description, catalog);
-    if (!hit) return { ...line };
-    return {
+    if (!hit) {
+      result.push({ ...line });
+      continue;
+    }
+    result.push({
       ...line,
       item_category: hit.item_category,
       master_record_id: hit.master_record_id,
@@ -263,8 +300,9 @@ async function mapInvoiceLinesToRawMaterials(lines = []) {
       master_slug: hit.master_slug,
       match_confidence: hit.match_confidence,
       match_source: hit.match_source,
-    };
-  });
+    });
+  }
+  return result;
 }
 
 function invalidateRmCatalogCache() {

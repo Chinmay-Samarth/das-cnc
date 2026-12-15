@@ -58,18 +58,38 @@ async function getCommercialMeta() {
     .from('section_fields')
     .select('id, slug, field_type')
     .eq('section_id', section.id)
-    .in('slug', ['source', 'rate', 'tax_gst']);
+    .in('slug', ['source', 'rate', 'tax_gst', 'supplier_name', 'supplier']);
   if (fErr) throw fErr;
 
   const bySlug = Object.fromEntries((fields || []).map((f) => [f.slug, f]));
   if (!bySlug.source || !bySlug.rate) return null;
+  // Prefer dedicated supplier_name; fall back to a text "supplier" field if present.
+  if (!bySlug.supplier_name && bySlug.supplier?.field_type === 'text') {
+    bySlug.supplier_name = bySlug.supplier;
+  }
 
   return { sectionId: section.id, fields: bySlug };
+}
+
+async function resolveSupplierName(supplierId, fallbackName = '') {
+  const hint = String(fallbackName || '').trim();
+  if (!supplierId) return hint || null;
+  try {
+    const { data } = await supabase
+      .from('suppliers')
+      .select('name')
+      .eq('id', supplierId)
+      .maybeSingle();
+    return String(data?.name || hint || '').trim() || null;
+  } catch {
+    return hint || null;
+  }
 }
 
 async function upsertCommercialRow({
   masterRecordId,
   supplierId,
+  supplierName,
   rate,
   taxGst,
   meta,
@@ -105,10 +125,21 @@ async function upsertCommercialRow({
     }
   }
 
+  const name =
+    String(supplierName || '').trim() ||
+    (await resolveSupplierName(supplierId)) ||
+    null;
+
   if (existingRow) {
     const cells = existingRow.record_section_values || [];
     const rateCell = cells.find((c) => c.section_fields?.slug === 'rate');
     const taxCell = cells.find((c) => c.section_fields?.slug === 'tax_gst');
+    const sourceCell = cells.find((c) => c.section_fields?.slug === 'source');
+    const nameCell = cells.find(
+      (c) =>
+        c.section_fields?.slug === 'supplier_name' ||
+        c.section_fields?.slug === 'supplier'
+    );
 
     if (rateCell?.id) {
       const { error: upErr } = await supabase
@@ -123,6 +154,30 @@ async function upsertCommercialRow({
         value: String(rate),
       });
       if (insErr) throw insErr;
+    }
+
+    // Keep source as supplier id; UI resolves the display name via suppliers lookup.
+    if (sourceCell?.id && String(sourceCell.value || '') !== String(supplierId)) {
+      const { error: upSrc } = await supabase
+        .from('record_section_values')
+        .update({ value: String(supplierId), linked_record_id: null })
+        .eq('id', sourceCell.id);
+      if (upSrc) throw upSrc;
+    }
+
+    if (name && nameCell?.id && meta.fields.supplier_name) {
+      const { error: upName } = await supabase
+        .from('record_section_values')
+        .update({ value: name })
+        .eq('id', nameCell.id);
+      if (upName) throw upName;
+    } else if (name && !nameCell && meta.fields.supplier_name) {
+      const { error: insName } = await supabase.from('record_section_values').insert({
+        row_id: existingRow.id,
+        field_id: meta.fields.supplier_name.id,
+        value: name,
+      });
+      if (insName) throw insName;
     }
 
     if (taxGst != null && meta.fields.tax_gst) {
@@ -142,7 +197,7 @@ async function upsertCommercialRow({
       }
     }
 
-    return { previousRate, created: false };
+    return { previousRate, created: false, supplierName: name };
   }
 
   const nextOrder =
@@ -159,7 +214,7 @@ async function upsertCommercialRow({
     .single();
   if (rowErr) throw rowErr;
 
-  // Supplier master is legacy — store UUID in value (not linked_record_id FK to master_records)
+  // Supplier master is legacy — store UUID in source.value; optional supplier_name text.
   const inserts = [
     {
       row_id: newRow.id,
@@ -173,6 +228,13 @@ async function upsertCommercialRow({
       value: String(rate),
     },
   ];
+  if (name && meta.fields.supplier_name) {
+    inserts.push({
+      row_id: newRow.id,
+      field_id: meta.fields.supplier_name.id,
+      value: name,
+    });
+  }
   if (taxGst != null && meta.fields.tax_gst) {
     inserts.push({
       row_id: newRow.id,
@@ -184,7 +246,7 @@ async function upsertCommercialRow({
   const { error: cellErr } = await supabase.from('record_section_values').insert(inserts);
   if (cellErr) throw cellErr;
 
-  return { previousRate: null, created: true };
+  return { previousRate: null, created: true, supplierName: name };
 }
 
 async function insertHistoryRow(row) {
@@ -294,6 +356,12 @@ async function applyInvoiceLineRates({ invoice, lines }) {
   const workLines = Array.isArray(lines) ? lines : invoice.line_items || [];
   let applied = 0;
 
+  const supplierName =
+    invoice?.suppliers?.name ||
+    invoice?.supplier_name ||
+    (await resolveSupplierName(supplierId)) ||
+    null;
+
   for (let index = 0; index < workLines.length; index += 1) {
     const line = workLines[index];
     if (line?.master_slug && line.master_slug !== MASTER_SLUG) continue;
@@ -306,6 +374,7 @@ async function applyInvoiceLineRates({ invoice, lines }) {
     const { previousRate } = await upsertCommercialRow({
       masterRecordId,
       supplierId,
+      supplierName,
       rate,
       taxGst,
       meta,
