@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CartesianGrid,
   Line,
@@ -127,8 +127,19 @@ export default function RmCommercialRateTracker({ slug, recordId, repeatableRows
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  // Default `[]` is a new array every render — keep fallback out of effect deps.
+  const fallbackRowsRef = useRef(repeatableRows);
+  fallbackRowsRef.current = repeatableRows;
 
   useEffect(() => {
+    if (!slug || !recordId) {
+      setCurrent([]);
+      setHistory([]);
+      setLoading(false);
+      setError(null);
+      return undefined;
+    }
+
     let mounted = true;
     setLoading(true);
     setError(null);
@@ -141,7 +152,7 @@ export default function RmCommercialRateTracker({ slug, recordId, repeatableRows
       })
       .catch((err) => {
         if (!mounted) return;
-        const fallback = (repeatableRows || [])
+        const fallback = (fallbackRowsRef.current || [])
           .map((row) => {
             const supplierId = row?.source?.linked_record_id || row?.source?.value || null;
             const rate = Number(row?.rate?.value);
@@ -157,7 +168,9 @@ export default function RmCommercialRateTracker({ slug, recordId, repeatableRows
           .filter(Boolean);
         setCurrent(fallback);
         setHistory([]);
-        setError(err.response?.data?.error || null);
+        setError(
+          err.response?.data?.error || err.message || 'Unable to load rate history'
+        );
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -165,7 +178,7 @@ export default function RmCommercialRateTracker({ slug, recordId, repeatableRows
     return () => {
       mounted = false;
     };
-  }, [slug, recordId, repeatableRows]);
+  }, [slug, recordId]);
 
   const suppliers = useMemo(() => {
     const map = new Map();

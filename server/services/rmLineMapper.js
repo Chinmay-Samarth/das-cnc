@@ -271,10 +271,52 @@ function invalidateRmCatalogCache() {
   cache = { loadedAt: 0, items: [] };
 }
 
+/**
+ * Searchable RM picker rows with material (id/grade) + diameter (size).
+ */
+async function searchRmCatalog({ search = '', limit = 50 } = {}) {
+  const capped = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  const items = await loadRmCatalog();
+  const term = normalizeText(search);
+  const tokens = term ? term.split(' ').filter(Boolean) : [];
+
+  let filtered = items;
+  if (tokens.length) {
+    filtered = items.filter((item) => {
+      const hay = normalizeText(
+        [item.rmId, item.size, item.grade, item.characteristics, item.label].join(' ')
+      );
+      return tokens.every((t) => hay.includes(t));
+    });
+  }
+
+  return filtered.slice(0, capped).map((item) => {
+    const material = [item.grade, item.rmId].filter(Boolean).join(' · ') || item.label;
+    const diameter = item.size
+      ? /^Ø|dia/i.test(item.size)
+        ? item.size
+        : `Ø ${item.size}`
+      : '';
+    return {
+      id: item.recordId,
+      label: item.label,
+      material,
+      diameter,
+      size: item.size || '',
+      grade: item.grade || '',
+      rm_id: item.rmId || '',
+      characteristics: item.characteristics || '',
+      title: material,
+      subtitle: [diameter, item.characteristics].filter(Boolean).join(' · '),
+    };
+  });
+}
+
 module.exports = {
   normalizeText,
   matchDescriptionToRm,
   mapInvoiceLinesToRawMaterials,
   loadRmCatalog,
+  searchRmCatalog,
   invalidateRmCatalogCache,
 };

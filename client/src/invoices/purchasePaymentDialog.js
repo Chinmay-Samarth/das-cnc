@@ -16,13 +16,34 @@ function todayInputValue() {
   return `${y}-${m}-${day}`;
 }
 
-function invoiceDueAmount(inv) {
+function invoiceGrossDue(inv) {
   if (inv?.amount_due != null && Number.isFinite(Number(inv.amount_due))) {
     return Number(inv.amount_due);
   }
   const total = Number(inv?.total_amount || 0);
   const advance = Number(inv?.po_advance_amount || 0);
   return Math.max(total - advance, 0);
+}
+
+function invoiceTdsAmount(inv) {
+  if (inv?.tds_amount != null && Number.isFinite(Number(inv.tds_amount))) {
+    return Math.max(Number(inv.tds_amount), 0);
+  }
+  if (!inv?.tds) return 0;
+  const base = Number(inv?.base_amount);
+  const pct = Number(inv?.tds_percent);
+  if (!Number.isFinite(base) || !(base > 0) || !Number.isFinite(pct) || !(pct > 0)) {
+    return 0;
+  }
+  return Math.round(base * pct) / 100;
+}
+
+/** Net amount to pay after TDS on taxable base. */
+function invoiceDueAmount(inv) {
+  if (inv?.amount_payable != null && Number.isFinite(Number(inv.amount_payable))) {
+    return Number(inv.amount_payable);
+  }
+  return Math.max(invoiceGrossDue(inv) - invoiceTdsAmount(inv), 0);
 }
 
 /**
@@ -100,9 +121,11 @@ export async function openPurchasePaymentDialog({
       options: list.map((inv) => {
         const number = inv.invoice_number || inv.id;
         const due = inv.due_date ? ` · Due ${formatDisplayDate(inv.due_date)}` : '';
+        const tds = invoiceTdsAmount(inv);
+        const tdsBit = tds > 0 ? ` · TDS −₹${formatInr(tds)}` : '';
         return {
           value: inv.id,
-          label: `${number}${due}`,
+          label: `${number}${due}${tdsBit}`,
           amount: invoiceDueAmount(inv),
         };
       }),
@@ -136,17 +159,24 @@ export async function openPurchasePaymentDialog({
     });
   }
 
+  const gross = list.reduce((s, inv) => s + invoiceGrossDue(inv), 0);
+  const tdsTotal = list.reduce((s, inv) => s + invoiceTdsAmount(inv), 0);
+  const net = list.reduce((s, inv) => s + invoiceDueAmount(inv), 0);
+
   let message;
   if (selectInvoices) {
     message = `${supplierName || 'Supplier'} · ${list.length} due invoice(s) available.\nSelect which invoices to clear on the Tally payment (Agst Ref).${outstandingLine}`;
   } else {
-    const total = list.reduce((s, inv) => s + invoiceDueAmount(inv), 0);
     const invoiceLabels = list
       .map((inv) => inv.invoice_number || inv.id)
       .slice(0, 6)
       .join(', ');
     const more = list.length > 6 ? ` +${list.length - 6} more` : '';
-    message = `${supplierName || 'Supplier'} · ${list.length} invoice(s): ${invoiceLabels}${more}\nAmount: ₹${formatInr(total)}${outstandingLine}`;
+    const tdsLine =
+      tdsTotal > 0
+        ? `\nGross due: ₹${formatInr(gross)}\nTDS on taxable: −₹${formatInr(tdsTotal)}\nPay: ₹${formatInr(net)}`
+        : `\nAmount: ₹${formatInr(net)}`;
+    message = `${supplierName || 'Supplier'} · ${list.length} invoice(s): ${invoiceLabels}${more}${tdsLine}${outstandingLine}`;
   }
 
   const values = await appForm({
@@ -193,4 +223,4 @@ export async function openPurchasePaymentDialog({
   return data;
 }
 
-export { formatInr, invoiceDueAmount };
+export { formatInr, invoiceDueAmount, invoiceGrossDue, invoiceTdsAmount };

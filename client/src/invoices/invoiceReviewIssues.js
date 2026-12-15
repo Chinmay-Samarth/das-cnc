@@ -508,19 +508,26 @@ export function buildInvoiceReviewIssues({
 
     if (Number.isFinite(qty) && Number.isFinite(rate)) {
       const expected = round2(qty * rate);
-      if (Number.isFinite(total) && Math.abs(total - expected) > 0.05) {
+      const delta = Number.isFinite(total) ? round2(total - expected) : 0;
+      if (Number.isFinite(total) && Math.abs(delta) > 0.05) {
+        // Small gap is line round-off (shown in Round off column) — not a row error
+        const isRoundGap = Math.abs(delta) <= 2;
         lineRowIssues[idx] = {
-          quantity: true,
-          unit_price: true,
+          quantity: !isRoundGap,
+          unit_price: !isRoundGap,
           total: true,
-          severity: 'warning',
+          severity: isRoundGap ? 'warning' : 'warning',
         };
         push({
           id: `line_amount_${idx}`,
           severity: 'warning',
           target: 'lines',
-          title: `Line ${idx + 1} amount mismatch`,
-          message: `Qty × rate = ₹${formatMoney(expected)} but amount is ₹${formatMoney(total)}.`,
+          title: isRoundGap
+            ? `Line ${idx + 1} round off ₹${formatMoney(delta)}`
+            : `Line ${idx + 1} amount mismatch`,
+          message: isRoundGap
+            ? `Qty × rate = ₹${formatMoney(expected)}; printed amount ₹${formatMoney(total)} (round off ₹${formatMoney(delta)}).`
+            : `Qty × rate = ₹${formatMoney(expected)} but amount is ₹${formatMoney(total)}.`,
           rowIndex: idx,
         });
       }

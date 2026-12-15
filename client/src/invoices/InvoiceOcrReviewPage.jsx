@@ -27,11 +27,47 @@ import {
   useInvoiceUploadQueue,
 } from './InvoiceUploadQueueContext';
 
-function recalcLine(line) {
+function recalcLine(line, { preserveScannedTotal = false } = {}) {
   const qty = Number(line.quantity);
   const rate = Number(line.unit_price);
-  const total = Number.isFinite(qty) && Number.isFinite(rate) ? qty * rate : Number(line.total) || 0;
-  return { ...line, total };
+  const scanned = Number(line.total);
+  const explicitRound = Number(line.round_off);
+  const hasQtyRate = Number.isFinite(qty) && Number.isFinite(rate);
+  const product = hasQtyRate ? round2(qty * rate) : null;
+
+  // Prefer an explicit line round_off; otherwise derive from scanned vs qty×rate
+  // when the gap is small (paisa / print rounding).
+  let roundOff = Number.isFinite(explicitRound) ? round2(explicitRound) : 0;
+  if (
+    preserveScannedTotal &&
+    product != null &&
+    Number.isFinite(scanned) &&
+    Math.abs(scanned) > 0.005
+  ) {
+    const delta = round2(scanned - product);
+    if (Math.abs(delta) >= 0.01 && Math.abs(delta) <= 2) {
+      roundOff = delta;
+    } else if (Math.abs(delta) < 0.01) {
+      roundOff = 0;
+    }
+  }
+
+  let total;
+  if (product != null) {
+    total = round2(product + (Number.isFinite(roundOff) ? roundOff : 0));
+    // Keep the printed amount when we seeded round_off from it
+    if (
+      preserveScannedTotal &&
+      Number.isFinite(scanned) &&
+      Math.abs(scanned - total) <= 0.02
+    ) {
+      total = round2(scanned);
+    }
+  } else {
+    total = Number.isFinite(scanned) ? scanned : 0;
+  }
+
+  return { ...line, total, round_off: roundOff || 0 };
 }
 
 function round2(value) {
@@ -160,7 +196,9 @@ function applyReviewPayload(data, setters) {
   const effectiveCredit = storedCreditDays ?? DEFAULT_CREDIT_DAYS;
   const autoDue = defaultDueDate(invoiceDate, effectiveCredit);
   const repaired = repairInvoiceDraft({
-    lines: (data.lines || inv.line_items || []).map(recalcLine),
+    lines: (data.lines || inv.line_items || []).map((line) =>
+      recalcLine(line, { preserveScannedTotal: true })
+    ),
     taxes: taxRowsFromInvoice(inv.tax_items, inv.base_amount),
     header: {
       invoice_number: inv.invoice_number || '',

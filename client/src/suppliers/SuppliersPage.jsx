@@ -57,6 +57,14 @@ const SUPPLIER_COLUMNS = [
     getValue: (row) => (row.customer_recommended ? 'Customer recommended' : 'Standard'),
   },
   {
+    id: 'tds',
+    label: 'TDS',
+    section: 'Basic',
+    default: true,
+    getValue: (row) => (row.tds ? `Yes (${row.tds_percent ?? 1}%)` : 'No'),
+    render: (row) => (row.tds ? `Yes · ${row.tds_percent ?? 1}%` : 'No'),
+  },
+  {
     id: 'official_address',
     label: 'Official address',
     section: 'Address',

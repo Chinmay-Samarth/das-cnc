@@ -238,6 +238,27 @@ router.get(
   })
 );
 
+router.get(
+  '/shop-floor',
+  wrap(async (_req, res) => {
+    const { getShopFloorState } = require('../services/shopFloorEngine');
+    return res.json(await getShopFloorState());
+  })
+);
+
+router.put(
+  '/shop-floor/positions/:workCenterId',
+  wrap(async (req, res) => {
+    const { saveShopFloorPosition } = require('../services/shopFloorEngine');
+    const saved = await saveShopFloorPosition(
+      req.params.workCenterId,
+      req.body?.pos_x,
+      req.body?.pos_y
+    );
+    return res.json({ position: saved });
+  })
+);
+
 router.post(
   '/work-centers/:id/acting-manager',
   wrap(async (req, res) => {

@@ -46,6 +46,17 @@ function normalizeExpenseType(value) {
   return { value: raw };
 }
 
+function parseBoolFlag(value) {
+  return value === true || value === 'true' || value === '1' || value === 1;
+}
+
+function parseTdsPercent(value, { fallback = 1 } = {}) {
+  if (value == null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.round(n * 100) / 100;
+}
+
 function toSupplier(s) {
   return {
     id: s.id,
@@ -60,6 +71,8 @@ function toSupplier(s) {
     contact_number: s.contact_phone ?? s.contact_number ?? null,
     email: s.email,
     customer_recommended: s.customer_recommended,
+    tds: Boolean(s.tds),
+    tds_percent: parseTdsPercent(s.tds_percent, { fallback: 1 }),
     bank_name: s.bank_name,
     account_number: s.account_number,
     account_type: s.account_type,
@@ -186,6 +199,8 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             contact_number,
             email,
             customer_recommended,
+            tds,
+            tds_percent,
             bank_name,
             account_number,
             account_type,
@@ -201,16 +216,22 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             })
         }
 
+        const { storeGstin, findExistingSupplier } = require('../services/girnSupplierEngine');
+        const gstinNorm = storeGstin(GSTIN);
+
         const expense = normalizeExpenseType(tally_expense_ledger_type);
         if (expense?.error) {
           return res.status(400).json({ error: expense.error });
         }
 
-        const {data: existing, error:checkError} = await supabase
+        const existingId = gstinNorm ? await findExistingSupplier({ GSTIN: gstinNorm, name }) : null;
+        const {data: existing, error:checkError} = existingId
+          ? { data: { id: existingId }, error: null }
+          : await supabase
         .from('suppliers')
         .select('id')
-        .eq('GSTIN', GSTIN)
-        .maybeSingle();;
+        .eq('GSTIN', gstinNorm)
+        .maybeSingle();
 
         if(checkError && checkError.code !== 'PGRST116'){
             throw checkError
@@ -225,6 +246,7 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
         const { normalizeLedgerNameAgainstDb } = require('../services/tallyLedgerMatch');
         const rawLedger = cleanText(ledger_name) || cleanText(name);
         const normalizedLedger = await normalizeLedgerNameAgainstDb(rawLedger);
+        const tdsEnabled = parseBoolFlag(tds);
 
         const insertPayload = {
             name: name,
@@ -232,12 +254,14 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             tally_expense_ledger_type: expense?.value ?? null,
             official_address: official_address,
             billing_address: billing_address || null,
-            GSTIN: GSTIN,
+            GSTIN: gstinNorm,
             pan_no: PAN_no || null,
             contact_person: contact_person || null,
             contact_phone: contact_number || null,
             email: email || null,
             customer_recommended: customer_recommended === 'true' || customer_recommended === true,
+            tds: tdsEnabled,
+            tds_percent: tdsEnabled ? parseTdsPercent(tds_percent, { fallback: 1 }) : parseTdsPercent(tds_percent, { fallback: 1 }),
             bank_name: bank_name || null,
             account_number: account_number || null,
             account_type: account_type || null,
@@ -299,6 +323,8 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             contact_number,
             email,
             customer_recommended,
+            tds,
+            tds_percent,
             bank_name,
             account_number,
             account_type,
@@ -314,6 +340,9 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             })
         }
 
+        const { storeGstin } = require('../services/girnSupplierEngine');
+        const gstinNorm = storeGstin(GSTIN);
+
         const expense = normalizeExpenseType(tally_expense_ledger_type);
         if (expense?.error) {
           return res.status(400).json({ error: expense.error });
@@ -324,6 +353,7 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
         const normalizedLedger = await normalizeLedgerNameAgainstDb(rawLedger, {
           excludeSupplierId: supplierId,
         });
+        const tdsEnabled = parseBoolFlag(tds);
 
         const updatePayload = {
             name: name,
@@ -331,12 +361,14 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             tally_expense_ledger_type: expense?.value ?? null,
             official_address: official_address || null,
             billing_address: billing_address || null,
-            GSTIN: GSTIN,
+            GSTIN: gstinNorm,
             pan_no: PAN_no || null,
             contact_person: contact_person || null,
             contact_phone: contact_number || null,
             email: email || null,
             customer_recommended: customer_recommended === 'true' || customer_recommended === true,
+            tds: tdsEnabled,
+            tds_percent: parseTdsPercent(tds_percent, { fallback: 1 }),
             bank_name: bank_name || null,
             account_number: account_number || null,
             account_type: account_type || null,
@@ -373,6 +405,48 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
         })
     }
 })
+
+router.patch('/:id/tds', verifyEmployeeAuth, async (req, res) => {
+  try {
+    const supplierId = req.params.id;
+    const patch = {
+      updated_at: new Date().toISOString(),
+    };
+
+    if (req.body?.tds !== undefined) {
+      patch.tds = parseBoolFlag(req.body.tds);
+      if (patch.tds && (req.body?.tds_percent == null || req.body?.tds_percent === '')) {
+        patch.tds_percent = 1;
+      }
+    }
+    if (req.body?.tds_percent !== undefined) {
+      patch.tds_percent = parseTdsPercent(req.body.tds_percent, { fallback: 1 });
+    }
+
+    const { data: updatedSupplier, error: updateError } = await supabase
+      .from('suppliers')
+      .update(patch)
+      .eq('id', supplierId)
+      .select()
+      .single();
+
+    if (updateError) throw updateError;
+    if (!updatedSupplier) {
+      return res.status(404).json({ error: 'Supplier not found' });
+    }
+
+    return res.json({
+      message: 'TDS updated',
+      supplier: toSupplier(updatedSupplier),
+    });
+  } catch (err) {
+    console.error('Supplier TDS update error', err);
+    return res.status(500).json({
+      error: err.message || 'Unable to update TDS',
+      details: err.details || err.hint || undefined,
+    });
+  }
+});
 
 router.delete('/:id', verifyEmployeeAuth, async (req, res) => {
   try {

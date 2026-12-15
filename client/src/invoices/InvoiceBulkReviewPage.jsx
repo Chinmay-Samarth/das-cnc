@@ -32,12 +32,12 @@ function isReadyStatus(status) {
 
 function rowHasErrors(row) {
   if (!row) return false;
+  // Only hard failures / blocking review validation → red. Missing supplier is
+  // "needs attention" (amber), not an OCR error highlight.
   if (row.status === 'error' || row.error || row.hasReviewErrors) return true;
   if (isOwnCompanySupplierName(row.supplierName) || isOwnCompanySupplierName(row.suggested?.name)) {
     return true;
   }
-  // Ready rows must be linked to a ledger supplier — not a free-typed / missing name.
-  if (row.status === 'ready' && row.review && !row.supplierId) return true;
   return false;
 }
 
@@ -84,10 +84,21 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
       : [];
   const taxes = taxRowsFromInvoice(inv.tax_items, inv.base_amount);
   const taxTotal = round2(taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
+  const dueFilled =
+    inv.due_date ||
+    (inv.invoice_date
+      ? (() => {
+          const raw = String(inv.invoice_date).slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return inv.due_date;
+          const d = new Date(`${raw}T00:00:00`);
+          d.setDate(d.getDate() + 30);
+          return d.toISOString().slice(0, 10);
+        })()
+      : inv.due_date);
   const header = {
     invoice_number: row.invoiceNumber ?? inv.invoice_number,
     invoice_date: inv.invoice_date,
-    due_date: inv.due_date,
+    due_date: dueFilled,
     base_amount: inv.base_amount,
     tax_amount: inv.tax_amount,
     total_amount:
@@ -185,8 +196,19 @@ export default function InvoiceBulkReviewPage() {
   const [confirming, setConfirming] = useState(false);
   const [globalError, setGlobalError] = useState('');
   const [seeding, setSeeding] = useState(false);
+  const [bulkOcrRunning, setBulkOcrRunning] = useState(false);
+  const bulkCurrentIdRef = useRef(null);
 
   const HYDRATE_CONCURRENCY = 3;
+
+  const clearHydrateState = useCallback((key) => {
+    if (!key) return;
+    hydratedRef.current.delete(key);
+    hydrateRef.current.delete(key);
+    hydrateQueueRef.current = hydrateQueueRef.current.filter(
+      (entry) => entry?.item?.key !== key
+    );
+  }, []);
 
   const queueBatchJobs = useMemo(() => {
     const invoicesJobs = jobs.filter((j) => j.source === 'invoices');
@@ -256,6 +278,220 @@ export default function InvoiceBulkReviewPage() {
     });
   }, [queueBatchJobs]);
 
+  /**
+   * Merge inbox drafts into the board: add new IDs, flip extracting → processing,
+   * and invalidate hydrate when OCR finishes so rows show the latest scan.
+   */
+  const mergeInboxDrafts = useCallback(
+    (
+      drafts,
+      { replace = false, bulkCurrentId = null, appendNew = true } = {}
+    ) => {
+      const list = Array.isArray(drafts) ? drafts.filter(isInboxInvoice) : [];
+      const focused =
+        replace && focusId
+          ? list
+              .filter((d) => String(d.id) === String(focusId))
+              .concat(list.filter((d) => String(d.id) !== String(focusId)))
+          : list;
+
+      const draftById = new Map(focused.map((inv) => [String(inv.id), inv]));
+
+      setSessionOrder((prev) => {
+        if (replace) {
+          return focused.map((inv) => ({
+            key: `inv-${inv.id}`,
+            jobId: null,
+            batchId: null,
+            fileName: inv.import_filename || inv.invoice_number || 'Invoice',
+            invoiceId: inv.id,
+            seedStatus: invoiceStatusFromList(inv, bulkCurrentId),
+          }));
+        }
+
+        const byKey = new Map(prev.map((item) => [item.key, item]));
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.jobId) return item;
+          const inv = item.invoiceId ? draftById.get(String(item.invoiceId)) : null;
+          if (!inv) return item;
+          const seedStatus = invoiceStatusFromList(inv, bulkCurrentId);
+          const fileName = inv.import_filename || inv.invoice_number || item.fileName;
+          if (item.seedStatus === seedStatus && item.fileName === fileName) return item;
+          changed = true;
+          return { ...item, seedStatus, fileName };
+        });
+
+        if (appendNew) {
+          focused.forEach((inv) => {
+            const key = `inv-${inv.id}`;
+            if (byKey.has(key)) return;
+            // Also skip if this invoice already appears via a live upload job.
+            const alreadyOnBoard = prev.some(
+              (item) => String(item.invoiceId || '') === String(inv.id)
+            );
+            if (alreadyOnBoard) return;
+            changed = true;
+            const entry = {
+              key,
+              jobId: null,
+              batchId: null,
+              fileName: inv.import_filename || inv.invoice_number || 'Invoice',
+              invoiceId: inv.id,
+              seedStatus: invoiceStatusFromList(inv, bulkCurrentId),
+            };
+            byKey.set(key, entry);
+            next.push(entry);
+          });
+        }
+
+        return changed ? next : prev;
+      });
+
+      setRows((prev) => {
+        if (replace) {
+          const nextRows = {};
+          focused.forEach((inv) => {
+            const key = `inv-${inv.id}`;
+            const preview = previewFromInvoice(inv, null);
+            const status = invoiceStatusFromList(inv, bulkCurrentId);
+            nextRows[key] = {
+              ...preview,
+              jobId: null,
+              invoiceId: inv.id,
+              fileName: inv.import_filename || inv.invoice_number || 'Invoice',
+              status,
+              pct: status === 'ready' || status === 'confirmed' ? 100 : 55,
+              error: inv.import_error || (status === 'error' ? 'OCR failed' : ''),
+              review: null,
+              hydrating: false,
+              confidence: inv.ocr_confidence_level ?? null,
+              createSupplier: Boolean(preview.needsCreate),
+            };
+          });
+          return nextRows;
+        }
+
+        let nextMap = prev;
+        let changed = false;
+        const touch = (key, row) => {
+          if (!changed) {
+            nextMap = { ...nextMap };
+            changed = true;
+          }
+          nextMap[key] = row;
+        };
+
+        const applyDraft = (inv, { allowCreate }) => {
+          const key = `inv-${inv.id}`;
+          const seedStatus = invoiceStatusFromList(inv, bulkCurrentId);
+          const preview = previewFromInvoice(inv, null);
+          const current = nextMap[key];
+
+          if (current?.confirmed || current?.status === 'confirmed') return;
+          if (current?.status === 'confirming') return;
+
+          if (!current) {
+            if (!allowCreate) return;
+            clearHydrateState(key);
+            touch(key, {
+              ...preview,
+              jobId: null,
+              invoiceId: inv.id,
+              fileName: inv.import_filename || inv.invoice_number || 'Invoice',
+              status: seedStatus,
+              pct: seedStatus === 'ready' || seedStatus === 'confirmed' ? 100 : 55,
+              error: inv.import_error || (seedStatus === 'error' ? 'OCR failed' : ''),
+              review: null,
+              hydrating: false,
+              confidence: inv.ocr_confidence_level ?? null,
+              createSupplier: Boolean(preview.needsCreate),
+            });
+            return;
+          }
+
+          const nowBusy = seedStatus === 'processing' || seedStatus === 'waiting';
+
+          if (nowBusy) {
+            if (
+              current.status !== 'processing' ||
+              current.review ||
+              current.hasReviewErrors
+            ) {
+              clearHydrateState(key);
+              touch(key, {
+                ...current,
+                fileName:
+                  inv.import_filename || inv.invoice_number || current.fileName,
+                status: 'processing',
+                pct: 55,
+                error: '',
+                review: null,
+                hydrating: false,
+                hasReviewErrors: false,
+                justReady: false,
+                confidence: inv.ocr_confidence_level ?? current.confidence ?? null,
+              });
+            }
+            return;
+          }
+
+          if (seedStatus === 'error') {
+            if (current.status !== 'error') {
+              clearHydrateState(key);
+              touch(key, {
+                ...current,
+                status: 'error',
+                pct: 100,
+                error: inv.import_error || current.error || 'OCR failed',
+                review: null,
+                hydrating: false,
+                hasReviewErrors: false,
+              });
+            }
+            return;
+          }
+
+          // OCR finished — drop stale review and re-hydrate once.
+          if (seedStatus === 'ready' && current.status === 'processing') {
+            clearHydrateState(key);
+            touch(key, {
+              ...current,
+              ...preview,
+              fileName:
+                inv.import_filename || inv.invoice_number || current.fileName,
+              status: 'hydrating',
+              pct: 90,
+              error: '',
+              review: null,
+              hydrating: false,
+              hasReviewErrors: false,
+              confidence: inv.ocr_confidence_level ?? current.confidence ?? null,
+              createSupplier:
+                preview.needsCreate != null
+                  ? Boolean(preview.needsCreate)
+                  : Boolean(current.createSupplier),
+            });
+          }
+        };
+
+        if (appendNew) {
+          focused.forEach((inv) => applyDraft(inv, { allowCreate: true }));
+        } else {
+          // Live upload batch: only refresh inbox-keyed rows already on the board.
+          Object.keys(nextMap).forEach((key) => {
+            if (!key.startsWith('inv-')) return;
+            const inv = draftById.get(key.slice(4));
+            if (inv) applyDraft(inv, { allowCreate: false });
+          });
+        }
+
+        return changed ? nextMap : prev;
+      });
+    },
+    [clearHydrateState, focusId]
+  );
+
   // When opened from Inbox without a live batch, load inbox drafts.
   // Do not gate with a ref — React Strict Mode runs effect → cleanup → effect on the
   // same instance; a sticky ref would skip the second run and leave the board empty.
@@ -271,48 +507,12 @@ export default function InvoiceBulkReviewPage() {
           params: { workspace: 'inbox' },
         });
         if (cancelled) return;
-        const drafts = (Array.isArray(data) ? data : []).filter(isInboxInvoice);
-        const focused = focusId
-          ? drafts.filter((d) => String(d.id) === String(focusId)).concat(
-              drafts.filter((d) => String(d.id) !== String(focusId))
-            )
-          : drafts;
-
-        const order = focused.map((inv) => ({
-          key: `inv-${inv.id}`,
-          jobId: null,
-          batchId: null,
-          fileName: inv.import_filename || inv.invoice_number || 'Invoice',
-          invoiceId: inv.id,
-          seedStatus: invoiceStatusFromList(inv),
-        }));
-        setSessionOrder(order);
-
-        const nextRows = {};
-        focused.forEach((inv) => {
-          const key = `inv-${inv.id}`;
-          const preview = previewFromInvoice(inv, null);
-          const status = invoiceStatusFromList(inv);
-          nextRows[key] = {
-            ...preview,
-            jobId: null,
-            invoiceId: inv.id,
-            fileName: inv.import_filename || inv.invoice_number || 'Invoice',
-            status,
-            pct: status === 'ready' || status === 'confirmed' ? 100 : 55,
-            error: inv.import_error || (status === 'error' ? 'OCR failed' : ''),
-            review: null,
-            hydrating: false,
-            confidence: inv.ocr_confidence_level ?? null,
-            createSupplier: Boolean(preview.needsCreate),
-          };
-        });
-        setRows(nextRows);
-        // Allow hydrate to re-run for freshly seeded inbox rows.
+        const drafts = Array.isArray(data) ? data : [];
         hydrateRef.current.clear();
         hydratedRef.current.clear();
         hydrateQueueRef.current = [];
         hydrateActiveRef.current = 0;
+        mergeInboxDrafts(drafts, { replace: true, bulkCurrentId: bulkCurrentIdRef.current });
       } catch (err) {
         if (!cancelled) {
           setGlobalError(
@@ -327,7 +527,46 @@ export default function InvoiceBulkReviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [queueBatchJobs.length, focusId]);
+  }, [queueBatchJobs.length, focusId, mergeInboxDrafts]);
+
+  // Keep board in sync with bulk OCR re-runs and folder/inbox additions.
+  useEffect(() => {
+    let cancelled = false;
+
+    const tick = async () => {
+      try {
+        const [listRes, statusRes] = await Promise.all([
+          api.get('/invoices/list', { params: { workspace: 'inbox' } }),
+          api.get('/invoices/retry-ocr/needs-review/status').catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        const progress = statusRes?.data || null;
+        const running = Boolean(progress?.running);
+        const currentId = progress?.currentId || null;
+        bulkCurrentIdRef.current = currentId;
+        setBulkOcrRunning(running);
+
+        const drafts = Array.isArray(listRes.data) ? listRes.data : [];
+        // Live upload batch owns its rows — only refresh matching inbox keys, don't dump whole inbox.
+        mergeInboxDrafts(drafts, {
+          replace: false,
+          bulkCurrentId: currentId,
+          appendNew: queueBatchJobs.length === 0,
+        });
+      } catch {
+        // Poll failures are non-fatal — next tick retries.
+      }
+    };
+
+    tick();
+    const ms = bulkOcrRunning ? 2500 : 5000;
+    const timer = setInterval(tick, ms);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [mergeInboxDrafts, bulkOcrRunning, queueBatchJobs.length]);
 
   const jobsById = useMemo(() => {
     const map = new Map();
@@ -506,15 +745,31 @@ export default function InvoiceBulkReviewPage() {
         if (current?.status === 'confirming') return;
 
         if (!job) {
-          if (current) return;
-          touch(key, {
-            jobId: item.jobId,
-            invoiceId: item.invoiceId,
-            fileName: item.fileName,
-            status: item.invoiceId ? 'hydrating' : 'waiting',
-            pct: 5,
-            error: '',
-          });
+          if (!current) {
+            touch(key, {
+              jobId: item.jobId,
+              invoiceId: item.invoiceId,
+              fileName: item.fileName,
+              status: item.seedStatus === 'processing' ? 'processing' : item.invoiceId ? 'hydrating' : 'waiting',
+              pct: item.seedStatus === 'processing' ? 55 : 5,
+              error: '',
+            });
+            return;
+          }
+          // Inbox rows: reflect seedStatus while OCR re-runs (no live upload job).
+          if (item.seedStatus === 'processing' && current.status !== 'processing') {
+            clearHydrateState(key);
+            touch(key, {
+              ...current,
+              status: 'processing',
+              pct: 55,
+              error: '',
+              review: null,
+              hydrating: false,
+              hasReviewErrors: false,
+              justReady: false,
+            });
+          }
           return;
         }
 
@@ -581,7 +836,7 @@ export default function InvoiceBulkReviewPage() {
 
       return changed ? nextMap : prev;
     });
-  }, [sessionOrder, jobsById]);
+  }, [sessionOrder, jobsById, clearHydrateState]);
 
   useEffect(() => {
     sessionOrder.forEach((item) => {
@@ -1181,10 +1436,16 @@ export default function InvoiceBulkReviewPage() {
   );
 }
 
-function invoiceStatusFromList(inv) {
+function invoiceStatusFromList(inv, bulkCurrentId = null) {
   const raw = inv?.status || '';
   if (raw === 'error') return 'error';
   if (raw === 'extracting' || raw === 'saving') return 'processing';
+  if (
+    bulkCurrentId &&
+    String(inv?.id || '') === String(bulkCurrentId)
+  ) {
+    return 'processing';
+  }
   if (inv?.review_status === 'confirmed') return 'confirmed';
   if (raw === 'needs_review' || inv?.review_status === 'needs_review') return 'ready';
   if (isInboxInvoice(inv)) return 'ready';

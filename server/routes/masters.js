@@ -416,11 +416,17 @@ router.get('/:slug/records/:id/rate-history', wrap(async (req, res) => {
   }
 
   const { listRateHistoryForRecord, listCurrentCommercialRates } = require('../services/rmCommercialRateEngine')
-  const [history, current] = await Promise.all([
+  const [historyResult, currentResult] = await Promise.allSettled([
     listRateHistoryForRecord(req.params.id, { limit: req.query.limit }),
     listCurrentCommercialRates(req.params.id),
   ])
-  res.json({ current, history })
+  if (historyResult.status === 'rejected' && currentResult.status === 'rejected') {
+    throw { status: 500, message: historyResult.reason?.message || 'Unable to load rate history' }
+  }
+  res.json({
+    current: currentResult.status === 'fulfilled' ? currentResult.value : [],
+    history: historyResult.status === 'fulfilled' ? historyResult.value : [],
+  })
 }))
 
 router.get('/:slug/records/:id', wrap(async (req, res) => {

@@ -73,6 +73,8 @@ export default function FormSearchSelect({
   }, [isAsync, isSearchControlled, normalizedOptions, query, searchable])
 
   const displayLabel = useMemo(() => {
+    // When value is cleared, do not keep showing a stale selectedLabel
+    if (!value) return ''
     if (selectedLabel) return selectedLabel
     const match = normalizedOptions.find((opt) => String(opt.value) === String(value))
     return match?.label || ''
@@ -277,7 +279,7 @@ export default function FormSearchSelect({
         <span className={`form-search-select-value${displayLabel ? '' : ' is-placeholder'}`}>
           {displayLabel || placeholder}
         </span>
-        {clearable && value ? (
+        {clearable && (value || selectedLabel) ? (
           <button
             type="button"
             className="global-search-clear form-search-select-clear"

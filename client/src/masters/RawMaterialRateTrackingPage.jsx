@@ -6,30 +6,29 @@ import { EmptyState, PageHeader } from '../components/mes';
 import FormSearchSelect from '../components/shared/FormSearchSelect';
 import RmCommercialRateTracker from './RmCommercialRateTracker';
 
-function formatRateSubtitle(record) {
-  if (!record) return '';
-  const count = Number(record.supplier_count) || 0;
-  const rate = Number(record.latest_rate);
-  const bits = [];
-  if (count > 0) {
-    bits.push(`${count} supplier${count === 1 ? '' : 's'}`);
-  } else {
-    bits.push('No rates yet');
-  }
-  if (Number.isFinite(rate)) {
-    bits.push(
-      `₹${rate.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
-    );
-  }
-  return bits.join(' · ');
-}
-
 function mapPickerOption(record) {
+  const material =
+    record.material ||
+    record.title ||
+    [record.grade, record.rm_id].filter(Boolean).join(' · ') ||
+    record.label ||
+    '(unnamed)';
+  const diameter =
+    record.diameter ||
+    (record.size
+      ? /^Ø|dia/i.test(record.size)
+        ? record.size
+        : `Ø ${record.size}`
+      : '');
+  const subtitle =
+    record.subtitle ||
+    [diameter, record.characteristics].filter(Boolean).join(' · ');
   return {
     value: record.id,
-    label: record.label || '(unnamed)',
-    title: record.label || '(unnamed)',
-    subtitle: formatRateSubtitle(record),
+    label: record.label || [material, diameter].filter(Boolean).join(' · '),
+    title: material,
+    subtitle: subtitle || 'Raw material',
+    typeLabel: diameter ? 'Dia' : 'RM',
   };
 }
 
@@ -46,11 +45,26 @@ export default function RawMaterialRateTrackingPage() {
 
     let mounted = true;
     api
-      .get('/masters/raw-material/lookup', { params: { record_id: recordId } })
+      .get('/masters/raw-material/rate-tracking', {
+        params: { search: '', limit: 100 },
+      })
       .then(({ data }) => {
         if (!mounted) return;
-        const row = Array.isArray(data) ? data[0] : data;
-        setSelectedLabel(row?.label || '');
+        const rows = Array.isArray(data?.records) ? data.records : [];
+        const hit = rows.find((r) => String(r.id) === String(recordId));
+        if (hit) {
+          const opt = mapPickerOption(hit);
+          setSelectedLabel(opt.label);
+          return;
+        }
+        return api.get('/masters/raw-material/lookup', {
+          params: { record_id: recordId },
+        });
+      })
+      .then((res) => {
+        if (!mounted || !res) return;
+        const row = Array.isArray(res.data) ? res.data[0] : res.data;
+        if (row?.label) setSelectedLabel(row.label);
       })
       .catch(() => {
         if (mounted) setSelectedLabel('');
@@ -65,7 +79,7 @@ export default function RawMaterialRateTrackingPage() {
     const { data } = await api.get('/masters/raw-material/rate-tracking', {
       params: {
         search: query?.trim() || undefined,
-        limit: 80,
+        limit: 50,
       },
     });
     return Array.isArray(data?.records) ? data.records : [];
@@ -78,11 +92,8 @@ export default function RawMaterialRateTrackingPage() {
         setSelectedLabel('');
         return;
       }
-      const label =
-        option?.label ||
-        option?.title ||
-        option?.raw?.label ||
-        '';
+      const mapped = option ? mapPickerOption(option.raw || option) : null;
+      const label = mapped?.label || option?.label || '';
       if (label) setSelectedLabel(label);
       setSearchParams({ record: nextId }, { replace: true });
     },
@@ -95,11 +106,11 @@ export default function RawMaterialRateTrackingPage() {
   }, [recordId]);
 
   return (
-    <main className="mes-shell mes-shell-wide rm-rate-page">
+    <main className="mes-shell rm-rate-page">
       <PageHeader
         eyebrow="Purchase"
         title="Raw material rate tracking"
-        subtitle="Select a raw material to compare supplier rates and invoice-observed price history."
+        subtitle="Pick a material to compare supplier rates and price history."
         actions={
           masterLink ? (
             <Link to={masterLink} className="mes-btn mes-btn-secondary">
@@ -120,20 +131,24 @@ export default function RawMaterialRateTrackingPage() {
             mapOption={mapPickerOption}
             searchable
             clearable
-            placeholder="Search raw materials…"
+            placeholder="Search material, grade, or diameter…"
             selectedLabel={selectedLabel}
-            emptyMessage="No raw materials found"
+            emptyMessage="No matching raw materials"
           />
         </label>
       </section>
 
       <section className="rm-rate-page-body">
         {recordId ? (
-          <RmCommercialRateTracker slug="raw-material" recordId={recordId} />
+          <RmCommercialRateTracker
+            key={recordId}
+            slug="raw-material"
+            recordId={recordId}
+          />
         ) : (
           <EmptyState
             title="Select a raw material"
-            description="Choose a material above to see current supplier rates and rate timelines."
+            description="Search by material (e.g. aluminium) or diameter to open supplier rates."
           />
         )}
       </section>

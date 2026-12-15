@@ -39,13 +39,14 @@ export default function InvoiceRecheckLineTable({
             <th>Rate</th>
             <th>Tax</th>
             <th>Amount</th>
+            <th title="Difference when amount ≠ qty × rate">Round off</th>
             <th aria-label="Actions" />
           </tr>
         </thead>
         <tbody>
           {lines.length === 0 ? (
             <tr>
-              <td colSpan={8} className="invoice-recheck-empty">
+              <td colSpan={9} className="invoice-recheck-empty">
                 No line items. Add a line if the invoice has items OCR did not pick up.
               </td>
             </tr>
@@ -54,6 +55,18 @@ export default function InvoiceRecheckLineTable({
             const category = line.item_category || 'raw_material';
             const issue = rowIssues[idx] || {};
             const sev = issue.severity || 'warning';
+            const qtyN = Number(line.quantity);
+            const rateN = Number(line.unit_price);
+            const totalN = Number(line.total);
+            const computedRound =
+              Number.isFinite(qtyN) &&
+              Number.isFinite(rateN) &&
+              Number.isFinite(totalN) &&
+              qtyN > 0 &&
+              rateN > 0
+                ? Math.round((totalN - qtyN * rateN) * 100) / 100
+                : Number(line.round_off) || 0;
+            const showRound = Math.abs(computedRound) >= 0.01;
 
             return (
               <tr
@@ -61,9 +74,7 @@ export default function InvoiceRecheckLineTable({
                 className={
                   issue.severity === 'error'
                     ? 'invoice-row-invalid'
-                    : issue.severity === 'warning'
-                      ? 'invoice-row-suspect'
-                      : undefined
+                    : undefined
                 }
               >
                 <td className="col-sno">{idx + 1}</td>
@@ -147,6 +158,18 @@ export default function InvoiceRecheckLineTable({
                   }`}
                 >
                   ₹{fmt(line.total)}
+                </td>
+                <td
+                  className={`invoice-recheck-amount${
+                    showRound ? ' invoice-field-suspect' : ''
+                  }`}
+                  title={
+                    showRound
+                      ? `Amount − (qty × rate) = ₹${fmt(computedRound)}`
+                      : 'Line tallies'
+                  }
+                >
+                  {showRound ? fmt(computedRound) : '—'}
                 </td>
                 <td className="invoice-recheck-actions-cell">
                   <button

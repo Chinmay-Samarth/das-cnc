@@ -56,10 +56,20 @@ export default function SupplierSelect({
       value={value || ''}
       selectedLabel={label}
       onChange={(next) => {
+        const cleared = next == null || next === '';
+        if (cleared) {
+          setSearch('');
+          onChange({
+            id: '',
+            label: '',
+            credit_period_days: null,
+          });
+          return;
+        }
         const match = options.find((o) => String(o.value) === String(next));
         onChange({
-          id: next || '',
-          label: match?.label || label || '',
+          id: next,
+          label: match?.label || match?.name || '',
           credit_period_days: match?.credit_period_days ?? null,
         });
       }}
@@ -72,6 +82,7 @@ export default function SupplierSelect({
       loading={loading}
       emptyMessage="No suppliers found"
       className="form-search-select"
+      clearable
     />
   );
 }

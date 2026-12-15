@@ -41,6 +41,39 @@ function round2(value) {
   return Math.round(Number(value) * 100) / 100;
 }
 
+function tdsPercentOf(inv) {
+  const raw =
+    inv?.tds_percent ??
+    inv?.suppliers?.tds_percent ??
+    null;
+  const n = Number(raw);
+  if (Number.isFinite(n) && n >= 0) return n;
+  return 1;
+}
+
+function supplierHasTds(inv) {
+  return Boolean(inv?.tds ?? inv?.suppliers?.tds);
+}
+
+/** TDS amount = percent of taxable base_amount (not grand total). */
+function computeTdsAmount(inv) {
+  if (!supplierHasTds(inv)) return 0;
+  const base = Number(inv?.base_amount);
+  if (!Number.isFinite(base) || !(base > 0)) return 0;
+  return round2((base * tdsPercentOf(inv)) / 100);
+}
+
+function amountPayableAfterTds(inv) {
+  const due = amountDueAfterAdvance(inv);
+  const tdsAmount = computeTdsAmount(inv);
+  return {
+    amount_due: due,
+    tds_amount: tdsAmount,
+    tds_percent: supplierHasTds(inv) ? tdsPercentOf(inv) : null,
+    amount_payable: round2(Math.max(due - tdsAmount, 0)),
+  };
+}
+
 function isPayableInvoice(inv) {
   if (!inv) return false;
   if (NON_PAYABLE_STATUSES.has(String(inv.status || ''))) return false;
@@ -167,17 +200,23 @@ async function recordVendorInvoicePayment(id, actorId, body = {}) {
   const advanceAmount = round2(
     Math.min(poAdvance.advance_amount || Number(inv.po_advance_amount) || 0, billTotal)
   );
-  const amountDue = round2(Math.max(billTotal - advanceAmount, 0));
+  const withSupplier = {
+    ...inv,
+    po_advance_amount: advanceAmount,
+  };
+  const tdsBits = amountPayableAfterTds(withSupplier);
+  const amountDue = tdsBits.amount_due;
+  const amountPayable = tdsBits.amount_payable;
 
-  // Optional override still accepted but default is full settlement of remaining
+  // Default is net payable after TDS; allow exact match only
   const amount =
     body.amount != null && body.amount !== ''
       ? round2(body.amount)
-      : amountDue;
+      : amountPayable;
 
-  if (amountDue > 0 && amount < amountDue - 0.001) {
+  if (Math.abs(amount - amountPayable) > 0.01) {
     throw httpError(
-      `Payment must cover the remaining amount after advance (₹${amountDue})`,
+      `Payment must equal net payable after TDS (₹${amountPayable})`,
       422
     );
   }
@@ -186,8 +225,11 @@ async function recordVendorInvoicePayment(id, actorId, body = {}) {
     status: 'paid',
     paid_at: paidAt.toISOString(),
     payment_reference: txnId,
-    payment_deduction: null,
-    payment_remarks: null,
+    payment_deduction: tdsBits.tds_amount > 0 ? tdsBits.tds_amount : null,
+    payment_remarks:
+      tdsBits.tds_amount > 0
+        ? `TDS ${tdsBits.tds_percent}% on base (₹${tdsBits.tds_amount})`
+        : null,
     payment_recorded_by: actorId || null,
     payment_bank_ledger: bankLedger || null,
     po_advance_amount: advanceAmount || null,
@@ -238,11 +280,20 @@ async function recordVendorInvoicePayment(id, actorId, body = {}) {
   }
 
   if (isTallyEnabled()) {
-    const syncResult = await syncPaymentVoucherForInvoice(paidInvoice, supplier, {
-      bankLedger,
-      amount: amountDue,
-      reference: txnId,
-    });
+    const syncResult = await syncPaymentVoucherForInvoice(
+      {
+        ...paidInvoice,
+        po_advance_amount: advanceAmount,
+        amount_payable: amountPayable,
+        tds_amount: tdsBits.tds_amount,
+      },
+      supplier,
+      {
+        bankLedger,
+        amount: amountPayable,
+        reference: txnId,
+      }
+    );
     await persistPaymentSyncResult(id, syncResult);
     return getInvoice(id);
   }
@@ -467,7 +518,7 @@ async function listPayableInvoices({ supplierId } = {}) {
       payment_bank_ledger,
       payment_reference,
       created_at,
-      suppliers(id, name, ledger_name, GSTIN)
+      suppliers(id, name, ledger_name, GSTIN, tds, tds_percent)
     `
     )
     .order('due_date', { ascending: true, nullsFirst: false })
@@ -484,12 +535,16 @@ async function listPayableInvoices({ supplierId } = {}) {
   return (data || [])
     .filter(isPayableInvoice)
     .map((inv) => {
-      const amountDue = amountDueAfterAdvance(inv);
+      const tdsBits = amountPayableAfterTds(inv);
       return {
         ...inv,
         supplier_name: inv.suppliers?.name || null,
         ledger_name: inv.suppliers?.ledger_name || null,
-        amount_due: amountDue,
+        tds: Boolean(inv.suppliers?.tds),
+        tds_percent: inv.suppliers?.tds ? tdsPercentOf(inv) : null,
+        amount_due: tdsBits.amount_due,
+        tds_amount: tdsBits.tds_amount,
+        amount_payable: tdsBits.amount_payable,
       };
     })
     .filter((inv) => inv.amount_due > 0.001);
@@ -540,7 +595,7 @@ async function recordBulkVendorPayments(actorId, body = {}) {
     throw httpError('All invoices must be unpaid and belong to the supplier', 422);
   }
 
-  // Resolve advances per invoice for amount due
+  // Resolve advances + TDS per invoice for net payable
   const enriched = [];
   for (const inv of invoices) {
     const poAdvance = await resolvePoAdvanceForInvoice(inv.id);
@@ -548,19 +603,33 @@ async function recordBulkVendorPayments(actorId, body = {}) {
     const advanceAmount = round2(
       Math.min(poAdvance.advance_amount || Number(inv.po_advance_amount) || 0, billTotal)
     );
-    const amountDue = round2(Math.max(billTotal - advanceAmount, 0));
-    enriched.push({ ...inv, po_advance_amount: advanceAmount, amount_due: amountDue });
+    const withSupplier = {
+      ...inv,
+      po_advance_amount: advanceAmount,
+      suppliers: supplier,
+      tds: Boolean(supplier.tds),
+      tds_percent: supplier.tds_percent,
+    };
+    const tdsBits = amountPayableAfterTds(withSupplier);
+    enriched.push({
+      ...withSupplier,
+      amount_due: tdsBits.amount_due,
+      tds_amount: tdsBits.tds_amount,
+      amount_payable: tdsBits.amount_payable,
+    });
   }
 
-  const sum = round2(enriched.reduce((s, inv) => s + inv.amount_due, 0));
-  if (!(sum > 0)) {
+  const sumDue = round2(enriched.reduce((s, inv) => s + inv.amount_due, 0));
+  const sumTds = round2(enriched.reduce((s, inv) => s + (inv.tds_amount || 0), 0));
+  const sumPayable = round2(enriched.reduce((s, inv) => s + inv.amount_payable, 0));
+  if (!(sumDue > 0)) {
     throw httpError('Selected invoices have nothing payable after advances', 422);
   }
 
-  const amount = body.amount != null ? round2(body.amount) : sum;
-  if (Math.abs(amount - sum) > 0.01) {
+  const amount = body.amount != null ? round2(body.amount) : sumPayable;
+  if (Math.abs(amount - sumPayable) > 0.01) {
     throw httpError(
-      `Bulk payment amount must equal selected invoices total due (${sum})`,
+      `Bulk payment amount must equal net payable after TDS (${sumPayable})`,
       422
     );
   }
@@ -575,8 +644,12 @@ async function recordBulkVendorPayments(actorId, body = {}) {
       status: 'paid',
       paid_at: paidAtIso,
       payment_reference: txnId,
-      payment_deduction: null,
-      payment_remarks: cleanText(body.notes) || 'Bulk payment',
+      payment_deduction: inv.tds_amount > 0 ? inv.tds_amount : null,
+      payment_remarks:
+        cleanText(body.notes) ||
+        (inv.tds_amount > 0
+          ? `Bulk payment · TDS ${inv.tds_percent}% on base (₹${inv.tds_amount})`
+          : 'Bulk payment'),
       payment_recorded_by: actorId || null,
       payment_bank_ledger: bankLedger || null,
       po_advance_amount: inv.po_advance_amount || null,

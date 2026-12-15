@@ -32,6 +32,8 @@ const emptyFormData = {
   contact_number: '',
   email: '',
   customer_recommended: 'false',
+  tds: false,
+  tds_percent: '1',
   bank_name: '',
   account_number: '',
   account_type: '',
@@ -76,6 +78,7 @@ export default function SupplierDetailsPage() {
   const [outstanding, setOutstanding] = useState(null)
   const [tallyEnabled, setTallyEnabled] = useState(false)
   const [paying, setPaying] = useState(false)
+  const [tdsSaving, setTdsSaving] = useState(false)
 
   useEffect(() => {
     if (location.pathname.endsWith('/invoices')) {
@@ -112,6 +115,11 @@ export default function SupplierDetailsPage() {
             contact_number: match.contact_number || '',
             email: match.email || '',
             customer_recommended: match.customer_recommended ? 'true' : 'false',
+            tds: Boolean(match.tds),
+            tds_percent:
+              match.tds_percent == null || match.tds_percent === ''
+                ? '1'
+                : String(match.tds_percent),
             bank_name: match.bank_name || '',
             account_number: match.account_number || '',
             account_type: match.account_type || '',
@@ -253,11 +261,96 @@ export default function SupplierDetailsPage() {
   };
 
   const handleChange = (event) => {
-    const { name, value } = event.target;
+    const { name, value, type, checked } = event.target;
     setFormData((current) => ({
       ...current,
-      [name]: value,
+      [name]: type === 'checkbox' ? checked : value,
     }));
+  };
+
+  const handleToggleTds = async () => {
+    if (!supplier || tdsSaving) return;
+    const nextTds = !supplier.tds;
+    setTdsSaving(true);
+    try {
+      const { data } = await api.patch(`/suppliers/${id}/tds`, {
+        tds: nextTds,
+        tds_percent: nextTds
+          ? Number(formData.tds_percent) > 0
+            ? Number(formData.tds_percent)
+            : 1
+          : undefined,
+      });
+      const updated = data?.supplier;
+      if (updated) {
+        setSupplier(updated);
+        setFormData((prev) => ({
+          ...prev,
+          tds: Boolean(updated.tds),
+          tds_percent:
+            updated.tds_percent == null || updated.tds_percent === ''
+              ? '1'
+              : String(updated.tds_percent),
+        }));
+      } else {
+        setSupplier((prev) =>
+          prev
+            ? {
+                ...prev,
+                tds: nextTds,
+                tds_percent: nextTds ? prev.tds_percent || 1 : prev.tds_percent,
+              }
+            : prev
+        );
+        setFormData((prev) => ({ ...prev, tds: nextTds }));
+      }
+    } catch (err) {
+      console.error('Failed to update TDS:', err);
+      await appAlert({
+        title: 'Unable to update TDS',
+        message: err.response?.data?.error || 'Please try again.',
+        tone: 'danger',
+      });
+    } finally {
+      setTdsSaving(false);
+    }
+  };
+
+  const handleSaveTdsPercent = async () => {
+    if (!supplier?.tds || tdsSaving) return;
+    const pct = Number(formData.tds_percent);
+    if (!Number.isFinite(pct) || pct < 0) {
+      await appAlert({
+        title: 'Invalid TDS %',
+        message: 'Enter a valid percentage (default 1).',
+        tone: 'danger',
+      });
+      return;
+    }
+    setTdsSaving(true);
+    try {
+      const { data } = await api.patch(`/suppliers/${id}/tds`, { tds_percent: pct });
+      const updated = data?.supplier;
+      if (updated) {
+        setSupplier(updated);
+        setFormData((prev) => ({
+          ...prev,
+          tds_percent:
+            updated.tds_percent == null || updated.tds_percent === ''
+              ? '1'
+              : String(updated.tds_percent),
+        }));
+      }
+    } catch (err) {
+      console.error('Failed to update TDS %:', err);
+      await appAlert({
+        title: 'Unable to update TDS %',
+        message: err.response?.data?.error || 'Please try again.',
+        tone: 'danger',
+      });
+    } finally {
+      setTdsSaving(false);
+    }
   };
 
   const handleSubmit = async (event) => {
@@ -268,7 +361,11 @@ export default function SupplierDetailsPage() {
     try {
       const payload = new FormData();
       Object.entries(formData).forEach(([key, value]) => {
-        payload.append(key, typeof value === 'string' ? value.trim() : value);
+        if (typeof value === 'boolean') {
+          payload.append(key, value ? 'true' : 'false');
+        } else {
+          payload.append(key, typeof value === 'string' ? value.trim() : value);
+        }
       });
       if (certificate) {
         payload.append('photo', certificate);
@@ -290,6 +387,11 @@ export default function SupplierDetailsPage() {
           contact_number: updated.contact_number || updated.contact_phone || '',
           email: updated.email || '',
           customer_recommended: updated.customer_recommended ? 'true' : 'false',
+          tds: Boolean(updated.tds),
+          tds_percent:
+            updated.tds_percent == null || updated.tds_percent === ''
+              ? '1'
+              : String(updated.tds_percent),
           bank_name: updated.bank_name || '',
           account_number: updated.account_number || '',
           account_type: updated.account_type || '',
@@ -451,6 +553,53 @@ export default function SupplierDetailsPage() {
                         label="Supplier Type"
                         value={supplier.customer_recommended ? 'Customer recommended' : 'Standard'}
                       />
+                      <div>
+                        <p className="employee-detail-label">TDS</p>
+                        <label
+                          className="emp-active-toggle"
+                          title={supplier.tds ? 'TDS on — click to turn off' : 'TDS off — click to turn on'}
+                        >
+                          <span className="emp-active-toggle-label">
+                            {supplier.tds ? 'Yes' : 'No'}
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={!!supplier.tds}
+                            className={`emp-switch${supplier.tds ? ' is-on' : ''}`}
+                            onClick={handleToggleTds}
+                            disabled={tdsSaving}
+                          >
+                            <span className="emp-switch-thumb" />
+                          </button>
+                        </label>
+                      </div>
+                      {supplier.tds ? (
+                        <div>
+                          <p className="employee-detail-label">TDS %</p>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              name="tds_percent"
+                              value={formData.tds_percent}
+                              onChange={handleChange}
+                              disabled={tdsSaving}
+                              style={{ width: 88 }}
+                              aria-label="TDS percentage"
+                            />
+                            <button
+                              type="button"
+                              className="mes-btn mes-btn-secondary"
+                              onClick={handleSaveTdsPercent}
+                              disabled={tdsSaving}
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                     <div className="employee-detail-grid"  style={{borderBottom: '1px solid #dfe3e8'}}>
                       <DetailItem label="Contact Person" value={supplier.contact_person} />
@@ -776,6 +925,37 @@ export default function SupplierDetailsPage() {
                 <option value="true">Customer recommended</option>
               </select>
             </label>
+
+            <label htmlFor="tds" className="master-field-checkbox" style={{ alignSelf: 'end' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  id="tds"
+                  type="checkbox"
+                  name="tds"
+                  checked={Boolean(formData.tds)}
+                  onChange={handleChange}
+                  disabled={submitting}
+                />
+                TDS
+              </span>
+            </label>
+
+            {formData.tds ? (
+              <label htmlFor="tds_percent">
+                TDS %
+                <input
+                  id="tds_percent"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  name="tds_percent"
+                  value={formData.tds_percent}
+                  onChange={handleChange}
+                  disabled={submitting}
+                  placeholder="1"
+                />
+              </label>
+            ) : null}
 
             <label htmlFor="bank_name">
               Bank Name

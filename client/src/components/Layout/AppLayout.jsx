@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { useAuth } from '../../auth/authContext';
 import Sidebar from './Sidebar';
@@ -12,6 +12,19 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { isFloorOnly, defaultHomePath } = useAuth();
   const floorOnly = isFloorOnly();
+  const topChromeRef = useRef(null);
+
+  // Page-level sticky bars sit just under the sticky top chrome; its height varies by role/screen
+  useEffect(() => {
+    const el = topChromeRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const root = document.documentElement;
+    const update = () => root.style.setProperty('--app-top-chrome-h', `${el.offsetHeight}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   function closeMobileNav() {
     setMobileOpen(false);
@@ -56,7 +69,7 @@ export default function AppLayout() {
       </aside>
 
       <div className="app-main">
-        <div className={`app-top-chrome${floorOnly ? ' app-top-chrome--floor' : ''}`}>
+        <div ref={topChromeRef} className={`app-top-chrome${floorOnly ? ' app-top-chrome--floor' : ''}`}>
           <GlobalBackButton />
           {floorOnly ? (
             <AccountSettingsMenu />

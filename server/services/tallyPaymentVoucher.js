@@ -241,8 +241,12 @@ function amountDueAfterAdvance(invoice) {
 async function syncPaymentVoucherForInvoice(invoice, supplier, { bankLedger, amount, reference } = {}) {
   const party = supplier || invoice?.suppliers || null;
   const bank = String(bankLedger || invoice?.payment_bank_ledger || '').trim();
-  const payAmount =
-    amount != null ? round2(amount) : amountDueAfterAdvance(invoice);
+  const grossDue = amountDueAfterAdvance(invoice);
+  const netDue =
+    invoice?.amount_payable != null && Number.isFinite(Number(invoice.amount_payable))
+      ? round2(invoice.amount_payable)
+      : grossDue;
+  const payAmount = amount != null ? round2(amount) : netDue;
   const ref = String(reference || invoice?.payment_reference || '').trim();
   const invoiceNumber = String(invoice?.invoice_number || '').trim();
 
@@ -290,11 +294,18 @@ async function syncPaymentVoucherForInvoices(
   const ref = String(reference || '').trim();
 
   const allocations = list
-    .map((inv) => ({
-      name: String(inv.invoice_number || '').trim(),
-      amount: amountDueAfterAdvance(inv),
-      billType: 'Agst Ref',
-    }))
+    .map((inv) => {
+      const gross = amountDueAfterAdvance(inv);
+      const net =
+        inv.amount_payable != null && Number.isFinite(Number(inv.amount_payable))
+          ? round2(inv.amount_payable)
+          : gross;
+      return {
+        name: String(inv.invoice_number || '').trim(),
+        amount: net,
+        billType: 'Agst Ref',
+      };
+    })
     .filter((b) => b.name && b.amount > 0);
 
   const payAmount =

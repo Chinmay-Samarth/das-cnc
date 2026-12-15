@@ -54,6 +54,7 @@ const NAV_SECTIONS = [
       { to: '/production/campaigns', label: 'Campaigns', icon: Layers },
       { to: '/production/today', label: 'My Today', icon: UserCheck, managerOnly: true },
       { to: '/production', label: 'Production', icon: Factory, end: true },
+      { to: '/production/shop-floor', label: 'Shop Floor', icon: Building2 },
       { to: '/production/work-centers', label: 'WC Board', icon: LayoutGrid },
       { to: '/production/outsource', label: 'Outsourcing', icon: Send },
       { to: '/production/dispatch', label: 'Ready for Dispatch', icon: PackageCheck },

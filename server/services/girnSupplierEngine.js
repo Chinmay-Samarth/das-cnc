@@ -29,17 +29,38 @@ async function loadSupplierNameIndex() {
   return supplierNameIndexCache.rows;
 }
 
+function normalizeGstinKey(gstin) {
+  return String(gstin || '')
+    .replace(/\s+/g, '')
+    .toUpperCase()
+    .replace(/I/g, '1')
+    .replace(/O/g, '0');
+}
+
 async function findSupplierByGstin(gstin) {
   if (!gstin) return null;
+  const cleaned = String(gstin).replace(/\s+/g, '').toUpperCase();
 
   const { data, error } = await supabase
     .from('suppliers')
-    .select('id')
-    .eq('GSTIN', gstin)
+    .select('id, GSTIN')
+    .eq('GSTIN', cleaned)
     .maybeSingle();
 
   if (error) throw error;
-  return data?.id ?? null;
+  if (data?.id) return data.id;
+
+  // OCR often swaps I↔1 / O↔0 — match normalized key against ledger
+  const want = normalizeGstinKey(cleaned);
+  if (want.length < 12) return null;
+  const { data: rows, error: listErr } = await supabase
+    .from('suppliers')
+    .select('id, GSTIN')
+    .not('GSTIN', 'is', null)
+    .limit(5000);
+  if (listErr) throw listErr;
+  const hit = (rows || []).find((row) => normalizeGstinKey(row.GSTIN) === want);
+  return hit?.id ?? null;
 }
 
 /**
@@ -369,9 +390,15 @@ function supplierPayloadFromInvoice(invoice) {
   };
 }
 
+function storeGstin(gstin) {
+  const cleaned = String(gstin || '').replace(/\s+/g, '').toUpperCase();
+  return cleaned || null;
+}
+
 module.exports = {
   ensureSupplier,
   findExistingSupplier,
+  findSupplierByGstin,
   findSupplierByName,
   compactSupplierKey,
   mergeDuplicateSuppliersByCompactName,
@@ -379,4 +406,6 @@ module.exports = {
   supplierPayloadFromInvoice,
   supplierPayloadFromOcrDoc,
   isOwnCompanyName,
+  normalizeGstinKey,
+  storeGstin,
 };

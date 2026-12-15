@@ -15,6 +15,8 @@ const initialFormData = {
   contact_number: '',
   email: '',
   customer_recommended: 'false',
+  tds: false,
+  tds_percent: '1',
   bank_name: '',
   account_number: '',
   account_type: '',
@@ -31,8 +33,11 @@ export default function AddSupplierPage() {
   const [error, setError] = useState(null);
 
   const handleChange = (event) => {
-    const { name, value } = event.target;
-    setFormData((current) => ({ ...current, [name]: value }));
+    const { name, value, type, checked } = event.target;
+    setFormData((current) => ({
+      ...current,
+      [name]: type === 'checkbox' ? checked : value,
+    }));
   };
 
   const handleSubmit = async (event) => {
@@ -43,7 +48,11 @@ export default function AddSupplierPage() {
     try {
       const payload = new FormData();
       Object.entries(formData).forEach(([key, value]) => {
-        payload.append(key, typeof value === 'string' ? value.trim() : value);
+        if (typeof value === 'boolean') {
+          payload.append(key, value ? 'true' : 'false');
+        } else {
+          payload.append(key, typeof value === 'string' ? value.trim() : value);
+        }
       });
       if (certificate) payload.append('photo', certificate);
       await api.post('/suppliers', payload);
@@ -113,6 +122,35 @@ export default function AddSupplierPage() {
               <option value="true">Customer recommended</option>
             </select>
           </label>
+          <label htmlFor="tds" className="master-field-checkbox" style={{ alignSelf: 'end' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <input
+                id="tds"
+                type="checkbox"
+                name="tds"
+                checked={Boolean(formData.tds)}
+                onChange={handleChange}
+                disabled={submitting}
+              />
+              TDS
+            </span>
+          </label>
+          {formData.tds ? (
+            <label htmlFor="tds_percent">
+              TDS %
+              <input
+                id="tds_percent"
+                type="number"
+                min="0"
+                step="0.01"
+                name="tds_percent"
+                value={formData.tds_percent}
+                onChange={handleChange}
+                disabled={submitting}
+                placeholder="1"
+              />
+            </label>
+          ) : null}
           <label htmlFor="official_address" className="form-span-2">
             Official address
             <input id="official_address" type="text" name="official_address" value={formData.official_address} onChange={handleChange} placeholder="Registered office address" disabled={submitting} />

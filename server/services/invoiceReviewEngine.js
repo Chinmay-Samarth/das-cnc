@@ -660,6 +660,7 @@ async function confirmReview(invoiceId, body, actorId) {
       unit: line.unit || '',
       unit_price: line.unit_price ?? null,
       total: line.total ?? null,
+      round_off: line.round_off ?? 0,
       taxable: line.taxable !== false,
       match_confidence: 'none',
     };

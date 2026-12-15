@@ -14,7 +14,8 @@ function clean(value) {
  */
 async function createSupplierFromInvoice(dataBody = {}) {
   const name = clean(dataBody.name);
-  const gstin = clean(dataBody.GSTIN || dataBody.gstin);
+  const { storeGstin } = require('./girnSupplierEngine');
+  const gstin = storeGstin(dataBody.GSTIN || dataBody.gstin);
   if (!name && !gstin) {
     throw new Error('Supplier name or GSTIN is required');
   }

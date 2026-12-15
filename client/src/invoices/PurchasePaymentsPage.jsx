@@ -9,6 +9,8 @@ import {
   openPurchasePaymentDialog,
   formatInr,
   invoiceDueAmount,
+  invoiceGrossDue,
+  invoiceTdsAmount,
 } from './purchasePaymentDialog';
 
 function todayYmd() {
@@ -163,6 +165,14 @@ export default function PurchasePaymentsPage() {
     [filtered, selected]
   );
 
+  const selectedGross = useMemo(
+    () => selectedInvoices.reduce((s, inv) => s + invoiceGrossDue(inv), 0),
+    [selectedInvoices]
+  );
+  const selectedTds = useMemo(
+    () => selectedInvoices.reduce((s, inv) => s + invoiceTdsAmount(inv), 0),
+    [selectedInvoices]
+  );
   const selectedTotal = useMemo(
     () => selectedInvoices.reduce((s, inv) => s + invoiceDueAmount(inv), 0),
     [selectedInvoices]
@@ -239,33 +249,35 @@ export default function PurchasePaymentsPage() {
   }
 
   return (
-    <main className="mes-shell payments-page">
-      <PageHeader
-        eyebrow="Accounts payable"
-        title="Purchase payments"
-        actions={
-          <>
-            <button
-              type="button"
-              className="mes-btn mes-btn-secondary"
-              onClick={load}
-              disabled={loading}
-            >
-              <RefreshCw size={15} />
-              Refresh
-            </button>
-            <button
-              type="button"
-              className="mes-btn mes-btn-primary"
-              disabled={busy || !selectedInvoices.length}
-              onClick={handlePay}
-            >
-              <Banknote size={15} />
-              Pay selected ({selectedInvoices.length})
-            </button>
-          </>
-        }
-      />
+    <main className="mes-shell payments-page purchase-payments-page">
+      <div className="payments-sticky-head">
+        <PageHeader
+          eyebrow="Accounts payable"
+          title="Purchase payments"
+          actions={
+            <>
+              <button
+                type="button"
+                className="mes-btn mes-btn-secondary"
+                onClick={load}
+                disabled={loading}
+              >
+                <RefreshCw size={15} />
+                Refresh
+              </button>
+              <button
+                type="button"
+                className="mes-btn mes-btn-primary"
+                disabled={busy || !selectedInvoices.length}
+                onClick={handlePay}
+              >
+                <Banknote size={15} />
+                Pay selected ({selectedInvoices.length})
+              </button>
+            </>
+          }
+        />
+      </div>
 
       <div className="payments-toolbar">
         <label className="payments-search">
@@ -280,7 +292,16 @@ export default function PurchasePaymentsPage() {
         </label>
         {selectedInvoices.length ? (
           <p className="payments-meta">
-            Selected · <strong>₹{formatInr(selectedTotal)}</strong>
+            {selectedTds > 0 ? (
+              <>
+                Selected · Gross ₹{formatInr(selectedGross)} · TDS −₹{formatInr(selectedTds)} ·{' '}
+                Pay <strong>₹{formatInr(selectedTotal)}</strong>
+              </>
+            ) : (
+              <>
+                Selected · <strong>₹{formatInr(selectedTotal)}</strong>
+              </>
+            )}
           </p>
         ) : null}
         {activeSupplierId && outstanding ? (
@@ -322,12 +343,26 @@ export default function PurchasePaymentsPage() {
             >
               <div className="payments-group-head">
                 <div>
-                  <h2>{group.supplier_name}</h2>
+                  <h2>
+                    {group.supplier_name}
+                    {group.invoices.some((inv) => inv.tds) ? (
+                      <StatusBadge status="pending">TDS</StatusBadge>
+                    ) : null}
+                  </h2>
                   <p>
-                    {group.invoices.length} due · ₹
+                    {group.invoices.length} due · Pay ₹
                     {formatInr(
                       group.invoices.reduce((s, inv) => s + invoiceDueAmount(inv), 0)
                     )}
+                    {group.invoices.some((inv) => invoiceTdsAmount(inv) > 0) ? (
+                      <>
+                        {' '}
+                        · TDS −₹
+                        {formatInr(
+                          group.invoices.reduce((s, inv) => s + invoiceTdsAmount(inv), 0)
+                        )}
+                      </>
+                    ) : null}
                   </p>
                 </div>
                 <button
@@ -347,7 +382,9 @@ export default function PurchasePaymentsPage() {
                       <th className="payments-check-col" aria-label="Select" />
                       <th>Invoice</th>
                       <th>Due</th>
-                      <th>Amount due</th>
+                      <th>Taxable</th>
+                      <th>TDS</th>
+                      <th>Pay</th>
                       <th className="payments-view-col" aria-label="View" />
                     </tr>
                   </thead>
@@ -357,9 +394,12 @@ export default function PurchasePaymentsPage() {
                       const isOverdue = isPaymentOverdue(inv);
                       const isHighlighted =
                         highlightId && String(inv.id) === String(highlightId);
+                      const isTds = Boolean(inv.tds);
+                      const tdsAmt = invoiceTdsAmount(inv);
                       const rowClass = [
                         isSelected ? 'is-selected' : '',
                         isOverdue ? 'is-overdue' : '',
+                        isTds ? 'is-tds' : '',
                         isHighlighted ? 'is-alert-highlight' : '',
                       ]
                         .filter(Boolean)
@@ -393,13 +433,28 @@ export default function PurchasePaymentsPage() {
                           <td>
                             <span className="payments-invoice">
                               <strong>{inv.invoice_number || '—'}</strong>
+                              {isTds ? <StatusBadge status="pending">TDS</StatusBadge> : null}
                               {Number(inv.po_advance_amount) > 0 ? (
                                 <StatusBadge status="completed">Advance</StatusBadge>
                               ) : null}
                             </span>
                           </td>
                           <td>{inv.due_date ? formatDisplayDate(inv.due_date) : '—'}</td>
-                          <td>₹{formatInr(invoiceDueAmount(inv))}</td>
+                          <td>
+                            {inv.base_amount != null && inv.base_amount !== ''
+                              ? `₹${formatInr(inv.base_amount)}`
+                              : '—'}
+                          </td>
+                          <td>
+                            {tdsAmt > 0
+                              ? `−₹${formatInr(tdsAmt)}${
+                                  inv.tds_percent != null ? ` (${inv.tds_percent}%)` : ''
+                                }`
+                              : '—'}
+                          </td>
+                          <td>
+                            <strong>₹{formatInr(invoiceDueAmount(inv))}</strong>
+                          </td>
                           <td className="payments-view-col">
                             <button
                               type="button"

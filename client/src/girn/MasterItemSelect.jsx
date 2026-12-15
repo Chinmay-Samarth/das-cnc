@@ -76,6 +76,8 @@ export default function MasterItemSelect({
   disabled = false,
   placeholder,
   filterParams,
+  /** When false, only return id/label — skip schema + record detail fetch. */
+  loadDetails = true,
 }) {
   const [busy, setBusy] = useState(false);
   const cfg = getCategoryConfig(category);
@@ -127,15 +129,34 @@ export default function MasterItemSelect({
       return;
     }
 
+    const option = raw?.raw || raw || {};
+    const base = {
+      master_record_id: nextId,
+      master_record_label: option.label || label || '',
+      raw_material_id: category === 'raw_material' ? nextId : null,
+      raw_material_label:
+        category === 'raw_material' ? option.label || label || '' : '',
+    };
+
+    if (!loadDetails) {
+      onChange({
+        ...base,
+        item_code: option.label || '',
+        rm_id: option.label || '',
+        rm_code: '',
+        grade: '',
+        unit: '',
+        inventory_number: '',
+        item_description: '',
+      });
+      return;
+    }
+
     try {
       setBusy(true);
-      const option = raw?.raw || raw || {};
       const { mapped } = await fetchMasterRecordDetails(masterSlug, nextId, category);
       onChange({
-        master_record_id: nextId,
-        master_record_label: option.label || label || '',
-        raw_material_id: category === 'raw_material' ? nextId : null,
-        raw_material_label: category === 'raw_material' ? option.label || label || '' : '',
+        ...base,
         ...mapped,
       });
     } catch (err) {
@@ -162,6 +183,8 @@ export default function MasterItemSelect({
       loading={busy}
       emptyMessage="No matching master records. Create the item in masters first."
       portal
+      clearable
+      searchable
     />
   );
 }
