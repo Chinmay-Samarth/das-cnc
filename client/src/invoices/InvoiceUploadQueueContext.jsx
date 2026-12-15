@@ -11,8 +11,8 @@ import api from '../api/client';
 
 const InvoiceUploadQueueContext = createContext(null);
 
-const POLL_INTERVAL_MS = 3000;
-const MAX_POLLS = 120; // ~6 minutes — custom OCR can take 60–90s+ (cold start longer)
+const POLL_INTERVAL_MS = 4500;
+const MAX_POLLS = 100; // ~7.5 minutes — custom OCR can take 60–90s+ (cold start longer)
 const RECENT_ADDED_STORAGE_KEY = 'das-cnc-recent-added-invoices';
 const RECENT_ADDED_TTL_MS = 5 * 60 * 1000;
 
@@ -174,9 +174,10 @@ export function InvoiceUploadQueueProvider({ children }) {
 
   const pollUntilReady = useCallback(
     async (jobId, invoiceId) => {
+      let delay = POLL_INTERVAL_MS;
       for (let i = 0; i < MAX_POLLS; i++) {
         await new Promise((resolve) => {
-          const timer = setTimeout(resolve, POLL_INTERVAL_MS);
+          const timer = setTimeout(resolve, delay);
           pollTimersRef.current.set(jobId, timer);
         });
         pollTimersRef.current.delete(jobId);
@@ -184,30 +185,40 @@ export function InvoiceUploadQueueProvider({ children }) {
         // Job may have been dismissed
         if (!jobsRef.current.some((j) => j.id === jobId)) return null;
 
-        const { data } = await api.get(`/invoices/${invoiceId}`);
-        const invoice = data.invoice;
-        const nextStatus = invoice?.status ?? 'extracting';
+        try {
+          const { data } = await api.get(`/invoices/${invoiceId}`);
+          const invoice = data.invoice;
+          const nextStatus = invoice?.status ?? 'extracting';
+          delay = POLL_INTERVAL_MS;
 
-        if (nextStatus === 'extracting' || nextStatus === 'saving') {
-          patchJob(jobId, {
-            status: nextStatus,
-            pct: INVOICE_UPLOAD_STAGES[nextStatus]?.pct ?? 55,
-            label: INVOICE_UPLOAD_STAGES[nextStatus]?.label ?? 'Processing…',
-          });
-          continue;
+          if (nextStatus === 'extracting' || nextStatus === 'saving') {
+            patchJob(jobId, {
+              status: nextStatus,
+              pct: INVOICE_UPLOAD_STAGES[nextStatus]?.pct ?? 55,
+              label: INVOICE_UPLOAD_STAGES[nextStatus]?.label ?? 'Processing…',
+            });
+            continue;
+          }
+
+          const needsReview =
+            data.needs_review ||
+            nextStatus === 'needs_review' ||
+            invoice?.review_status === 'needs_review';
+
+          return {
+            invoice: { ...invoice, needs_review: needsReview },
+            needs_review: needsReview,
+            ocr_confidence_level: data.ocr_confidence_level,
+            warning_count: data.warning_count,
+          };
+        } catch (err) {
+          // Rate limits / blips: back off quietly and keep waiting
+          if (err.response?.status === 429 || !err.response) {
+            delay = Math.min(delay * 1.6, 20000);
+            continue;
+          }
+          throw err;
         }
-
-        const needsReview =
-          data.needs_review ||
-          nextStatus === 'needs_review' ||
-          invoice?.review_status === 'needs_review';
-
-        return {
-          invoice: { ...invoice, needs_review: needsReview },
-          needs_review: needsReview,
-          ocr_confidence_level: data.ocr_confidence_level,
-          warning_count: data.warning_count,
-        };
       }
 
       throw new Error('Processing timeout. Check back shortly.');

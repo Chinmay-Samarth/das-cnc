@@ -1,5 +1,5 @@
 /**
- * Shared date formatting for display (dd-mm-yyyy) and API/inputs (YYYY-MM-DD).
+ * Shared date formatting for display (dd/mm/yyyy) and API/inputs (YYYY-MM-DD).
  */
 
 function parseDateParts(value) {
@@ -45,7 +45,7 @@ function parseDateParts(value) {
     };
   }
 
-  // Already dd-mm-yyyy or dd/mm/yyyy
+  // Already dd/mm/yyyy or dd-mm-yyyy
   const dmy = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(str);
   if (dmy) {
     return {
@@ -74,18 +74,18 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-/** Display date as dd-mm-yyyy */
+/** Display date as dd/mm/yyyy */
 export function formatDisplayDate(value, fallback = '—') {
   const parts = parseDateParts(value);
   if (!parts) return fallback;
-  return `${pad2(parts.day)}-${pad2(parts.month)}-${parts.year}`;
+  return `${pad2(parts.day)}/${pad2(parts.month)}/${parts.year}`;
 }
 
-/** Display datetime as dd-mm-yyyy, HH:mm */
+/** Display datetime as dd/mm/yyyy, HH:mm */
 export function formatDisplayDateTime(value, fallback = '—') {
   const parts = parseDateParts(value);
   if (!parts) return fallback;
-  const date = `${pad2(parts.day)}-${pad2(parts.month)}-${parts.year}`;
+  const date = `${pad2(parts.day)}/${pad2(parts.month)}/${parts.year}`;
   if (!parts.hasTime) return date;
   return `${date}, ${pad2(parts.hours)}:${pad2(parts.minutes)}`;
 }
@@ -98,7 +98,7 @@ export function toISODateString(value = new Date()) {
 }
 
 /**
- * Parse a single date token (dd-mm-yyyy or YYYY-MM-DD) to API ISO date.
+ * Parse a single date token (dd/mm/yyyy, dd-mm-yyyy or YYYY-MM-DD) to API ISO date.
  * Returns '' if invalid.
  */
 export function parseToISODate(value) {
@@ -118,7 +118,7 @@ export function parseToISODate(value) {
 
 /**
  * Parse a multi-date paste blob (newlines / commas / spaces) into unique ISO dates.
- * Accepts dd-mm-yyyy and YYYY-MM-DD.
+ * Accepts dd/mm/yyyy, dd-mm-yyyy and YYYY-MM-DD.
  */
 export function parseDateListToISO(text) {
   const tokens = String(text || '')

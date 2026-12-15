@@ -382,9 +382,18 @@ router.post('/:id/confirm-review', verifyEmployeeAuth, async (req, res) => {
       return res.status(403).json({ error: 'Only admins can edit saved invoices' });
     }
 
-    const invoice = await confirmReview(req.params.id, req.body || {}, actorId(req));
-    // Always build a GIRN draft — confirmed purchase invoices are due for
-    // Register & review next (Tally purchase sync runs on GIRN register).
+    const invoice = await confirmReview(req.params.id, req.body || {}, actorId(req), {
+      existing,
+    });
+    // GIRN draft classification is expensive and unused by OCR/bulk confirm UIs.
+    // Only build when explicitly requested (e.g. older GIRN clients).
+    const wantGirn =
+      req.query?.include_girn === '1' ||
+      req.body?.include_girn === true ||
+      req.body?.context === 'girn';
+    if (!wantGirn) {
+      return res.json({ invoice });
+    }
     const draft_girn = await buildDraftGirnFromInvoice(invoice, actorId(req));
     return res.json({ invoice, draft_girn });
   } catch (err) {

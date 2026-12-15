@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import api from '../api/client';
 import FormSearchSelect from '../components/shared/FormSearchSelect';
 
@@ -12,9 +12,17 @@ export default function SupplierSelect({
   const [options, setOptions] = useState([]);
   const [search, setSearch] = useState(label || '');
   const [loading, setLoading] = useState(false);
+  // After the user hits X, never reseed search from a stale label prop.
+  const clearedRef = useRef(false);
 
   useEffect(() => {
-    if (!value && label && !search) {
+    if (clearedRef.current) {
+      if (!label && !value) clearedRef.current = false;
+      return;
+    }
+    // Sync the search text only when a real selection exists (or changes).
+    // Do not push label back in when value is empty — that rewrote the name after clear.
+    if (value && label && search !== label) {
       setSearch(label);
     }
   }, [label, value, search]);
@@ -58,6 +66,7 @@ export default function SupplierSelect({
       onChange={(next) => {
         const cleared = next == null || next === '';
         if (cleared) {
+          clearedRef.current = true;
           setSearch('');
           onChange({
             id: '',
@@ -66,6 +75,7 @@ export default function SupplierSelect({
           });
           return;
         }
+        clearedRef.current = false;
         const match = options.find((o) => String(o.value) === String(next));
         onChange({
           id: next,
@@ -78,7 +88,10 @@ export default function SupplierSelect({
       disabled={disabled}
       searchable
       search={search}
-      onSearchChange={setSearch}
+      onSearchChange={(next) => {
+        if (next) clearedRef.current = false;
+        setSearch(next);
+      }}
       loading={loading}
       emptyMessage="No suppliers found"
       className="form-search-select"

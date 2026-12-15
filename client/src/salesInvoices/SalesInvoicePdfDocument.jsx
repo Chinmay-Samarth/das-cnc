@@ -630,10 +630,10 @@ export function SalesInvoicePdfDocument({ invoice }) {
   const igst = Number(invoice?.igst_amount) || 0;
   const taxAmount = cgst + sgst + igst;
   const preRound = taxable + freight + cgst + sgst + igst;
+  // Always floor to a whole rupee so Round Off is a deduction (never plus).
   const storedTotal = Number(invoice?.total_amount);
-  const grand = Number.isFinite(storedTotal)
-    ? Math.round(storedTotal)
-    : Math.round(preRound);
+  const grandSource = Number.isFinite(storedTotal) ? storedTotal : preRound;
+  const grand = Math.floor(grandSource + 1e-9);
   const roundOff = Math.round((grand - preRound) * 100) / 100;
   const displayLines = lines.length ? lines : [{ empty: true }];
   const isIgst = invoice?.tax_type === 'IGST';
@@ -856,9 +856,9 @@ export function SalesInvoicePdfDocument({ invoice }) {
               <CalcRow
                 label="Round Off %"
                 value={
-                  roundOff < 0
-                    ? `-${money(Math.abs(roundOff))}`
-                    : money(roundOff)
+                  Math.abs(roundOff) < 0.005
+                    ? money(0)
+                    : `-${money(Math.abs(roundOff))}`
                 }
               />
               <View style={styles.grandRow}>

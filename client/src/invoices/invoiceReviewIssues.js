@@ -296,7 +296,7 @@ export function buildInvoiceReviewIssues({
       title: 'Grand total does not balance',
       message: `Taxable${
         untaxedLinesTotal > 0.05 ? ' + no tax' : ''
-      } + tax + round off = ₹${formatMoney(expectedGrandTotal)}, but grand total is ₹${formatMoney(
+      } + tax − round off = ₹${formatMoney(expectedGrandTotal)}, but grand total is ₹${formatMoney(
         header?.total_amount
       )}.`,
     });

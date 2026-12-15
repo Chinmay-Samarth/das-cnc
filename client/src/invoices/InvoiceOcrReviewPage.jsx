@@ -80,7 +80,7 @@ function sumTaxAmount(taxRows) {
   return round2(taxRows.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
 }
 
-/** Grand total is taxable base + untaxed lines + tax + round off. */
+/** Grand total is taxable + untaxed + tax − |round off| (round off is always deducted). */
 function computeHeaderTotal(baseAmount, taxAmount, roundOff, untaxedAmount = 0) {
   const base = Number(baseAmount);
   const tax = Number(taxAmount);
@@ -90,8 +90,8 @@ function computeHeaderTotal(baseAmount, taxAmount, roundOff, untaxedAmount = 0) 
   return round2(
     base +
       (Number.isFinite(untaxed) ? untaxed : 0) +
-      tax +
-      (Number.isFinite(round) ? round : 0)
+      tax -
+      (Number.isFinite(round) ? Math.abs(round) : 0)
   );
 }
 
@@ -209,19 +209,24 @@ function applyReviewPayload(data, setters) {
       round_off: inv.round_off ?? '',
     },
   });
-  const scannedTotal = inv.total_amount;
-  const keepScannedTotal = scannedTotal != null && scannedTotal !== '';
+  // Prefer repaired grand total (base + untaxed + tax − |round_off|) when parts are known.
   const derivedTotal = computeHeaderTotal(
     repaired.header.base_amount,
     sumTaxAmount(repaired.taxes),
     repaired.header.round_off,
     sumUntaxedLineTotal(repaired.lines)
   );
+  const repairedTotal = repaired.header.total_amount;
   setLines(repaired.lines);
   setTaxes(repaired.taxes);
   setHeader({
     ...repaired.header,
-    total_amount: keepScannedTotal ? scannedTotal : derivedTotal !== '' ? derivedTotal : '',
+    total_amount:
+      repairedTotal != null && repairedTotal !== ''
+        ? repairedTotal
+        : derivedTotal !== ''
+          ? derivedTotal
+          : inv.total_amount ?? '',
   });
 }
 
@@ -315,6 +320,10 @@ export default function InvoiceOcrReviewPage() {
 
       applyReviewPayload(data, reviewSetters);
     } catch (err) {
+      // Rate-limit / transient blips while polling — stay quiet, next tick retries.
+      if (err.response?.status === 429 || err.code === 'ERR_CANCELED') {
+        return;
+      }
       setError(err.response?.data?.error || 'Unable to load invoice review.');
     } finally {
       setLoading(false);
@@ -438,10 +447,30 @@ export default function InvoiceOcrReviewPage() {
   // Poll while OCR is still running (covers refresh / deep-link without queue job)
   useEffect(() => {
     if (!processing) return undefined;
-    const timer = setInterval(() => {
-      load();
-    }, 2500);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer = null;
+    let delay = 4000;
+
+    const schedule = (ms) => {
+      if (cancelled) return;
+      timer = setTimeout(tick, ms);
+    };
+
+    const tick = async () => {
+      try {
+        await load();
+        delay = 4000;
+      } catch {
+        delay = Math.min(delay * 1.5, 20000);
+      }
+      schedule(delay);
+    };
+
+    schedule(delay);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [processing, load]);
 
   // When queue job finishes while user is on this page
@@ -785,6 +814,9 @@ export default function InvoiceOcrReviewPage() {
       }
       // Keep grand total in sync when parts change; allow manual grand total edits.
       if (field === 'round_off') {
+        // Round off is always deducted — keep stored value as a positive magnitude.
+        const n = Number(value);
+        if (Number.isFinite(n) && n < 0) next.round_off = Math.abs(n);
         return syncHeaderTotal(next);
       }
       return next;
@@ -853,29 +885,6 @@ export default function InvoiceOcrReviewPage() {
 
   async function handleConfirm() {
     const blockers = getSaveBlockers();
-    const invoiceNumber = String(header.invoice_number || '').trim();
-
-    if (supplierId && invoiceNumber) {
-      try {
-        const { data } = await api.get('/invoices/check-duplicate', {
-          params: {
-            supplier_id: supplierId,
-            invoice_number: invoiceNumber,
-            exclude_id: id,
-          },
-        });
-        if (data?.duplicate) {
-          blockers.push(
-            data.error ||
-              `Invoice number "${invoiceNumber}" already exists for this supplier.`
-          );
-        }
-      } catch (err) {
-        blockers.push(
-          err.response?.data?.error || 'Unable to verify invoice number uniqueness.'
-        );
-      }
-    }
 
     if (blockers.length) {
       await appAlert({
@@ -903,7 +912,9 @@ export default function InvoiceOcrReviewPage() {
         (sum, t) => sum + (Number.isFinite(t.amount) ? t.amount : 0),
         0
       );
-      const roundOff = header.round_off === '' || header.round_off == null ? 0 : Number(header.round_off);
+      const rawRound =
+        header.round_off === '' || header.round_off == null ? 0 : Number(header.round_off);
+      const roundOff = Number.isFinite(rawRound) ? Math.abs(rawRound) : 0;
       const baseAmount = header.base_amount === '' || header.base_amount == null ? null : Number(header.base_amount);
       const reconciledTotal =
         baseAmount != null && Number.isFinite(baseAmount)
@@ -1234,7 +1245,11 @@ export default function InvoiceOcrReviewPage() {
             />
             <MetricCard
               label="Round off"
-              value={`₹${formatMoney(header.round_off)}`}
+              value={
+                Number(header.round_off)
+                  ? `−₹${formatMoney(Math.abs(Number(header.round_off)))}`
+                  : `₹${formatMoney(0)}`
+              }
               tone={!totalsBalanced ? 'danger' : 'amber'}
             />
             <MetricCard
@@ -1401,7 +1416,7 @@ export default function InvoiceOcrReviewPage() {
             {!totalsBalanced ? (
               <p className="invoice-field-hint is-error" style={{ marginBottom: 10 }}>
                 Expected ₹{formatMoney(expectedGrandTotal)} (taxable
-                {untaxedLinesTotal > 0.05 ? ' + no tax' : ''} + tax + round off) vs grand ₹
+                {untaxedLinesTotal > 0.05 ? ' + no tax' : ''} + tax − round off) vs grand ₹
                 {formatMoney(header.total_amount)}.
               </p>
             ) : null}

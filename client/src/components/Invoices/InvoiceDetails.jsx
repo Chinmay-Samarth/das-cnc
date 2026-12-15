@@ -87,17 +87,17 @@ function untaxedLineTotal(invoice) {
   ) / 100;
 }
 
-/** Prefer taxable + no-tax lines + tax + round_off when stored total is out of sync. */
+/** Prefer taxable + no-tax lines + tax − |round_off| when stored total is out of sync. */
 function reconcileGrandTotal(invoice, taxFallback = 0) {
   const base = Number(invoice?.base_amount);
   const taxRaw = invoice?.tax_amount != null ? Number(invoice.tax_amount) : Number(taxFallback);
-  const roundOff = Number(invoice?.round_off) || 0;
+  const roundOff = Math.abs(Number(invoice?.round_off) || 0);
   const untaxed = untaxedLineTotal(invoice);
   const stored = Number(invoice?.total_amount);
   if (!Number.isFinite(base) || !Number.isFinite(taxRaw)) {
     return Number.isFinite(stored) ? stored : 0;
   }
-  const computed = Math.round((base + untaxed + taxRaw + roundOff) * 100) / 100;
+  const computed = Math.round((base + untaxed + taxRaw - roundOff) * 100) / 100;
   if (!Number.isFinite(stored) || Math.abs(stored - computed) >= 0.005) return computed;
   return stored;
 }
@@ -861,8 +861,7 @@ export default function InvoiceDetails() {
                 <div style={styles.summaryLine}>
                   <span style={styles.summaryLabel}>Round Off</span>
                   <span style={styles.summaryValue}>
-                    {roundOffDisplay > 0 ? '+' : ''}
-                    ₹{fmtMoney(roundOffDisplay)}
+                    −₹{fmtMoney(Math.abs(roundOffDisplay))}
                   </span>
                 </div>
               )}

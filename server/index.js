@@ -61,12 +61,15 @@ app.use(
 
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 300,
+  max: 450,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: rateLimitKey,
-  // A list page can load one stored image per row; file reads are already login-gated
-  skip: (req) => req.path.startsWith('/media/file/'),
+  // A list page can load one stored image per row; file reads are already login-gated.
+  // Lightweight OCR status polls should not burn the shared budget.
+  skip: (req) =>
+    req.path.startsWith('/media/file/') ||
+    req.path === '/invoices/retry-ocr/needs-review/status',
   message: { error: 'Too many requests. Slow down and try again.' },
 });
 app.use('/api', apiLimiter);

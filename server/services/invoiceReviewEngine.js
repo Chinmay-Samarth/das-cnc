@@ -226,9 +226,9 @@ function inferUntaxedLines(lines, taxes) {
 }
 
 /**
- * Keep taxable base + untaxed lines + tax + round_off = total so OCR misreads
+ * Keep taxable + untaxed + tax − |round_off| = total so OCR misreads
  * cannot leave a ₹1 gap on the purchase invoice.
- * Grand total always follows the parts; set round_off explicitly for ±₹1 bills.
+ * Round off is always deducted (never added).
  */
 function reconcileInvoiceTotals({
   baseAmount,
@@ -246,18 +246,19 @@ function reconcileInvoiceTotals({
     return {
       base_amount: baseAmount,
       tax_amount: taxAmount,
-      round_off: round ?? 0,
+      round_off: round != null ? round2(Math.abs(round)) : 0,
       total_amount: totalAmount,
     };
   }
 
   if (round == null) round = 0;
+  round = Math.abs(round);
 
   return {
     base_amount: round2(base),
     tax_amount: round2(tax),
     round_off: round2(round),
-    total_amount: round2(base + Math.max(0, untaxed) + tax + round),
+    total_amount: round2(base + Math.max(0, untaxed) + tax - round),
   };
 }
 
@@ -543,8 +544,8 @@ async function createSupplierForInvoice(invoiceId, body = {}) {
   };
 }
 
-async function confirmReview(invoiceId, body, actorId) {
-  const invoice = await getInvoice(invoiceId);
+async function confirmReview(invoiceId, body, actorId, options = {}) {
+  const invoice = options.existing || (await getInvoice(invoiceId));
   if (!invoice) {
     const err = new Error('Invoice not found');
     err.status = 404;
@@ -774,9 +775,6 @@ async function confirmReview(invoiceId, body, actorId) {
   const { error } = await supabase.from('invoices').update(updatePayload).eq('id', invoiceId);
   if (error) throw error;
 
-  // New / unset suppliers: learn default due days from this invoice.
-  await learnSupplierCreditPeriod(supplierId, creditPeriodDays);
-
   // Drop abandoned OCR drafts of the same supplier invoice so Purchase Invoices
   // does not keep showing a stale "Needs review" row after confirm.
   await supersedeAbandonedReviewDrafts({
@@ -785,30 +783,46 @@ async function confirmReview(invoiceId, body, actorId) {
     now,
   });
 
-  await upsertAliases(supplierId, normalizedLines, actorId);
+  // Return as soon as the invoice is registered. Side effects below must not
+  // block the confirm response (aliases, OCR memory, RM rates, credit learn).
+  const confirmed = {
+    ...invoice,
+    ...updatePayload,
+    id: invoiceId,
+    supplier_id: supplierId,
+    suppliers: invoice.suppliers || null,
+  };
 
-  // Learn stable OCR identity (GSTIN/bank/name/tax shape) for repeat suppliers.
-  try {
-    const { learnFromConfirmedInvoice } = require('./supplierOcrMemoryEngine');
-    await learnFromConfirmedInvoice(
-      { ...invoice, supplier_id: supplierId, tax_items: taxItems },
-      { ...body, supplier_id: supplierId, tax_items: taxItems, lines: normalizedLines }
-    );
-  } catch (memErr) {
-    console.error('Supplier OCR memory learn failed:', memErr.message || memErr);
-  }
-
-  const confirmed = await getInvoice(invoiceId);
-
-  try {
-    const { applyInvoiceLineRates } = require('./rmCommercialRateEngine');
-    await applyInvoiceLineRates({
-      invoice: confirmed,
-      lines: confirmed?.line_items || normalizedLines,
-    });
-  } catch (rateErr) {
-    console.error('RM commercial rate sync failed:', rateErr.message || rateErr);
-  }
+  void (async () => {
+    try {
+      await learnSupplierCreditPeriod(supplierId, creditPeriodDays);
+    } catch (err) {
+      console.error('Supplier credit period learn failed:', err.message || err);
+    }
+    try {
+      await upsertAliases(supplierId, normalizedLines, actorId);
+    } catch (err) {
+      console.error('Invoice alias upsert failed:', err.message || err);
+    }
+    try {
+      const { learnFromConfirmedInvoice } = require('./supplierOcrMemoryEngine');
+      await learnFromConfirmedInvoice(
+        { ...invoice, supplier_id: supplierId, tax_items: taxItems },
+        { ...body, supplier_id: supplierId, tax_items: taxItems, lines: normalizedLines }
+      );
+    } catch (memErr) {
+      console.error('Supplier OCR memory learn failed:', memErr.message || memErr);
+    }
+    try {
+      const { applyInvoiceLineRates } = require('./rmCommercialRateEngine');
+      await applyInvoiceLineRates({
+        invoice: confirmed,
+        lines: confirmed?.line_items || normalizedLines,
+      });
+    } catch (rateErr) {
+      console.error('RM commercial rate sync failed:', rateErr.message || rateErr);
+    }
+  })();
 
   if (wasDraft) {
     const supplierName =

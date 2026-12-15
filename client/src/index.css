@@ -95,7 +95,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: #f3f3fe ;
+  background: #f1f5f9;
 }
 
 button:disabled {
@@ -150,7 +150,7 @@ svg.lucide {
 }
 
 .neutral-button:hover:not(:disabled) {
-  background: #f3f3fe;
+  background: #f1f5f9;
 }
 
 .neutral-button.neutral-button--danger {
@@ -282,7 +282,7 @@ input[type='date'].date-bar:focus-visible::-webkit-calendar-picker-indicator {
 }
 
 .date-pickers:hover:not(:disabled) {
-  background: #f3f3fe;
+  background: #f1f5f9;
 }
 
 .datebar{
@@ -857,7 +857,7 @@ a { color: inherit; text-decoration: none; }
   --bg-surface: #ffffff;
   --bg-raised: #eef3fb;
   --bg-overlay: #f8fafd;
-  --bg-hover: #e9effa;
+  --bg-hover: #f1f5f9;
   --border-default: #d6dfef;
   --text-primary: #0f172a;
   --text-secondary: #475569;
@@ -1421,9 +1421,9 @@ button:hover:not(:disabled) {
 }
 
 .absentees-view-all:hover {
-  border: #1b54cf 1px solid;
-  box-shadow: #3152a3 1px 1px;
-  background: #f3f3fe !important;
+  border: #94a3b8 1px solid;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  background: #f1f5f9 !important;
 }
 
 .absentees-grid {
@@ -1746,7 +1746,7 @@ button:hover:not(:disabled) {
 }
 
 .app-table tbody tr.is-today:hover {
-  background: #dbeafe;
+  background: #e2e8f0;
 }
 
 @keyframes alert-highlight-pulse {
@@ -1788,7 +1788,7 @@ button:hover:not(:disabled) {
 }
 
 .app-table tbody tr.is-punch-highlight:hover {
-  background: #dbeafe !important;
+  background: #e2e8f0 !important;
 }
 
 .prod-date-cell {
@@ -2118,7 +2118,7 @@ button:hover:not(:disabled) {
 }
 
 .girn-inspect-header:hover{
-  background-color: #f3f3fe !important;
+  background-color: #f1f5f9 !important;
 }
 
 .girn-inspect-panel.is-open .girn-inspect-header {
@@ -3066,7 +3066,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .employees-table tr:hover td {
-  background: #f8fbff;
+  background: #f8fafc;
 }
 
 .employee-details-attendance{
@@ -3777,9 +3777,9 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .notif-row.is-unread:hover:not(:disabled) {
-  background: #eff4ff;
-  border-color: #bfd0f2;
-  box-shadow: 0 4px 14px rgba(29, 78, 216, 0.14);
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
 }
 
 .notif-row.is-due:hover:not(:disabled) {
@@ -4056,7 +4056,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 
 .global-search-result:hover,
 .global-search-result.is-active {
-  background: #f3f3fe !important;
+  background: #f1f5f9 !important;
 }
 
 .global-search-result-type {
@@ -4097,7 +4097,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .form-search-select-trigger:hover {
-  background-color: #f3f3fe !important;
+  background-color: #f1f5f9 !important;
 }
 
 .form-search-select-trigger {
@@ -4192,7 +4192,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 
 .form-search-select .global-search-result:hover,
 .form-search-select .global-search-result.is-active {
-  background: #f3f3fe;
+  background: #f1f5f9;
 }
 
 .app-sidebar {
@@ -4440,8 +4440,8 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .sidebar-add-master:hover {
-  background: #eff6ff;
-  border-color: #60a5fa;
+  background: #f1f5f9;
+  border-color: #cbd5e1;
 }
 
 .sidebar-add-master.is-active {
@@ -5260,7 +5260,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .mp-column-option:hover {
-  background: #f4f4fb;
+  background: #f1f5f9;
 }
 
 .mp-column-option.is-on {
@@ -6356,8 +6356,8 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .master-field-add-option:hover {
-  background: #eff6ff;
-  color: #1e3a8a;
+  background: #f1f5f9;
+  color: #0f172a;
 }
 
 .master-field-extra,
@@ -7054,8 +7054,8 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .bom-history-item:hover {
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  background: #f1f5f9;
+  border-color: #cbd5e1;
 }
 
 @media (max-width: 900px) {
@@ -8362,8 +8362,8 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .bpo-upload-btn:hover {
-  border-color: #1d4ed8;
-  background: #eff6ff;
+  border-color: #94a3b8;
+  background: #f1f5f9;
 }
 
 .bpo-csv-hint {
@@ -8389,7 +8389,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .bpo-day-card:hover{
-  background: #f3f3fe !important;
+  background: #f1f5f9 !important;
 }
 
 .bpo-day-card.is-on {
@@ -8612,7 +8612,11 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   font-weight: 500;
 }
 
-.bpo-picker-menu button:hover,
+.bpo-picker-menu button:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
 .bpo-picker-menu button.is-selected {
   background: #eff6ff;
   color: #1d4ed8;
@@ -9514,7 +9518,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .payments-table tbody tr.is-selected:hover {
-  background: #dbeafe;
+  background: #e2e8f0;
 }
 
 .payments-table tbody tr.is-tds {
@@ -10080,7 +10084,7 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .mes-list-item:hover {
-  background: #f3f3fe !important;
+  background: #f8fafc !important;
 }
 
 .mes-list-item.is-selected {
@@ -12313,8 +12317,8 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .pc-card-link:hover {
-  color: var(--blue-text, #1d4ed8);
-  background-color: #f3f3fe !important;
+  color: #0f172a;
+  background-color: #f1f5f9 !important;
   border: 1px solid #dfe3e8;
   border-radius: 7px;
 }
@@ -14954,8 +14958,10 @@ select.invoice-field-suspect {
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
 }
 
-.invoice-quick-row.is-just-ready {
+.invoice-quick-row.is-ready:not(.is-error):not(.needs-attention):not(.is-confirmed),
+.invoice-quick-row.is-just-ready:not(.is-error):not(.needs-attention):not(.is-confirmed) {
   border-color: #86efac;
+  border-left-color: #16a34a;
   background: #f0fdf4;
 }
 
@@ -14965,8 +14971,9 @@ select.invoice-field-suspect {
 }
 
 .invoice-quick-row.needs-attention:not(.is-confirmed):not(.is-error) {
-  border-color: #fecaca;
-  background: #fffafa;
+  border-color: #fcd34d;
+  border-left-color: #f59e0b;
+  background: #fffbeb;
 }
 
 .invoice-quick-row.is-error {
@@ -15109,9 +15116,9 @@ select.invoice-field-suspect {
 }
 
 .invoice-quick-review-btn:hover:not(:disabled) {
-  background: #bfdbfe !important;
-  color: #1e40af !important;
-  border-color: #93c5fd !important;
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
 }
 
 .invoice-quick-row-open {
@@ -15396,9 +15403,9 @@ select.invoice-field-suspect {
 
 .mes-metric-btn-spark:hover,
 .mes-metric-btn-spark:focus-visible {
-  border-color: var(--brand-400);
+  border-color: #cbd5e1;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
-  background: #f3f3fe;
+  background: #f1f5f9;
 }
 
 .mes-metric-btn-spark .mes-metric {
@@ -15429,7 +15436,7 @@ select.invoice-field-suspect {
 .mes-metric-btn-spark:focus-visible .mes-kpi-spark.is-empty,
 .mes-kpi-spark:hover,
 .mes-kpi-spark.is-empty:hover {
-  background: #f3f3fe !important;
+  background: #f1f5f9 !important;
 }
 
 .mes-kpi-spark.is-empty {
@@ -15467,16 +15474,16 @@ select.invoice-field-suspect {
 
 .mes-metric-btn:hover .mes-metric,
 .mes-metric-btn:focus-visible .mes-metric {
-  border-color: var(--brand-400);
+  border-color: #cbd5e1;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
-  background-color: #f3f3fe !important;
+  background-color: #f1f5f9 !important;
 }
 
 .mes-metric-btn-spark:hover .mes-metric,
 .mes-metric-btn-spark:focus-visible .mes-metric {
   border-color: transparent;
   box-shadow: none;
-  background-color: #f3f3fe !important;
+  background-color: #f1f5f9 !important;
 }
 
 .mes-dashboard-kpis .mes-metric {
@@ -15979,8 +15986,8 @@ select.invoice-field-suspect {
 }
 
 .mes-dash-alert:hover{
-  border-color: var(--brand-400);
-  background: #f3f3fe !important;
+  border-color: #cbd5e1;
+  background: #f1f5f9 !important;
 }
 
 
@@ -16091,8 +16098,8 @@ select.invoice-field-suspect {
 }
 
 .mes-activity-row.is-unread:hover:not(:disabled) {
-  background: #eff4ff;
-  box-shadow: inset 0 0 0 1px #bfd0f2, 0 4px 14px rgba(29, 78, 216, 0.14);
+  background: #f1f5f9;
+  box-shadow: inset 0 0 0 1px #cbd5e1, 0 4px 14px rgba(15, 23, 42, 0.08);
 }
 
 .mes-activity-row.is-opened {
@@ -16105,7 +16112,7 @@ select.invoice-field-suspect {
 }
 
 .mes-activity-row.is-selected:hover:not(:disabled) {
-  background: #dbeafe;
+  background: #e2e8f0;
 }
 
 .mes-activity-row.is-new {
@@ -16839,8 +16846,8 @@ select.invoice-field-suspect {
 }
 
 .night-add-option:hover:not(:disabled) {
-  border-color: rgba(29, 78, 216, 0.35);
-  background: #eff6ff;
+  border-color: #94a3b8;
+  background: #f1f5f9;
 }
 
 .night-add-option:disabled {

@@ -57,13 +57,13 @@ function untaxedLineTotal(invoice) {
 function invoiceDisplayTotal(invoice) {
   const base = Number(invoice?.base_amount);
   const tax = Number(invoice?.tax_amount);
-  const roundOff = Number(invoice?.round_off) || 0;
+  const roundOff = Math.abs(Number(invoice?.round_off) || 0);
   const untaxed = untaxedLineTotal(invoice);
   const stored = Number(invoice?.total_amount);
   if (!Number.isFinite(base) || !Number.isFinite(tax)) {
     return Number.isFinite(stored) ? stored : 0;
   }
-  const computed = Math.round((base + untaxed + tax + roundOff) * 100) / 100;
+  const computed = Math.round((base + untaxed + tax - roundOff) * 100) / 100;
   if (!Number.isFinite(stored) || Math.abs(stored - computed) >= 0.005) return computed;
   return stored;
 }

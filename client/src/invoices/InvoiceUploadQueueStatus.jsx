@@ -182,15 +182,31 @@ export default function InvoiceUploadQueueStatus() {
     try {
       const { data } = await api.get('/invoices/retry-ocr/needs-review/status');
       setBulkProgress(data || null);
+      return data || null;
     } catch {
       // Status endpoint may be unavailable on older servers — ignore.
+      return null;
     }
   }, []);
 
+  // Poll bulk OCR status sparsely; speed up only while a run is active.
   useEffect(() => {
-    refreshBulkProgress();
-    const timer = setInterval(refreshBulkProgress, 4000);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer = null;
+    let delay = 20000;
+
+    const tick = async () => {
+      const data = await refreshBulkProgress();
+      if (cancelled) return;
+      delay = data?.running ? 6000 : 20000;
+      timer = setTimeout(tick, delay);
+    };
+
+    tick();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [refreshBulkProgress]);
 
   const restartBulkOcr = useCallback(async () => {

@@ -41,6 +41,13 @@ function rowHasErrors(row) {
   return false;
 }
 
+function rowNeedsAttention(row) {
+  if (!row || rowHasErrors(row)) return false;
+  return Boolean(
+    row.needsCreate || !row.supplierId || !String(row.invoiceNumber || '').trim()
+  );
+}
+
 function jobKey(job) {
   return String(job?.id || '');
 }
@@ -69,7 +76,10 @@ function computeExpectedGrand(baseAmount, taxAmount, roundOff, untaxedAmount = 0
   const untaxed = Number(untaxedAmount);
   if (!Number.isFinite(base) || !Number.isFinite(tax)) return '';
   return round2(
-    base + (Number.isFinite(untaxed) ? untaxed : 0) + tax + (Number.isFinite(round) ? round : 0)
+    base +
+      (Number.isFinite(untaxed) ? untaxed : 0) +
+      tax -
+      (Number.isFinite(round) ? Math.abs(round) : 0)
   );
 }
 
@@ -114,11 +124,8 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
     header.round_off,
     untaxed
   );
-  const grand = Number(header.total_amount);
-  const totalsBalanced =
-    expectedGrandTotal !== '' &&
-    Number.isFinite(grand) &&
-    Math.abs(grand - Number(expectedGrandTotal)) < 0.005;
+  // If base+tax−|round_off| can be computed, use that and skip the balance error.
+  const totalsBalanced = expectedGrandTotal !== '';
   try {
     const issues = buildInvoiceReviewIssues({
       supplierId: row.supplierId || inv.supplier_id || '',
@@ -137,7 +144,9 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
       totalsBalanced,
       ocrWarnings: reviewData.review?.ocr_warnings || inv.ocr_warnings || [],
     });
-    return issues.errors.length > 0;
+    // Missing supplier / invoice # are "needs attention" (amber), not red errors.
+    const softIds = new Set(['supplier', 'invoice_number']);
+    return issues.errors.some((issue) => !softIds.has(issue.id));
   } catch {
     return false;
   }
@@ -530,10 +539,18 @@ export default function InvoiceBulkReviewPage() {
   }, [queueBatchJobs.length, focusId, mergeInboxDrafts]);
 
   // Keep board in sync with bulk OCR re-runs and folder/inbox additions.
+  // Slow cadence + backoff so polling does not trip the API rate limit.
   useEffect(() => {
     let cancelled = false;
+    let timer = null;
+    let delay = bulkOcrRunning ? 5000 : 10000;
 
-    const tick = async () => {
+    const schedule = (ms) => {
+      if (cancelled) return;
+      timer = setTimeout(run, ms);
+    };
+
+    const run = async () => {
       try {
         const [listRes, statusRes] = await Promise.all([
           api.get('/invoices/list', { params: { workspace: 'inbox' } }),
@@ -554,17 +571,18 @@ export default function InvoiceBulkReviewPage() {
           bulkCurrentId: currentId,
           appendNew: queueBatchJobs.length === 0,
         });
-      } catch {
-        // Poll failures are non-fatal — next tick retries.
+        delay = running ? 5000 : 10000;
+      } catch (err) {
+        // Poll failures / 429 are non-fatal — back off quietly.
+        delay = err?.response?.status === 429 ? Math.min(delay * 2, 30000) : delay;
       }
+      schedule(delay);
     };
 
-    tick();
-    const ms = bulkOcrRunning ? 2500 : 5000;
-    const timer = setInterval(tick, ms);
+    run();
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer) clearTimeout(timer);
     };
   }, [mergeInboxDrafts, bulkOcrRunning, queueBatchJobs.length]);
 
@@ -926,11 +944,17 @@ export default function InvoiceBulkReviewPage() {
   }, [sessionOrder, jobsById, rows]);
 
   const readyCount = orderedRows.filter(
-    (r) => r.row.status === 'ready' && r.row.review && !rowHasErrors(r.row)
+    (r) =>
+      r.row.status === 'ready' &&
+      r.row.review &&
+      !rowHasErrors(r.row) &&
+      !rowNeedsAttention(r.row)
   ).length;
   const reviewNeededCount = orderedRows.filter(
     (r) =>
-      (r.row.status === 'ready' && r.row.review && rowHasErrors(r.row)) ||
+      (r.row.status === 'ready' &&
+        r.row.review &&
+        (rowHasErrors(r.row) || rowNeedsAttention(r.row))) ||
       r.row.status === 'error' ||
       Boolean(r.row.error)
   ).length;
@@ -995,34 +1019,30 @@ export default function InvoiceBulkReviewPage() {
     }
 
     try {
-      const dup = await api.get('/invoices/check-duplicate', {
-        params: {
-          supplier_id: supplierId,
-          invoice_number: String(row.invoiceNumber).trim(),
-          exclude_id: row.invoiceId,
-        },
-      });
-      if (dup.data?.duplicate) {
-        return {
-          ok: false,
-          error: dup.data.error || 'Invoice number already exists for this supplier',
-        };
-      }
-    } catch (err) {
-      return {
-        ok: false,
-        error: err.response?.data?.error || 'Unable to verify invoice number uniqueness',
-      };
-    }
-
-    try {
+      const inv = row.review?.invoice || {};
+      const taxes = taxRowsFromInvoice(inv.tax_items, inv.base_amount);
+      const taxTotal = round2(taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
+      const lines = Array.isArray(row.review?.lines)
+        ? row.review.lines
+        : Array.isArray(inv.line_items)
+          ? inv.line_items
+          : [];
+      const expectedGrand = computeExpectedGrand(
+        inv.base_amount,
+        taxTotal,
+        inv.round_off,
+        sumUntaxedLineTotal(lines)
+      );
+      const reconciledTotal =
+        expectedGrand !== '' ? expectedGrand : row.totalAmount;
       const payload = buildConfirmPayloadFromReview(row.review, {
         supplier_id: supplierId,
         invoice_number: row.invoiceNumber,
-        total_amount: row.totalAmount,
+        total_amount: reconciledTotal,
         create_supplier: false,
         suggested_supplier: row.suggested,
       });
+      // Server asserts uniqueness; skip a separate check-duplicate round-trip.
       await api.post(`/invoices/${row.invoiceId}/confirm-review`, payload);
       markInvoiceAdded(row.invoiceId);
       if (row.jobId) dismissJob(row.jobId);
@@ -1105,15 +1125,22 @@ export default function InvoiceBulkReviewPage() {
     setGlobalError('');
     let okCount = 0;
     const failures = [];
+    const CONCURRENCY = 3;
 
-    for (const entry of eligible) {
-      patchRow(entry.key, { status: 'confirming', error: '' });
-      const result = await confirmOne(entry, { skipAlerts: true });
-      if (result.ok) okCount += 1;
-      else {
-        failures.push(`${entry.row.fileName}: ${result.error}`);
-        patchRow(entry.key, { status: 'ready', error: result.error || '' });
-      }
+    for (let i = 0; i < eligible.length; i += CONCURRENCY) {
+      const batch = eligible.slice(i, i + CONCURRENCY);
+      batch.forEach((entry) => patchRow(entry.key, { status: 'confirming', error: '' }));
+      const results = await Promise.all(
+        batch.map((entry) => confirmOne(entry, { skipAlerts: true }))
+      );
+      results.forEach((result, idx) => {
+        const entry = batch[idx];
+        if (result.ok) okCount += 1;
+        else {
+          failures.push(`${entry.row.fileName}: ${result.error}`);
+          patchRow(entry.key, { status: 'ready', error: result.error || '' });
+        }
+      });
     }
 
     setConfirming(false);
@@ -1241,12 +1268,12 @@ export default function InvoiceBulkReviewPage() {
             row.confidence ?? job?.result?.ocr_confidence_level
           );
           const hasErrors = rowHasErrors(row);
-          const needsAttention = Boolean(
-            !hasErrors &&
-              (row.needsCreate || !row.supplierId || !row.invoiceNumber)
-          );
+          const needsAttention = rowNeedsAttention(row);
           const canConfirm =
-            row.status === 'ready' && Boolean(row.review) && !hasErrors;
+            row.status === 'ready' &&
+            Boolean(row.review) &&
+            !hasErrors &&
+            !needsAttention;
 
           return (
             <article

@@ -279,12 +279,18 @@ export default function FormSearchSelect({
         <span className={`form-search-select-value${displayLabel ? '' : ' is-placeholder'}`}>
           {displayLabel || placeholder}
         </span>
-        {clearable && (value || selectedLabel) ? (
+        {clearable && value ? (
           <button
             type="button"
             className="global-search-clear form-search-select-clear"
             onClick={(event) => {
               event.stopPropagation()
+              if (isSearchControlled) {
+                if (isAsync) setLocalSearch('')
+                else onSearchChange?.('')
+              } else {
+                setLocalSearch('')
+              }
               onChange('', null)
             }}
             aria-label="Clear selection"

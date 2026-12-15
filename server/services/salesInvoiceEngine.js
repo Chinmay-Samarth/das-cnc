@@ -119,12 +119,14 @@ function computeTax({ quantity, unitPrice, companyStateCode, customerStateCode }
 
   if (sameState) {
     const half = round2(taxable * (HALF_RATE / 100));
+    const preRound = round2(taxable + half + half);
     return {
       taxable_amount: taxable,
       cgst_amount: half,
       sgst_amount: half,
       igst_amount: 0,
-      total_amount: round2(taxable + half + half),
+      // Always floor grand total so Round Off is a deduction (never plus).
+      total_amount: Math.floor(preRound + 1e-9),
       tax_type: 'CGST_SGST',
       gst_rate: GST_RATE,
       place_of_supply_state_code: customer,
@@ -132,12 +134,14 @@ function computeTax({ quantity, unitPrice, companyStateCode, customerStateCode }
   }
 
   const igst = round2(taxable * (GST_RATE / 100));
+  const preRound = round2(taxable + igst);
   return {
     taxable_amount: taxable,
     cgst_amount: 0,
     sgst_amount: 0,
     igst_amount: igst,
-    total_amount: round2(taxable + igst),
+    // Always floor grand total so Round Off is a deduction (never plus).
+    total_amount: Math.floor(preRound + 1e-9),
     tax_type: 'IGST',
     gst_rate: GST_RATE,
     place_of_supply_state_code: customer || company || null,

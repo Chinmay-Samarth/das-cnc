@@ -88,10 +88,11 @@ export function buildConfirmPayloadFromReview(reviewData, overrides = {}) {
   const taxAmount = round2(
     taxItems.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
   );
-  const roundOff =
+  const rawRound =
     invoice.round_off === '' || invoice.round_off == null
       ? 0
       : Number(invoice.round_off);
+  const roundOff = Number.isFinite(rawRound) ? Math.abs(rawRound) : 0;
 
   const overrideTotal =
     overrides.total_amount === '' || overrides.total_amount == null

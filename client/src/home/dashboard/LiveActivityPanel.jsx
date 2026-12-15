@@ -10,6 +10,7 @@ import {
 import api from '../../api/client';
 import { useSocket } from '../../socket/socketContext';
 import { EmptyState, Skeleton } from '../../components/mes';
+import { formatDisplayDate } from '../../utils/dateFormat';
 
 const MAX_ITEMS = 40;
 const ACTIVITY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -90,10 +91,7 @@ function relativeTime(iso) {
   if (diffHr < 24) return `${diffHr}h ago`;
   const diffDay = Math.round(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d ago`;
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-  });
+  return formatDisplayDate(iso);
 }
 
 function metaFor(type) {

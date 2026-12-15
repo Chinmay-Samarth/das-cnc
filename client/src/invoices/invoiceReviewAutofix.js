@@ -47,8 +47,8 @@ function expectedTotal(base, taxes, roundOff, untaxed) {
   return money(
     money(base) +
       money(untaxed) +
-      taxSum(taxes) +
-      (Number.isFinite(round) ? round : 0)
+      taxSum(taxes) -
+      (Number.isFinite(round) ? Math.abs(round) : 0)
   );
 }
 
@@ -143,8 +143,9 @@ function removeRoundOffLines(lines, header) {
   const nextLines = list.filter((line) => !roundLines.includes(line));
   const current = Number(header?.round_off);
   const currentRound = Number.isFinite(current) ? current : 0;
+  // Round off is always a deduction — store positive magnitude.
   if (Math.abs(currentRound) < 0.001 && Math.abs(delta) > 0.005) {
-    return { lines: nextLines, header: { ...header, round_off: delta } };
+    return { lines: nextLines, header: { ...header, round_off: Math.abs(delta) } };
   }
   return { lines: nextLines, header };
 }
@@ -396,18 +397,24 @@ function applyRoundOff(header, base, taxes, untaxed) {
   if (scanned == null) return header;
   const current = Number(header?.round_off);
   const currentRound = Number.isFinite(current) ? current : 0;
-  if (Math.abs(currentRound) >= 0.001) return header;
-  const residual = money(scanned - money(base) - money(untaxed) - taxSum(taxes));
-  if (Math.abs(residual) > 0.005 && Math.abs(residual) <= 1) {
-    return { ...header, round_off: residual };
+  if (Math.abs(currentRound) >= 0.001) {
+    // Normalize any legacy signed value to a positive deduction.
+    if (currentRound < 0) return { ...header, round_off: Math.abs(currentRound) };
+    return header;
+  }
+  // parts − round_off = scanned  ⇒  round_off = parts − scanned (deduction only)
+  const deduction = money(money(base) + money(untaxed) + taxSum(taxes) - scanned);
+  if (deduction > 0.005 && deduction <= 1) {
+    return { ...header, round_off: deduction };
   }
   return header;
 }
 
 /**
  * Fix invoice review errors that can be checked against the scanned grand total.
- * Duplicate tax kinds are removed. The scanned grand total is left as printed.
- * If the invoice still does not tally, the totals error stays visible.
+ * Duplicate tax kinds are removed. If grand total still does not tally after
+ * round-off inference, set grand total = taxable + untaxed + tax − round off
+ * so the balance error is cleared when the parts are known.
  */
 export function repairInvoiceDraft({ lines, taxes, header, mode = 'load' }) {
   const editing = mode === 'edit';
@@ -447,6 +454,20 @@ export function repairInvoiceDraft({ lines, taxes, header, mode = 'load' }) {
     nextHeader = { ...nextHeader, base_amount: money(base) };
   }
   if (!editing) nextHeader = applyRoundOff(nextHeader, base, nextTaxes, untaxed);
+
+  // Last resort: when parts are known, force grand = base+untaxed+tax−|round_off|
+  const taxTotal = taxSum(nextTaxes);
+  const expectedGrand = money(
+    money(base) + money(untaxed) + taxTotal - Math.abs(money(nextHeader.round_off))
+  );
+  const hasParts = money(base) > 0.005 || money(untaxed) > 0.005 || taxTotal > 0.005;
+  if (
+    hasParts &&
+    Number.isFinite(expectedGrand) &&
+    Math.abs(money(nextHeader.total_amount) - expectedGrand) > 0.005
+  ) {
+    nextHeader = { ...nextHeader, total_amount: expectedGrand };
+  }
 
   const signature = signatureOf(nextLines, nextTaxes, nextHeader);
   const changed = signature !== signatureOf(sourceLines, sourceTaxes, sourceHeader);

@@ -146,22 +146,26 @@ export default function AddSalesInvoiceWizard() {
     }
     if (intra) {
       const half = Math.round(taxable * 0.09 * 100 + Number.EPSILON) / 100;
+      const preRound = Math.round((taxable + half + half) * 100 + Number.EPSILON) / 100;
       return {
         taxable,
         cgst: half,
         sgst: half,
         igst: 0,
-        total: Math.round((taxable + half + half) * 100) / 100,
+        // Floor so Round Off is always a deduction (never plus).
+        total: Math.floor(preRound + 1e-9),
         tax_type: 'CGST_SGST',
       };
     }
     const igst = Math.round(taxable * 0.18 * 100 + Number.EPSILON) / 100;
+    const preRound = Math.round((taxable + igst) * 100 + Number.EPSILON) / 100;
     return {
       taxable,
       cgst: 0,
       sgst: 0,
       igst,
-      total: Math.round((taxable + igst) * 100) / 100,
+      // Floor so Round Off is always a deduction (never plus).
+      total: Math.floor(preRound + 1e-9),
       tax_type: 'IGST',
     };
   }, [quantity, unitPrice, companyForm.state_code, posCode]);
