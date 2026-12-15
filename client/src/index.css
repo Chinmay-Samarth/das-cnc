@@ -4195,6 +4195,17 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   background: #f1f5f9;
 }
 
+.form-search-select-create {
+  border-top: 1px solid #e2e8f0;
+  color: #1d4ed8;
+  font-weight: 650;
+}
+
+.form-search-select-create:hover,
+.form-search-select-create.is-active {
+  background: #eff6ff !important;
+}
+
 .app-sidebar {
   position: fixed;
   left: 0;

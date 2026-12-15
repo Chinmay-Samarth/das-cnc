@@ -13,6 +13,7 @@ import {
   ProgressBar,
   SkeletonList,
 } from '../components/mes';
+import { formatDisplayDate } from '../utils/dateFormat';
 
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
@@ -285,7 +286,7 @@ export default function ProductionBoardPage() {
                       <td className="col-sno">{index + 1}</td>
                       <td>
                         <span className="prod-date-cell">
-                          {c.work_date || '—'}
+                          {c.work_date ? formatDisplayDate(c.work_date) : '—'}
                           {/* {isToday ? <span className="prod-today-pill">Today</span> : null} */}
                         </span>
                       </td>

@@ -161,7 +161,7 @@ export default function AddBlanketPoPage() {
           ? 'Turn on at least one delivery day and enter a quantity.'
           : cadenceMode === 'monthly'
             ? 'Set a day of month (1–31) and quantity.'
-            : 'Paste at least one DD-MM-YYYY date and a default quantity.'
+            : 'Paste at least one DD/MM/YYYY date and a default quantity.'
       );
       return;
     }
@@ -508,7 +508,7 @@ export default function AddBlanketPoPage() {
             {cadenceMode === 'custom' ? (
               <div style={{ marginTop: 8 }}>
                 <label>
-                  Preferred dates (DD-MM-YYYY, one per line or comma-separated)
+                  Preferred dates (DD/MM/YYYY, one per line or comma-separated)
                   <textarea
                     rows={5}
                     value={customDatesText}

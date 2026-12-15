@@ -8,6 +8,8 @@ export default function SupplierSelect({
   onChange,
   disabled = false,
   placeholder = 'Search supplier…',
+  /** Called with the typed name when the user picks Create. */
+  onCreate = null,
 }) {
   const [options, setOptions] = useState([]);
   const [search, setSearch] = useState(label || '');
@@ -20,9 +22,11 @@ export default function SupplierSelect({
       if (!label && !value) clearedRef.current = false;
       return;
     }
-    // Sync the search text only when a real selection exists (or changes).
-    // Do not push label back in when value is empty — that rewrote the name after clear.
+    // Sync when a real selection exists, or seed the typed field with a
+    // suggested name so Create is one click away.
     if (value && label && search !== label) {
+      setSearch(label);
+    } else if (!value && label && !search) {
       setSearch(label);
     }
   }, [label, value, search]);
@@ -96,6 +100,16 @@ export default function SupplierSelect({
       emptyMessage="No suppliers found"
       className="form-search-select"
       clearable
+      onCreate={
+        typeof onCreate === 'function'
+          ? (name) => {
+              clearedRef.current = false;
+              setSearch(name);
+              onCreate(name);
+            }
+          : null
+      }
+      createLabel={(name) => `Create “${name}”`}
     />
   );
 }

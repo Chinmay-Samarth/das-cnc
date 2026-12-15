@@ -10,7 +10,7 @@ import {
   SkeletonInvoiceReview,
   StatusBadge,
 } from '../components/mes';
-import { appAlert, appConfirm } from '../components/dialog';
+import { appAlert, appConfirm, appForm } from '../components/dialog';
 import { getCategoryConfig } from '../girn/girnCategoryConfig';
 import InvoiceRecheckLineTable from './InvoiceRecheckLineTable';
 import InvoiceRecheckTaxTable, { recalcTax, taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
@@ -26,6 +26,7 @@ import {
   isInvoiceUploadBusy,
   useInvoiceUploadQueue,
 } from './InvoiceUploadQueueContext';
+import { formatDisplayDateTime } from '../utils/dateFormat';
 
 function recalcLine(line, { preserveScannedTotal = false } = {}) {
   const qty = Number(line.quantity);
@@ -843,6 +844,85 @@ export default function InvoiceOcrReviewPage() {
     });
   }
 
+  async function handleCreateSupplierFromName(typedName) {
+    const name = String(typedName || '').trim();
+    if (!name || !id) return;
+
+    const suggestedGstin = String(suggestedSupplier?.GSTIN || '').trim();
+    const suggestedName = String(suggestedSupplier?.name || '').trim();
+    const nameMatchesSuggested =
+      suggestedName &&
+      suggestedName.replace(/\s+/g, '').toLowerCase() === name.replace(/\s+/g, '').toLowerCase();
+
+    let gstin = nameMatchesSuggested ? suggestedGstin : '';
+    const form = await appForm({
+      title: 'Create supplier',
+      message: 'This adds the supplier to the ledger and links it to this invoice.',
+      confirmLabel: 'Create supplier',
+      fields: [
+        {
+          name: 'name',
+          label: 'Supplier name',
+          required: true,
+          defaultValue: name,
+        },
+        {
+          name: 'GSTIN',
+          label: 'GSTIN (optional)',
+          defaultValue: gstin,
+          placeholder: '15-character GSTIN',
+        },
+      ],
+    });
+    if (!form) return;
+
+    const finalName = String(form.name || '').trim();
+    gstin = String(form.GSTIN || '').trim().toUpperCase();
+    if (!finalName) return;
+
+    try {
+      const { data } = await api.post(`/invoices/${id}/create-supplier`, {
+        suggested_supplier: {
+          ...(suggestedSupplier || {}),
+          name: finalName,
+          GSTIN: gstin || undefined,
+        },
+      });
+      const createdId = data.supplier_id || data.invoice?.supplier_id || '';
+      const createdName =
+        data.invoice?.suppliers?.name || finalName;
+      setSupplierId(createdId);
+      setSupplierLabel(createdName);
+      setSuggestedSupplier((prev) => ({
+        ...(prev || {}),
+        name: finalName,
+        GSTIN: gstin || prev?.GSTIN || null,
+      }));
+      setSupplierLedger(data.supplier_ledger || { status: 'created', created: true });
+      if (data.invoice) {
+        setInvoice((prev) => ({ ...(prev || {}), ...data.invoice }));
+      }
+      const credit = parseCreditDays(data.invoice?.suppliers?.credit_period_days);
+      if (credit != null) {
+        setSupplierCreditDays(credit);
+        setHeader((h) => {
+          const autoDue = defaultDueDate(h.invoice_date, credit);
+          if (!autoDue) return h;
+          return { ...h, due_date: autoDue };
+        });
+      }
+    } catch (err) {
+      await appAlert({
+        title: 'Could not create supplier',
+        tone: 'danger',
+        message:
+          err.response?.data?.error ||
+          err.message ||
+          'Unable to create supplier.',
+      });
+    }
+  }
+
   function handleTaxChange(idx, field, value) {
     setTaxes((prev) => {
       if (field === 'base') {
@@ -1126,7 +1206,7 @@ export default function InvoiceOcrReviewPage() {
                 invoice?.import_source === 'folder' ? 'Folder import' : 'Upload',
                 invoice?.uploaded_by_name || null,
                 invoice?.uploaded_at || invoice?.created_at
-                  ? `Uploaded ${String(invoice.uploaded_at || invoice.created_at).slice(0, 16).replace('T', ' ')}`
+                  ? `Uploaded ${formatDisplayDateTime(invoice.uploaded_at || invoice.created_at)}`
                   : null,
               ]
                 .filter(Boolean)
@@ -1296,15 +1376,18 @@ export default function InvoiceOcrReviewPage() {
                 </span>
                 <SupplierSelect
                   value={supplierId}
-                  label={supplierLabel}
+                  label={supplierLabel || suggestedSupplier?.name || ''}
                   onChange={handleSupplierChange}
+                  onCreate={handleCreateSupplierFromName}
                 />
                 {reviewIssues.errors.some((i) => i.id === 'supplier') ? (
-                  <span className="invoice-field-hint is-error">Select a supplier from the ledger.</span>
+                  <span className="invoice-field-hint is-error">
+                    Select a supplier from the ledger, or type a name and choose Create.
+                  </span>
                 ) : null}
                 {supplierLedger?.status === 'created' ? (
                   <p className="muted" style={{ margin: '8px 0 0' }}>
-                    Supplier created from the scan
+                    Supplier created
                     {supplierLabel ? (
                       <>
                         {' '}
@@ -1322,14 +1405,14 @@ export default function InvoiceOcrReviewPage() {
                   <p className="muted" style={{ margin: '8px 0 0' }}>
                     Scanned supplier <strong>{suggestedSupplier.name}</strong>
                     {suggestedSupplier.GSTIN ? ` · GSTIN ${suggestedSupplier.GSTIN}` : ''} is
-                    not in the ledger. Create it when prompted, or pick an existing supplier
-                    before confirming.
+                    not in the ledger. Type the name and choose Create, or pick an existing
+                    supplier before confirming.
                   </p>
                 ) : null}
                 {!supplierId && !suggestedSupplier?.name ? (
                   <p className="muted" style={{ margin: '8px 0 0' }}>
-                    No supplier was found on the scan. Search the ledger and select one before
-                    confirming.
+                    No supplier was found on the scan. Search the ledger, or type a name and
+                    choose Create before confirming.
                   </p>
                 ) : null}
               </label>

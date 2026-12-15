@@ -262,7 +262,7 @@ export default function BlanketPoDetailsPage() {
     } else if (ruleForm.cadence === 'custom') {
       const dates = parseCustomDates(ruleForm.custom_dates_text);
       if (!dates.length) {
-        setError('Custom cadence needs at least one DD-MM-YYYY date.');
+        setError('Custom cadence needs at least one DD/MM/YYYY date.');
         return;
       }
       body.custom_dates = dates;
@@ -285,7 +285,7 @@ export default function BlanketPoDetailsPage() {
       .join('\n');
     const next = await appPrompt({
       title: 'Custom dates',
-      message: 'DD-MM-YYYY, one per line or comma-separated',
+      message: 'DD/MM/YYYY, one per line or comma-separated',
       defaultValue: current,
       multiline: true,
       rows: 6,
@@ -885,7 +885,7 @@ export default function BlanketPoDetailsPage() {
                       ) : null}
                       {ruleForm.cadence === 'custom' ? (
                         <label style={{ gridColumn: '1 / -1' }}>
-                          Preferred dates (DD-MM-YYYY)
+                          Preferred dates (DD/MM/YYYY)
                           <textarea
                             rows={4}
                             value={ruleForm.custom_dates_text}

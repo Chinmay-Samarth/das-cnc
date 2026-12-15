@@ -1,4 +1,5 @@
 import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
+import { formatDisplayDate } from '../utils/dateFormat';
 
 const LOGO_SRC = '/dascnclogo2.png';
 const FORM_NO = 'PUR/F/03';
@@ -17,14 +18,7 @@ function fmtQty(value) {
 
 function fmtDate(value) {
   if (!value) return '—';
-  const str = String(value).trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(str);
-  if (iso) return `${iso[3]}-${iso[2]}-${iso[1]}`;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return str.slice(0, 10);
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  return `${day}-${month}-${d.getFullYear()}`;
+  return formatDisplayDate(value, String(value).slice(0, 10));
 }
 
 function logoSrc() {

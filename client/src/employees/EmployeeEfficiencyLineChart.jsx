@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { formatDisplayDate } from '../utils/dateFormat';
 
 const LINE_COLOR = '#047857';
 const AXIS = '#94a3b8';
@@ -25,14 +26,7 @@ function toYmd(value) {
 
 function formatShortDate(ymd) {
   if (!ymd) return '';
-  const str = String(ymd).slice(0, 10);
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
-  if (iso) return `${iso[3]}-${iso[2]}-${iso[1]}`;
-  const d = new Date(`${str}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return str;
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  return `${day}-${month}-${d.getFullYear()}`;
+  return formatDisplayDate(ymd, String(ymd).slice(0, 10));
 }
 
 function buildEfficiencySeries(entries) {

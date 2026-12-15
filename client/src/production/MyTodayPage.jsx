@@ -1293,7 +1293,7 @@ function ManagerMyToday({ floorOnly, navigate }) {
               <StatusBadge status="READY">Day complete</StatusBadge>
               <p className="muted" style={{ margin: '8px 0 0' }}>
                 No daily card due today. Next card unlocks on{' '}
-                <strong>{command.next_card_date}</strong>.
+                <strong>{formatDisplayDate(command.next_card_date)}</strong>.
               </p>
             </div>
           ) : null}

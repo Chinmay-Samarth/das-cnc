@@ -6,6 +6,7 @@ import { PageHeader, AlertBanner, EmptyState, StatusBadge, SkeletonForm } from '
 import { appAlert } from '../components/dialog';
 import MasterItemSelect from '../girn/MasterItemSelect';
 import { printPurchaseOrderPdf, downloadPurchaseOrderPdf, formatInr } from './downloadPurchaseOrderPdf';
+import { formatDisplayDate } from '../utils/dateFormat';
 
 const STEPS = [
   { id: 1, title: 'Demand review', hint: 'Select items and quantities' },
@@ -717,7 +718,12 @@ export default function CreatePurchaseOrderWizard() {
                 </li>
                 <li>
                   <span>Delivery</span>
-                  <strong>{expectedDelivery || po?.expected_delivery_date || '—'}</strong>
+                  <strong>
+                    {formatDisplayDate(
+                      expectedDelivery || po?.expected_delivery_date,
+                      '—'
+                    )}
+                  </strong>
                 </li>
               </ul>
             </div>

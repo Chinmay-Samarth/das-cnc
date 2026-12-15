@@ -13,6 +13,7 @@ import api from '../api/client';
 import { PageHeader, ProgressBar, EmptyState, StatusBadge } from '../components/mes';
 import { useProductionRealtime, useSocket } from '../socket/socketContext';
 import { appAlert } from '../components/dialog';
+import { formatDisplayDate } from '../utils/dateFormat';
 
 const FLOOR_ORDER = ['2', '1', 'G', 'B']; // rail top → bottom (building)
 const FLOOR_INDEX = { B: 0, G: 1, 1: 2, 2: 3 }; // for slide direction (low → high)
@@ -314,7 +315,7 @@ export default function ShopFloorPage() {
         title="Shop Floor"
         subtitle={
           state
-            ? `${runningCount} running · ${state.work_date}`
+            ? `${runningCount} running · ${formatDisplayDate(state.work_date)}`
             : 'Live machine-center monitor'
         }
         actions={

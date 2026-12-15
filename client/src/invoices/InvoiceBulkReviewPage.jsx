@@ -18,6 +18,7 @@ import {
   buildConfirmPayloadFromReview,
   formatMoneyInr,
 } from './invoiceBulkConfirm';
+import { repairInvoiceDraft } from './invoiceReviewAutofix';
 import { taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
 import {
   buildInvoiceReviewIssues,
@@ -34,7 +35,9 @@ function rowHasErrors(row) {
   if (!row) return false;
   // Only hard failures / blocking review validation → red. Missing supplier is
   // "needs attention" (amber), not an OCR error highlight.
-  if (row.status === 'error' || row.error || row.hasReviewErrors) return true;
+  // Do not treat a leftover confirm toast string as a red highlight when
+  // validation itself is clean (matches the full editor issue list).
+  if (row.status === 'error' || row.hasReviewErrors) return true;
   if (isOwnCompanySupplierName(row.supplierName) || isOwnCompanySupplierName(row.suggested?.name)) {
     return true;
   }
@@ -83,17 +86,20 @@ function computeExpectedGrand(baseAmount, taxAmount, roundOff, untaxedAmount = 0
   );
 }
 
-/** True when the hydrated review still has blocking validation errors. */
+/**
+ * True when the hydrated review still has blocking validation errors.
+ * Runs the same autofix as the full editor first so Quick board does not
+ * red-flag invoices that open clean after repair.
+ */
 function reviewHasBlockingErrors(reviewData, row = {}) {
   if (!reviewData) return false;
   const inv = reviewData.invoice || {};
-  const lines = Array.isArray(reviewData.lines)
+  const rawLines = Array.isArray(reviewData.lines)
     ? reviewData.lines
     : Array.isArray(inv.line_items)
       ? inv.line_items
       : [];
-  const taxes = taxRowsFromInvoice(inv.tax_items, inv.base_amount);
-  const taxTotal = round2(taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
+  const rawTaxes = taxRowsFromInvoice(inv.tax_items, inv.base_amount);
   const dueFilled =
     inv.due_date ||
     (inv.invoice_date
@@ -105,18 +111,27 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
           return d.toISOString().slice(0, 10);
         })()
       : inv.due_date);
-  const header = {
-    invoice_number: row.invoiceNumber ?? inv.invoice_number,
-    invoice_date: inv.invoice_date,
-    due_date: dueFilled,
-    base_amount: inv.base_amount,
-    tax_amount: inv.tax_amount,
-    total_amount:
-      row.totalAmount != null && row.totalAmount !== ''
-        ? row.totalAmount
-        : inv.total_amount,
-    round_off: inv.round_off,
-  };
+  const repaired = repairInvoiceDraft({
+    lines: rawLines,
+    taxes: rawTaxes,
+    header: {
+      invoice_number: row.invoiceNumber ?? inv.invoice_number,
+      invoice_date: inv.invoice_date,
+      due_date: dueFilled,
+      base_amount: inv.base_amount,
+      tax_amount: inv.tax_amount,
+      total_amount:
+        row.totalAmount != null && row.totalAmount !== ''
+          ? row.totalAmount
+          : inv.total_amount,
+      round_off: inv.round_off,
+    },
+    mode: 'load',
+  });
+  const lines = repaired.lines;
+  const taxes = repaired.taxes;
+  const header = repaired.header;
+  const taxTotal = round2(taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
   const untaxed = sumUntaxedLineTotal(lines);
   const expectedGrandTotal = computeExpectedGrand(
     header.base_amount,
@@ -124,8 +139,11 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
     header.round_off,
     untaxed
   );
-  // If base+tax−|round_off| can be computed, use that and skip the balance error.
-  const totalsBalanced = expectedGrandTotal !== '';
+  const grand = Number(header.total_amount);
+  const totalsBalanced =
+    expectedGrandTotal !== '' &&
+    Number.isFinite(grand) &&
+    Math.abs(grand - Number(expectedGrandTotal)) < 0.005;
   try {
     const issues = buildInvoiceReviewIssues({
       supplierId: row.supplierId || inv.supplier_id || '',
@@ -632,7 +650,6 @@ export default function InvoiceBulkReviewPage() {
             current.totalAmount != null &&
             current.totalAmount !== '' &&
             String(current.totalAmount) !== String(preview.totalAmount || '');
-          const nextTaxAmount = preview.taxAmount || current.taxAmount || '';
           const mergedPreview = {
             ...current,
             ...preview,
@@ -646,7 +663,7 @@ export default function InvoiceBulkReviewPage() {
             totalAmount: userTouchedTotal
               ? current.totalAmount
               : preview.totalAmount || current.totalAmount || '',
-            taxAmount: nextTaxAmount,
+            taxAmount: preview.taxAmount || current.taxAmount || '',
             status: preview.confirmed ? 'confirmed' : 'ready',
             hydrating: false,
             justReady: !preview.confirmed,
@@ -662,6 +679,31 @@ export default function InvoiceBulkReviewPage() {
               : Boolean(current.createSupplier),
           };
           mergedPreview.hasReviewErrors = reviewHasBlockingErrors(data, mergedPreview);
+          // Prefer repaired tax total for the Tax column so it matches Review.
+          try {
+            const repaired = repairInvoiceDraft({
+              lines: data.lines || inv.line_items || [],
+              taxes: taxRowsFromInvoice(inv.tax_items, inv.base_amount),
+              header: {
+                invoice_number: mergedPreview.invoiceNumber,
+                invoice_date: inv.invoice_date,
+                due_date: inv.due_date,
+                base_amount: inv.base_amount,
+                tax_amount: inv.tax_amount,
+                total_amount: mergedPreview.totalAmount,
+                round_off: inv.round_off,
+              },
+              mode: 'load',
+            });
+            const repairedTax = round2(
+              repaired.taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
+            );
+            if (repairedTax > 0.005) {
+              mergedPreview.taxAmount = String(repairedTax);
+            }
+          } catch {
+            /* keep preview tax */
+          }
 
           return {
             ...prev,
@@ -990,14 +1032,6 @@ export default function InvoiceBulkReviewPage() {
       return { ok: false, error: 'Invoice number is required' };
     }
 
-    const rowTax = Number(row.taxAmount);
-    if (!(Number.isFinite(rowTax) && rowTax > 0.005)) {
-      return {
-        ok: false,
-        error: 'Tax cannot be 0 — open Review and enter tax before confirming',
-      };
-    }
-
     let supplierId = row.supplierId;
     const shouldCreate =
       Boolean(row.createSupplier) ||
@@ -1028,28 +1062,64 @@ export default function InvoiceBulkReviewPage() {
 
     try {
       const inv = row.review?.invoice || {};
-      const taxes = taxRowsFromInvoice(inv.tax_items, inv.base_amount);
-      const taxTotal = round2(taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
-      const lines = Array.isArray(row.review?.lines)
+      const rawLines = Array.isArray(row.review?.lines)
         ? row.review.lines
         : Array.isArray(inv.line_items)
           ? inv.line_items
           : [];
+      const repaired = repairInvoiceDraft({
+        lines: rawLines,
+        taxes: taxRowsFromInvoice(inv.tax_items, inv.base_amount),
+        header: {
+          invoice_number: row.invoiceNumber ?? inv.invoice_number,
+          invoice_date: inv.invoice_date,
+          due_date: inv.due_date,
+          base_amount: inv.base_amount,
+          tax_amount: inv.tax_amount,
+          total_amount: row.totalAmount ?? inv.total_amount,
+          round_off: inv.round_off,
+        },
+        mode: 'load',
+      });
+      const taxTotal = round2(
+        repaired.taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
+      );
+      if (!(taxTotal > 0.005)) {
+        return {
+          ok: false,
+          error: 'Tax cannot be 0 — open Review and enter tax before confirming',
+        };
+      }
       const expectedGrand = computeExpectedGrand(
-        inv.base_amount,
+        repaired.header.base_amount,
         taxTotal,
-        inv.round_off,
-        sumUntaxedLineTotal(lines)
+        repaired.header.round_off,
+        sumUntaxedLineTotal(repaired.lines)
       );
       const reconciledTotal =
         expectedGrand !== '' ? expectedGrand : row.totalAmount;
-      const payload = buildConfirmPayloadFromReview(row.review, {
-        supplier_id: supplierId,
-        invoice_number: row.invoiceNumber,
-        total_amount: reconciledTotal,
-        create_supplier: false,
-        suggested_supplier: row.suggested,
-      });
+      const payload = buildConfirmPayloadFromReview(
+        {
+          ...row.review,
+          invoice: {
+            ...inv,
+            line_items: repaired.lines,
+            tax_items: repaired.taxes,
+            base_amount: repaired.header.base_amount,
+            round_off: repaired.header.round_off,
+            tax_amount: taxTotal,
+            total_amount: reconciledTotal,
+          },
+          lines: repaired.lines,
+        },
+        {
+          supplier_id: supplierId,
+          invoice_number: row.invoiceNumber,
+          total_amount: reconciledTotal,
+          create_supplier: false,
+          suggested_supplier: row.suggested,
+        }
+      );
       // Server asserts uniqueness; skip a separate check-duplicate round-trip.
       await api.post(`/invoices/${row.invoiceId}/confirm-review`, payload);
       markInvoiceAdded(row.invoiceId);

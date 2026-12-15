@@ -43,6 +43,9 @@ export default function FormSearchSelect({
   debounceMs = 200,
   mapOption,
   portal = true,
+  /** When set, show a create action for the current search text. */
+  onCreate = null,
+  createLabel = null,
 }) {
   const [open, setOpen] = useState(false)
   const [localSearch, setLocalSearch] = useState('')
@@ -173,6 +176,25 @@ export default function FormSearchSelect({
     setQuery('')
   }
 
+  const createQuery = String(query || '').trim()
+  const exactMatch = createQuery
+    ? filteredOptions.some(
+        (opt) => String(opt.label || '').trim().toLowerCase() === createQuery.toLowerCase()
+      )
+    : false
+  const canCreate = typeof onCreate === 'function' && Boolean(createQuery) && !exactMatch
+  const createIndex = canCreate ? filteredOptions.length : -1
+  const createText =
+    typeof createLabel === 'function'
+      ? createLabel(createQuery)
+      : createLabel || `Create “${createQuery}”`
+
+  function handleCreate() {
+    if (!canCreate) return
+    onCreate(createQuery)
+    setOpen(false)
+  }
+
   function handleKeyDown(event) {
     if (!open) {
       if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
@@ -182,15 +204,22 @@ export default function FormSearchSelect({
       return
     }
 
+    const lastIndex = canCreate ? filteredOptions.length : filteredOptions.length - 1
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setActiveIndex((prev) => Math.min(prev + 1, filteredOptions.length - 1))
+      setActiveIndex((prev) => Math.min(prev + 1, Math.max(lastIndex, 0)))
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       setActiveIndex((prev) => Math.max(prev - 1, 0))
-    } else if (event.key === 'Enter' && activeIndex >= 0 && filteredOptions[activeIndex]) {
+    } else if (event.key === 'Enter') {
       event.preventDefault()
-      selectOption(filteredOptions[activeIndex])
+      if (activeIndex === createIndex && canCreate) {
+        handleCreate()
+      } else if (activeIndex >= 0 && filteredOptions[activeIndex]) {
+        selectOption(filteredOptions[activeIndex])
+      } else if (canCreate && filteredOptions.length === 0) {
+        handleCreate()
+      }
     } else if (event.key === 'Escape') {
       setOpen(false)
     }
@@ -226,41 +255,57 @@ export default function FormSearchSelect({
 
       {isLoading ? (
         <p className="global-search-status">Loading…</p>
-      ) : filteredOptions.length === 0 ? (
+      ) : filteredOptions.length === 0 && !canCreate ? (
         <p className="global-search-status">{emptyMessage}</p>
       ) : (
-        filteredOptions.map((option, index) => {
-          const isSelected = String(option.value) === String(value)
-          const isActive = index === activeIndex
-          const rich = !!(option.typeLabel || option.title || option.subtitle)
-          return (
+        <>
+          {filteredOptions.map((option, index) => {
+            const isSelected = String(option.value) === String(value)
+            const isActive = index === activeIndex
+            const rich = !!(option.typeLabel || option.title || option.subtitle)
+            return (
+              <button
+                key={String(option.value)}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                className={`global-search-result${rich ? '' : ' is-simple'}${isSelected || isActive ? ' is-active' : ''}`}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => selectOption(option)}
+              >
+                {rich ? (
+                  <>
+                    {option.typeLabel ? (
+                      <span className="global-search-result-type">{option.typeLabel}</span>
+                    ) : null}
+                    <span className="global-search-result-title">
+                      {option.title || option.label}
+                    </span>
+                    {option.subtitle ? (
+                      <span className="global-search-result-subtitle">{option.subtitle}</span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="global-search-result-title">{option.label}</span>
+                )}
+              </button>
+            )
+          })}
+          {canCreate ? (
             <button
-              key={String(option.value)}
               type="button"
               role="option"
-              aria-selected={isSelected}
-              className={`global-search-result${rich ? '' : ' is-simple'}${isSelected || isActive ? ' is-active' : ''}`}
-              onMouseEnter={() => setActiveIndex(index)}
-              onClick={() => selectOption(option)}
+              aria-selected={activeIndex === createIndex}
+              className={`global-search-result is-simple form-search-select-create${
+                activeIndex === createIndex ? ' is-active' : ''
+              }`}
+              onMouseEnter={() => setActiveIndex(createIndex)}
+              onClick={handleCreate}
             >
-              {rich ? (
-                <>
-                  {option.typeLabel ? (
-                    <span className="global-search-result-type">{option.typeLabel}</span>
-                  ) : null}
-                  <span className="global-search-result-title">
-                    {option.title || option.label}
-                  </span>
-                  {option.subtitle ? (
-                    <span className="global-search-result-subtitle">{option.subtitle}</span>
-                  ) : null}
-                </>
-              ) : (
-                <span className="global-search-result-title">{option.label}</span>
-              )}
+              <span className="global-search-result-title">{createText}</span>
             </button>
-          )
-        })
+          ) : null}
+        </>
       )}
     </div>
   ) : null
