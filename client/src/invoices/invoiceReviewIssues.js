@@ -302,6 +302,24 @@ export function buildInvoiceReviewIssues({
     });
   }
 
+  const headerTax = Number(header?.tax_amount);
+  const summedTax = Number(taxTotal);
+  const effectiveTax =
+    Number.isFinite(summedTax) && Math.abs(summedTax) > 0.005
+      ? summedTax
+      : Number.isFinite(headerTax)
+        ? headerTax
+        : summedTax;
+  if (!(Number.isFinite(effectiveTax) && effectiveTax > 0.005)) {
+    push({
+      id: 'tax_zero',
+      severity: 'error',
+      target: 'tax',
+      title: 'Tax is 0',
+      message: 'Tax cannot be zero. Enter CGST/SGST or IGST before confirming.',
+    });
+  }
+
   // --- Tax pairing ---
   const kinds = taxes.map((t, idx) => ({ kind: taxKind(t), idx, tax: t }));
   const hasCgst = kinds.some((k) => k.kind === 'CGST');

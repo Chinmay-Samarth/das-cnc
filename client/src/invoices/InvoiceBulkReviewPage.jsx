@@ -990,6 +990,14 @@ export default function InvoiceBulkReviewPage() {
       return { ok: false, error: 'Invoice number is required' };
     }
 
+    const rowTax = Number(row.taxAmount);
+    if (!(Number.isFinite(rowTax) && rowTax > 0.005)) {
+      return {
+        ok: false,
+        error: 'Tax cannot be 0 — open Review and enter tax before confirming',
+      };
+    }
+
     let supplierId = row.supplierId;
     const shouldCreate =
       Boolean(row.createSupplier) ||

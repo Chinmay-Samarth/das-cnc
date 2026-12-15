@@ -747,6 +747,12 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
     untaxedAmount: untaxedLineTotal(normalizedLines),
   });
 
+  if (!(Number(reconciled.tax_amount) > 0.005)) {
+    const err = new Error('Tax amount cannot be 0. Enter tax before confirming.');
+    err.status = 400;
+    throw err;
+  }
+
   const priorStatus = String(invoice.status || '');
   const priorReview = String(invoice.review_status || '');
   const wasDraft =

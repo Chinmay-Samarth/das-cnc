@@ -621,6 +621,13 @@ export default function InvoiceOcrReviewPage() {
     }
   }
 
+  const missingInvoiceNumber = reviewIssues.errors.some((i) => i.id === 'invoice_number');
+  useEffect(() => {
+    if (loading || !missingInvoiceNumber) return;
+    const timer = setTimeout(() => focusReviewTarget('invoice_number'), 60);
+    return () => clearTimeout(timer);
+  }, [loading, missingInvoiceNumber, id]);
+
   function handleIssueClick(issue) {
     if (issue.action === 'recalc_lines') {
       applyCalculatedFromLines(lines);
@@ -1340,12 +1347,16 @@ export default function InvoiceOcrReviewPage() {
                 <input
                   value={header.invoice_number}
                   onChange={(e) => handleHeaderField('invoice_number', e.target.value)}
-                  placeholder="As printed on the invoice"
+                  placeholder="Invoice No. / Inv. No. (usually top-right)"
                   required
+                  autoComplete="off"
                   aria-invalid={reviewIssues.errors.some((i) => i.id === 'invoice_number')}
                 />
                 {reviewIssues.errors.some((i) => i.id === 'invoice_number') ? (
-                  <span className="invoice-field-hint is-error">Required.</span>
+                  <span className="invoice-field-hint is-error">
+                    Missing from the scan. Type the number from the top-right of the
+                    document (Invoice No. / Inv. No.) — you do not need to recheck the rest.
+                  </span>
                 ) : null}
               </label>
 
