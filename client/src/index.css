@@ -13373,10 +13373,16 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   padding: 0;
   overflow: hidden;
   min-height: 640px;
+  max-height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
   position: sticky;
   top: 16px;
+}
+
+.sales-invoice-pdf-card .invoice-pdf-panel {
+  flex: 1;
+  min-height: 0;
 }
 
 .sales-invoice-pdf-card-title {
@@ -13391,26 +13397,66 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   flex: 1;
   min-height: 560px;
   height: 100%;
+  /* Keep overflow on the file area only so chrome (toolbars) never zooms away */
   overflow: hidden;
   background: #e8edf5;
+  position: relative;
+}
+
+.sales-invoice-pdf-card .invoice-pdf-panel,
+.invoice-recheck-pdf .invoice-pdf-panel {
+  min-height: 0;
 }
 
 .invoice-pdf-image {
   background: #fff;
 }
 
-.invoice-pdf-panel:fullscreen {
+.invoice-pdf-panel:fullscreen,
+.invoice-pdf-panel.is-fullscreen {
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
   background: #e8edf5;
+}
+
+.invoice-pdf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 10px;
+  background: var(--bg-surface, #fff);
+  border-bottom: 1px solid var(--border-default, #e5e7eb);
+  flex-shrink: 0;
+  z-index: 4;
+}
+
+.invoice-pdf-heading {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-primary, #0f172a);
+}
+
+.invoice-pdf-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 
 .invoice-pdf-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-default, #e5e7eb);
   background: var(--bg-surface, #fff);
   flex-shrink: 0;
+  z-index: 3;
 }
 
 .invoice-pdf-toolbar-group {
@@ -13419,12 +13465,20 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   gap: 8px;
 }
 
+.invoice-pdf-toolbar-pages {
+  margin-left: auto;
+}
+
 .invoice-pdf-toolbar-label {
   font-size: 12px;
   color: var(--text-secondary, #6b7280);
   min-width: 44px;
   text-align: center;
   font-weight: 500;
+}
+
+.invoice-pdf-toolbar-label-wide {
+  min-width: 88px;
 }
 
 .invoice-pdf-icon-btn {
@@ -13447,11 +13501,12 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 }
 
 .invoice-pdf-area {
-  flex: 1;
+  flex: 1 1 auto;
   overflow: hidden;
   min-height: 0;
   position: relative;
   user-select: none;
+  z-index: 1;
 }
 
 .invoice-pdf-canvas {
@@ -13461,6 +13516,15 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   padding: 24px;
   box-sizing: border-box;
   will-change: transform;
+  transform-origin: center top;
+}
+
+/* Zoom only the file — toolbar / action bar stay put */
+.invoice-pdf-zoom {
+  transform-origin: center top;
+  will-change: transform;
+  display: flex;
+  justify-content: center;
 }
 
 .invoice-pdf-placeholder,
@@ -13481,34 +13545,6 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   margin: 0 0 14px;
 }
 
-.invoice-pdf-floating {
-  position: absolute;
-  bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
-  background: #374151;
-  border-radius: 999px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
-}
-
-.invoice-pdf-floating-btn {
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  border-radius: 999px;
-  color: #fff;
-  cursor: pointer;
-  padding: 0;
-}
-
 .invoice-pdf-toast {
   position: absolute;
   top: 16px;
@@ -13522,7 +13558,8 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   white-space: nowrap;
-  z-index: 2;
+  z-index: 4;
+  pointer-events: none;
 }
 
 @media (max-width: 960px) {
@@ -13669,10 +13706,16 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   padding: 0;
   overflow: hidden;
   min-height: 640px;
+  max-height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
   position: sticky;
   top: 16px;
+}
+
+.invoice-recheck-pdf .invoice-pdf-panel {
+  flex: 1;
+  min-height: 0;
 }
 
 .invoice-recheck-panel-head {

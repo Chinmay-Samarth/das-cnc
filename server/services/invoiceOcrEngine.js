@@ -5,6 +5,7 @@ const { uploadFile } = require('../lib/storage');
 const { findExistingSupplier, supplierPayloadFromOcrDoc } = require('./girnSupplierEngine');
 const { finalizeOcrReview } = require('./invoiceReviewEngine');
 const { applyOcrMemory } = require('./supplierOcrMemoryEngine');
+const { isFuelDocument, isFuelLineDescription } = require('./invoiceFuelLine');
 
 const supabase = getDb();
 
@@ -58,7 +59,17 @@ function emptyToNull(value) {
 
 function toNumberOrNull(value) {
   if (value == null || value === '') return null;
-  const n = Number(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  let text = String(value).trim();
+  if (!text) return null;
+  // OCR often uses unicode minus / parentheses for credit round-off.
+  text = text
+    .replace(/[−–—]/g, '-')
+    .replace(/,/g, '')
+    .replace(/\s+/g, '');
+  const paren = /^\((.*)\)$/.exec(text);
+  if (paren) text = `-${paren[1]}`;
+  const n = Number(text.replace(/[^0-9.\-]/g, ''));
   return Number.isFinite(n) ? n : null;
 }
 
@@ -155,22 +166,113 @@ async function nextRegisterSerial(createdAt) {
   return `A${String(n).padStart(2, '0')}`;
 }
 
+function normalizeDiaDescription(text) {
+  return String(text || '')
+    .replace(/[Øø⌀∅φΦ]/g, 'dia ')
+    .replace(/\b(?:dia|diameter)\.?\b/gi, 'dia ')
+    // OCR often reads ø3.91 as 03.91 / O3.91 before a tool word
+    .replace(
+      /(?<![A-Za-z0-9.])[O0oQ]\s*(\d+\.\d{1,3})\s*(?=(?:SC\s*)?REAMER|DRILL|END\s*MILL|CUTTER|TAP\b|DIE\b|HSS|CARBIDE|INSERT|MM\b)/gi,
+      'dia $1 '
+    )
+    .replace(/\bSCREAMER\b/gi, 'SC REAMER')
+    .replace(/(\d)(SC\s*REAMER)/gi, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeLineKey(text) {
+  return normalizeDiaDescription(text)
+    .toLowerCase()
+    .replace(/[×x]/gi, ' x ')
+    .replace(/[^a-z0-9.\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sizeTokenFromKey(key) {
+  const dia = String(key || '').match(/\bdia\s+(\d+(?:\.\d+)?)/);
+  if (dia) return dia[1];
+  const ream = String(key || '').match(/(\d+\.\d{1,3})\s+(?:sc\s*)?ream/);
+  return ream ? ream[1] : '';
+}
+
 function normalizeLineItems(ocrResult) {
   const lines = Array.isArray(ocrResult?.line_items) ? ocrResult.line_items : [];
-  return lines.map((item) => {
-    const description = String(item?.description || '').trim();
+  const mapped = lines.map((item) => {
+    const description = normalizeDiaDescription(String(item?.description || '').trim());
     return {
       description,
       scanned_description: description,
       quantity: toNumberOrNull(item?.quantity),
       unit: '',
       unit_price: toNumberOrNull(item?.unit_price),
+      discount: toNumberOrNull(item?.discount) ?? 0,
       total: toNumberOrNull(item?.total),
+      round_off: toNumberOrNull(item?.round_off) ?? 0,
+      taxable: !isFuelLineDescription(description),
     };
   });
+
+  // Merge only true OCR duplicates — never collapse distinct dia sizes or
+  // different qty/amount rows (that was turning 2 reamers into qty 2040).
+  const out = [];
+  for (const line of mapped) {
+    const key = normalizeLineKey(line.description);
+    const size = sizeTokenFromKey(key);
+    const existing = out.find((row) => {
+      const rowKey = normalizeLineKey(row.description);
+      if (!key || !rowKey) return false;
+      const rowSize = sizeTokenFromKey(rowKey);
+      if (size && rowSize && size !== rowSize) return false;
+      const qtyA = line.quantity;
+      const qtyB = row.quantity;
+      const totA = line.total;
+      const totB = row.total;
+      // Different economics ⇒ different invoice lines
+      if (
+        qtyA != null &&
+        qtyB != null &&
+        Math.abs(Number(qtyA) - Number(qtyB)) > 0.01 &&
+        totA != null &&
+        totB != null &&
+        Math.abs(Number(totA) - Number(totB)) > 0.05
+      ) {
+        return false;
+      }
+      // STRICT: only merge exact normalized names. Substring merges collapsed
+      // distinct tool sizes / wrapped names into one fake row.
+      if (key === rowKey) return true;
+      return false;
+    });
+    if (!existing) {
+      out.push(line);
+      continue;
+    }
+    if (String(line.description || '').length > String(existing.description || '').length) {
+      existing.description = line.description;
+      existing.scanned_description = line.description;
+    }
+    // Same-name true duplicate: keep max qty/total (do not sum — summing was
+    // the 2-row → qty 2040 bug when OCR lost the diameter digit).
+    if (existing.quantity == null && line.quantity != null) {
+      existing.quantity = line.quantity;
+    }
+    if (existing.total == null && line.total != null) {
+      existing.total = line.total;
+    }
+    if (existing.unit_price == null && line.unit_price != null) {
+      existing.unit_price = line.unit_price;
+    }
+    if (!existing.discount && line.discount) {
+      existing.discount = line.discount;
+    }
+  }
+  return out;
 }
 
 function normalizeTaxItems(ocrResult) {
+  if (isFuelDocument(ocrResult)) return [];
   const lines = Array.isArray(ocrResult?.tax_lines) ? ocrResult.tax_lines : [];
   const mapped = lines
     .map((item) => {
@@ -216,21 +318,60 @@ function normalizeTaxItems(ocrResult) {
 
   const taxAmount = toNumberOrNull(ocrResult?.totals?.tax_amount);
   const baseAmount = toNumberOrNull(ocrResult?.totals?.base_amount);
-  if (!taxAmount) return [];
+  const grandTotal = toNumberOrNull(ocrResult?.totals?.total_amount);
+  const roundOff = toNumberOrNull(ocrResult?.totals?.round_off) || 0;
 
-  const gstin = String(ocrResult?.supplier?.gstin || '');
-  const stateCode = gstin.slice(0, 2);
-  const isIntraState = stateCode === '29' || !stateCode;
+  let resolvedTax = taxAmount;
+  if (!(resolvedTax > 0) && baseAmount > 0 && grandTotal > 0) {
+    // grand = base + tax + signed round  ⇒  tax = grand − base − round
+    resolvedTax = Math.round((grandTotal - baseAmount - roundOff) * 100) / 100;
+  }
+  const fuelSlip = isFuelDocument(ocrResult);
+  const totalsClosedWithoutTax =
+    grandTotal > 0 &&
+    baseAmount > 0 &&
+    Math.abs(grandTotal - baseAmount - roundOff) <= 1.5 &&
+    !(taxAmount > 0);
+  if (fuelSlip || totalsClosedWithoutTax) {
+    return [];
+  }
+  if (!(resolvedTax > 0) && baseAmount > 0) {
+    // Still invent default 18% GST when OCR omitted tax lines entirely.
+    resolvedTax = Math.round(baseAmount * 0.18 * 100) / 100;
+  }
+  if (!(resolvedTax > 0)) return [];
+
+  const COMPANY_STATE = '29';
+  const gstin = String(ocrResult?.supplier?.gstin || ocrResult?.supplier?.GSTIN || '');
+  const stateCode = /^\d{2}/.test(gstin) ? gstin.slice(0, 2) : '';
+  const billingState = String(
+    ocrResult?.supplier?.billing_state || ocrResult?.supplier?.state || ''
+  ).trim();
+  const isIntraState = !stateCode
+    ? !billingState || /karnataka|^ka$/i.test(billingState)
+    : stateCode === COMPANY_STATE;
+
+  const rawRate =
+    baseAmount > 0 ? Math.round((resolvedTax / baseAmount) * 10000) / 100 : 18;
+  const fullRates = [5, 12, 18, 28];
+  const matched = fullRates.find((r) => Math.abs(r - rawRate) < 0.35);
+  const fullRate = matched || (rawRate > 0.5 && rawRate < 40 ? rawRate : 18);
 
   if (isIntraState) {
-    const half = Math.round((taxAmount / 2) * 100) / 100;
+    const halfRate = Math.round((fullRate / 2) * 100) / 100;
+    const half = Math.round((resolvedTax / 2) * 100) / 100;
     return [
-      { kind: 'CGST', rate: 9, base: baseAmount, amount: half },
-      { kind: 'SGST', rate: 9, base: baseAmount, amount: Math.round((taxAmount - half) * 100) / 100 },
+      { kind: 'CGST', rate: halfRate, base: baseAmount, amount: half },
+      {
+        kind: 'SGST',
+        rate: halfRate,
+        base: baseAmount,
+        amount: Math.round((resolvedTax - half) * 100) / 100,
+      },
     ];
   }
 
-  return [{ kind: 'IGST', rate: 18, base: baseAmount, amount: taxAmount }];
+  return [{ kind: 'IGST', rate: fullRate, base: baseAmount, amount: resolvedTax }];
 }
 
 async function updateInvoiceStatus(invoiceId, status, extra = null) {
@@ -577,6 +718,23 @@ async function processInvoiceOCR(invoiceId, file, publicUrl, options = {}) {
     existing?.register_serial ||
     (await nextRegisterSerial(existing?.created_at || new Date()));
 
+  const baseAmount = toNumberOrNull(ocrResult?.totals?.base_amount);
+  const totalAmount = toNumberOrNull(ocrResult?.totals?.total_amount);
+  let taxAmount = toNumberOrNull(ocrResult?.totals?.tax_amount);
+  if (taxAmount == null && taxItems.length) {
+    taxAmount = taxItems.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  }
+  // Prefer signed residual from grand total when it is a typical round-off (±₹1).
+  // OCR minus / parentheses → negative; otherwise positive.
+  let roundOff = toNumberOrNull(ocrResult?.totals?.round_off);
+  if (baseAmount != null && totalAmount != null && taxAmount != null) {
+    const residual =
+      Math.round((totalAmount - baseAmount - taxAmount) * 100) / 100;
+    if (Math.abs(residual) <= 1.05) {
+      roundOff = residual;
+    }
+  }
+
   const invoiceDraft = {
     file_url: publicUrl,
     invoice_number: emptyToNull(ocrResult?.invoice?.number),
@@ -584,10 +742,10 @@ async function processInvoiceOCR(invoiceId, file, publicUrl, options = {}) {
     due_date: dueDate,
     credit_period_days: creditPeriodDays,
     register_serial: registerSerial,
-    base_amount: toNumberOrNull(ocrResult?.totals?.base_amount),
-    total_amount: toNumberOrNull(ocrResult?.totals?.total_amount),
-    tax_amount: toNumberOrNull(ocrResult?.totals?.tax_amount),
-    round_off: toNumberOrNull(ocrResult?.totals?.round_off),
+    base_amount: baseAmount,
+    total_amount: totalAmount,
+    tax_amount: taxAmount,
+    round_off: roundOff,
     line_items: lineItems,
     tax_items: taxItems,
     raw_ocr_response: ocrResult,

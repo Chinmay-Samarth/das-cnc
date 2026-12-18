@@ -1,6 +1,7 @@
 import { CATEGORY_OPTIONS } from '../girn/girnCategoryConfig';
 import { Plus, Trash2 } from 'lucide-react';
 import useHandPanScroll from './useHandPanScroll';
+import { isFuelInvoiceLine } from './invoiceFuelLine';
 
 function fmt(value) {
   const n = Number(value);
@@ -37,16 +38,17 @@ export default function InvoiceRecheckLineTable({
             <th>Category</th>
             <th>Qty</th>
             <th>Rate</th>
+            <th title="Discount ₹ or Disc% from the invoice column">Discount</th>
             <th>Tax</th>
             <th>Amount</th>
-            <th title="Difference when amount ≠ qty × rate">Round off</th>
+            <th title="Difference when amount ≠ qty × rate − discount">Round off</th>
             <th aria-label="Actions" />
           </tr>
         </thead>
         <tbody>
           {lines.length === 0 ? (
             <tr>
-              <td colSpan={9} className="invoice-recheck-empty">
+              <td colSpan={10} className="invoice-recheck-empty">
                 No line items. Add a line if the invoice has items OCR did not pick up.
               </td>
             </tr>
@@ -57,14 +59,22 @@ export default function InvoiceRecheckLineTable({
             const sev = issue.severity || 'warning';
             const qtyN = Number(line.quantity);
             const rateN = Number(line.unit_price);
+            const discN = Number(line.discount);
             const totalN = Number(line.total);
+            let expected = null;
+            if (Number.isFinite(qtyN) && Number.isFinite(rateN) && qtyN > 0 && rateN > 0) {
+              expected = qtyN * rateN;
+              if (Number.isFinite(discN) && discN > 0) {
+                if (discN <= expected && Math.abs(expected - discN - totalN) <= Math.abs(expected * (1 - discN / 100) - totalN)) {
+                  expected -= discN;
+                } else if (discN <= 100) {
+                  expected *= 1 - discN / 100;
+                }
+              }
+            }
             const computedRound =
-              Number.isFinite(qtyN) &&
-              Number.isFinite(rateN) &&
-              Number.isFinite(totalN) &&
-              qtyN > 0 &&
-              rateN > 0
-                ? Math.round((totalN - qtyN * rateN) * 100) / 100
+              expected != null && Number.isFinite(totalN)
+                ? Math.round((totalN - expected) * 100) / 100
                 : Number(line.round_off) || 0;
             const showRound = Math.abs(computedRound) >= 0.01;
 
@@ -139,13 +149,29 @@ export default function InvoiceRecheckLineTable({
                     aria-invalid={Boolean(issue.unit_price)}
                   />
                 </td>
+                <td>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="invoice-recheck-input invoice-recheck-input-num"
+                    value={line.discount ?? ''}
+                    onChange={(e) => onChange(idx, 'discount', e.target.value)}
+                    aria-label={`Discount for line ${idx + 1}`}
+                    title="Discount amount or Disc%"
+                  />
+                </td>
                 <td className="invoice-recheck-tax-cell">
                   <input
                     type="checkbox"
                     checked={line.taxable !== false}
                     onChange={(e) => onTaxableChange?.(idx, e.target.checked)}
                     aria-label={`Tax applies to line ${idx + 1}`}
-                    title="Include this line in the taxable base"
+                    title={
+                      isFuelInvoiceLine(line)
+                        ? 'Petrol/diesel pump sales are outside GST'
+                        : 'Include this line in the taxable base'
+                    }
                   />
                 </td>
                 <td

@@ -72,6 +72,16 @@ function taxAmountFromInvoice(invoice) {
   return Number.isFinite(sum) ? String(round2(sum)) : '';
 }
 
+function taxContextFromInvoice(inv = {}, suggested = null) {
+  return {
+    supplierGstin: inv.suppliers?.GSTIN || suggested?.GSTIN || '',
+    supplierStateCode:
+      inv.suppliers?.state || suggested?.state || suggested?.billing_state || '',
+    companyStateCode: '29',
+    companyGstin: '29AADCD1594JIZC',
+  };
+}
+
 function computeExpectedGrand(baseAmount, taxAmount, roundOff, untaxedAmount = 0) {
   const base = Number(baseAmount);
   const tax = Number(taxAmount);
@@ -81,8 +91,8 @@ function computeExpectedGrand(baseAmount, taxAmount, roundOff, untaxedAmount = 0
   return round2(
     base +
       (Number.isFinite(untaxed) ? untaxed : 0) +
-      tax -
-      (Number.isFinite(round) ? Math.abs(round) : 0)
+      tax +
+      (Number.isFinite(round) ? round : 0)
   );
 }
 
@@ -127,6 +137,7 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
       round_off: inv.round_off,
     },
     mode: 'load',
+    taxContext: taxContextFromInvoice(inv, reviewData.suggested_supplier || row.suggested),
   });
   const lines = repaired.lines;
   const taxes = repaired.taxes;
@@ -694,6 +705,7 @@ export default function InvoiceBulkReviewPage() {
                 round_off: inv.round_off,
               },
               mode: 'load',
+              taxContext: taxContextFromInvoice(inv, data.suggested_supplier || mergedPreview.suggested),
             });
             const repairedTax = round2(
               repaired.taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
@@ -1080,6 +1092,7 @@ export default function InvoiceBulkReviewPage() {
           round_off: inv.round_off,
         },
         mode: 'load',
+        taxContext: taxContextFromInvoice(inv, row.suggested),
       });
       const taxTotal = round2(
         repaired.taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)

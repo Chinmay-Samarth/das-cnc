@@ -2,6 +2,7 @@ const { getDb } = require('../lib/db');
 const { getCategoryConfig, categoryFromMasterSlug } = require('../config/girnCategoryConfig');
 const { classifyLineItems, inferItemCode } = require('./girnItemClassifier');
 const { lookupSupplierItemAlias, upsertSupplierItemAliases } = require('./invoiceAliasEngine');
+const { applyFuelUntaxed, isFuelInvoiceLine } = require('./invoiceFuelLine');
 
 const supabase = getDb();
 
@@ -226,9 +227,8 @@ function inferUntaxedLines(lines, taxes) {
 }
 
 /**
- * Keep taxable + untaxed + tax − |round_off| = total so OCR misreads
- * cannot leave a ₹1 gap on the purchase invoice.
- * Round off is always deducted (never added).
+ * Keep taxable + untaxed + tax + signed round_off = total.
+ * Round off may be negative (OCR minus) or positive; prefer residual from grand total.
  */
 function reconcileInvoiceTotals({
   baseAmount,
@@ -241,24 +241,30 @@ function reconcileInvoiceTotals({
   const tax = toNumberOrNull(taxAmount);
   let round = toNumberOrNull(roundOff);
   const untaxed = toNumberOrNull(untaxedAmount) ?? 0;
+  const total = toNumberOrNull(totalAmount);
 
   if (base == null || tax == null) {
     return {
       base_amount: baseAmount,
       tax_amount: taxAmount,
-      round_off: round != null ? round2(Math.abs(round)) : 0,
+      round_off: round != null ? round2(round) : 0,
       total_amount: totalAmount,
     };
   }
 
+  if (total != null) {
+    const residual = round2(total - base - Math.max(0, untaxed) - tax);
+    if (Math.abs(residual) <= 1.05) {
+      round = residual;
+    }
+  }
   if (round == null) round = 0;
-  round = Math.abs(round);
 
   return {
     base_amount: round2(base),
     tax_amount: round2(tax),
     round_off: round2(round),
-    total_amount: round2(base + Math.max(0, untaxed) + tax - round),
+    total_amount: round2(base + Math.max(0, untaxed) + tax + round),
   };
 }
 
@@ -290,8 +296,10 @@ function enrichLineForReview(lineItem, classification = {}) {
     quantity: lineItem.quantity ?? null,
     unit: lineItem.unit || '',
     unit_price: lineItem.unit_price ?? null,
+    discount: lineItem.discount ?? 0,
     total: lineItem.total ?? null,
-    taxable: lineItem.taxable !== false,
+    round_off: lineItem.round_off ?? 0,
+    taxable: lineItem.taxable !== false && !isFuelInvoiceLine(lineItem),
     match_confidence: classification.match_confidence || lineItem.match_confidence || 'none',
     match_source: classification.match_source || lineItem.match_source || null,
   };
@@ -676,9 +684,10 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
       quantity: line.quantity ?? null,
       unit: line.unit || '',
       unit_price: line.unit_price ?? null,
+      discount: line.discount ?? 0,
       total: line.total ?? null,
       round_off: line.round_off ?? 0,
-      taxable: line.taxable !== false,
+      taxable: line.taxable === true ? true : line.taxable === false ? false : !isFuelInvoiceLine(line),
       match_confidence: hasMaster ? line.match_confidence || 'manual' : 'none',
       match_source: hasMaster ? line.match_source || 'client' : null,
     };
@@ -1065,17 +1074,27 @@ async function finalizeOcrReview(invoiceId, doc, invoiceDraft) {
     }
   }
 
-  const inferred = inferUntaxedLines(enrichedLines, invoiceDraft.tax_items || []);
+  const fuelMarked = applyFuelUntaxed(enrichedLines);
+  const inferred = inferUntaxedLines(fuelMarked, invoiceDraft.tax_items || []);
   const lineItems = inferred.lines;
   let baseAmount = invoiceDraft.base_amount;
   let totalAmount = invoiceDraft.total_amount;
-  if (inferred.inferred) {
+  let taxItems = invoiceDraft.tax_items || [];
+  let taxAmount = invoiceDraft.tax_amount;
+  const untaxedAmt = untaxedLineTotal(lineItems);
+  const taxedAmt = round2(activeLineTotal(lineItems) - untaxedAmt);
+  if (taxedAmt <= 0.05 && untaxedAmt > 0.05) {
+    taxItems = [];
+    taxAmount = 0;
+    baseAmount = 0;
+    if (!(Number(totalAmount) > 0)) totalAmount = untaxedAmt;
+  } else if (inferred.inferred) {
     const reconciledDraft = reconcileInvoiceTotals({
       baseAmount: inferred.baseAmount,
       taxAmount: invoiceDraft.tax_amount,
       roundOff: invoiceDraft.round_off ?? 0,
       totalAmount: invoiceDraft.total_amount,
-      untaxedAmount: untaxedLineTotal(lineItems),
+      untaxedAmount: untaxedAmt,
     });
     baseAmount = reconciledDraft.base_amount;
     totalAmount = reconciledDraft.total_amount;
@@ -1084,6 +1103,8 @@ async function finalizeOcrReview(invoiceId, doc, invoiceDraft) {
   const updatePayload = {
     ...invoiceDraft,
     line_items: lineItems,
+    tax_items: taxItems,
+    tax_amount: taxAmount,
     base_amount: baseAmount,
     total_amount: totalAmount,
     ocr_confidence_level: ocrConfidenceLevel,

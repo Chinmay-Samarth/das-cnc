@@ -296,7 +296,7 @@ export function buildInvoiceReviewIssues({
       title: 'Grand total does not balance',
       message: `Taxable${
         untaxedLinesTotal > 0.05 ? ' + no tax' : ''
-      } + tax − round off = ₹${formatMoney(expectedGrandTotal)}, but grand total is ₹${formatMoney(
+      } + tax ± round off = ₹${formatMoney(expectedGrandTotal)}, but grand total is ₹${formatMoney(
         header?.total_amount
       )}.`,
     });
@@ -525,7 +525,21 @@ export function buildInvoiceReviewIssues({
     }
 
     if (Number.isFinite(qty) && Number.isFinite(rate)) {
-      const expected = round2(qty * rate);
+      let expected = round2(qty * rate);
+      const disc = line.discount === '' || line.discount == null ? 0 : Number(line.discount);
+      if (Number.isFinite(disc) && disc > 0) {
+        const asAbs = round2(expected - disc);
+        const asPct = disc <= 100 ? round2(expected * (1 - disc / 100)) : null;
+        if (Number.isFinite(total)) {
+          const errAbs = Math.abs(asAbs - total);
+          const errPct = asPct == null ? Infinity : Math.abs(asPct - total);
+          expected = errPct < errAbs && asPct != null ? asPct : asAbs;
+        } else if (disc <= 100) {
+          expected = asPct != null ? asPct : expected;
+        } else {
+          expected = asAbs;
+        }
+      }
       const delta = Number.isFinite(total) ? round2(total - expected) : 0;
       if (Number.isFinite(total) && Math.abs(delta) > 0.05) {
         // Small gap is line round-off (shown in Round off column) — not a row error
@@ -544,8 +558,8 @@ export function buildInvoiceReviewIssues({
             ? `Line ${idx + 1} round off ₹${formatMoney(delta)}`
             : `Line ${idx + 1} amount mismatch`,
           message: isRoundGap
-            ? `Qty × rate = ₹${formatMoney(expected)}; printed amount ₹${formatMoney(total)} (round off ₹${formatMoney(delta)}).`
-            : `Qty × rate = ₹${formatMoney(expected)} but amount is ₹${formatMoney(total)}.`,
+            ? `Qty × rate${disc ? ' − discount' : ''} = ₹${formatMoney(expected)}; printed amount ₹${formatMoney(total)} (round off ₹${formatMoney(delta)}).`
+            : `Qty × rate${disc ? ' − discount' : ''} = ₹${formatMoney(expected)} but amount is ₹${formatMoney(total)}.`,
           rowIndex: idx,
         });
       }

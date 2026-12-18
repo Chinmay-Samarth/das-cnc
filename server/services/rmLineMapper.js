@@ -24,8 +24,15 @@ function escapeRegex(text) {
 function normalizeText(value) {
   return String(value || '')
     .toLowerCase()
-    .replace(/[Øø⌀]/g, 'dia ')
-    .replace(/\bdia\.?\b/g, 'dia ')
+    .replace(/[Øø⌀∅φΦ]/g, 'dia ')
+    .replace(/\b(?:dia|diameter)\.?\b/g, 'dia ')
+    // OCR: ø3.91 → 03.91 / o3.91 / O3.91 before tool words
+    .replace(
+      /(?<![a-z0-9.])[o0q]\s*(\d+\.\d{1,3})\s*(?=(?:sc\s*)?reamer|drill|end\s*mill|cutter|tap\b|die\b|hss|carbide|insert|mm\b)/g,
+      'dia $1 '
+    )
+    .replace(/\bscreamer\b/g, 'sc reamer')
+    .replace(/(\d)(sc\s*reamer)/g, '$1 $2')
     .replace(/[×x]/gi, ' x ')
     .replace(/[^a-z0-9.\s-]+/g, ' ')
     .replace(/\s+/g, ' ')

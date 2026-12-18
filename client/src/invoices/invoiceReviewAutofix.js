@@ -3,6 +3,7 @@ import {
   sumTaxedLineTotal,
   sumUntaxedLineTotal,
 } from './invoiceReviewIssues';
+import { applyFuelUntaxed } from './invoiceFuelLine';
 
 const TAX_KINDS = new Set(['CGST', 'SGST', 'IGST', 'UTGST']);
 const COMMON_RATES = [0.1, 0.25, 1, 1.5, 2.5, 3, 5, 6, 7.5, 9, 12, 14, 18, 28];
@@ -42,13 +43,14 @@ function taxSum(taxes) {
   return money((Array.isArray(taxes) ? taxes : []).reduce((sum, tax) => sum + (Number(tax?.amount) || 0), 0));
 }
 
+/** Grand total = base + untaxed + tax + signed round_off (minus adds a negative). */
 function expectedTotal(base, taxes, roundOff, untaxed) {
   const round = Number(roundOff);
   return money(
     money(base) +
       money(untaxed) +
-      taxSum(taxes) -
-      (Number.isFinite(round) ? Math.abs(round) : 0)
+      taxSum(taxes) +
+      (Number.isFinite(round) ? round : 0)
   );
 }
 
@@ -129,7 +131,9 @@ function removeTaxLabelLines(lines, taxes) {
 }
 
 function isRoundOffText(text) {
-  return /^(round\s*off|roundoff|r\/?off)$/i.test(String(text || '').trim());
+  return /^(round\s*off|roundoff|r\/?off|rounding(?:\s*adjustment)?|(?:add\/?less\s*)?adjustments?)$/i.test(
+    String(text || '').trim()
+  );
 }
 
 function removeRoundOffLines(lines, header) {
@@ -138,14 +142,14 @@ function removeRoundOffLines(lines, header) {
   if (!roundLines.length || roundLines.length === list.filter(isActiveLine).length) {
     return { lines: list, header };
   }
+  // Keep the printed sign (OCR minus / credit → negative round off).
   const delta = money(roundLines.reduce((sum, line) => sum + (Number(line.total) || 0), 0));
   if (Math.abs(delta) > 1) return { lines: list, header };
   const nextLines = list.filter((line) => !roundLines.includes(line));
   const current = Number(header?.round_off);
   const currentRound = Number.isFinite(current) ? current : 0;
-  // Round off is always a deduction — store positive magnitude.
   if (Math.abs(currentRound) < 0.001 && Math.abs(delta) > 0.005) {
-    return { lines: nextLines, header: { ...header, round_off: Math.abs(delta) } };
+    return { lines: nextLines, header: { ...header, round_off: delta } };
   }
   return { lines: nextLines, header };
 }
@@ -306,33 +310,106 @@ function resolveIgstMix(taxes, base, header, untaxed) {
   return best;
 }
 
-function synthesizeTaxPair(base, header, untaxed) {
-  const scanned = scannedTotal(header);
-  if (scanned == null || !(Number(base) > 0)) return [];
-  const round = Number(header?.round_off);
-  const roundPart = Number.isFinite(round) ? round : 0;
-  const implied = money(scanned - money(base) - money(untaxed) - roundPart);
-  if (implied <= 0.05) return [];
-  const rawRate = (implied / Number(base)) * 100;
-  const full = FULL_GST_RATES.find((rate) => Math.abs(rate - rawRate) < 0.35);
-  if (!full) return [];
-  const half = money(full / 2);
-  const halfAmount = money(implied / 2);
+function stateCodeFromGstin(gstin) {
+  const g = String(gstin || '')
+    .trim()
+    .toUpperCase();
+  if (g.length >= 2 && /^\d{2}/.test(g)) return g.slice(0, 2);
+  return null;
+}
+
+function normalizeStateCode(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  if (/^\d{1,2}$/.test(raw)) return raw.padStart(2, '0');
+  // e.g. "Karnataka" / "KA" — leave null; GSTIN drives location.
+  return null;
+}
+
+/**
+ * When tax rows are missing, invent CGST+SGST (same state) or IGST (other state)
+ * from supplier GSTIN / state vs company state (default Karnataka 29).
+ */
+function synthesizeTaxLegs(base, header, untaxed, taxContext = {}) {
   const baseAmount = money(base);
+  if (!(baseAmount > 0)) return [];
+
+  const scanned = scannedTotal(header);
+  const roundPart = Number(header?.round_off);
+  const signedRound = Number.isFinite(roundPart) ? roundPart : 0;
+  let taxAmount = null;
+  let fullRate = 18;
+
+  if (scanned != null) {
+    // scanned = base + untaxed + tax + signed round_off
+    const implied = money(scanned - baseAmount - money(untaxed) - signedRound);
+    if (implied > 0.05) {
+      taxAmount = implied;
+      const rawRate = (implied / baseAmount) * 100;
+      const matched = FULL_GST_RATES.find((rate) => Math.abs(rate - rawRate) < 0.35);
+      if (matched) fullRate = matched;
+      else if (rawRate > 0.5 && rawRate < 40) fullRate = money(rawRate);
+      else {
+        taxAmount = money(baseAmount * 0.18);
+        fullRate = 18;
+      }
+    }
+  }
+
+  const headerTax = Number(header?.tax_amount);
+  if ((taxAmount == null || taxAmount <= 0.05) && Number.isFinite(headerTax) && headerTax > 0.05) {
+    taxAmount = money(headerTax);
+    const rawRate = (taxAmount / baseAmount) * 100;
+    const matched = FULL_GST_RATES.find((rate) => Math.abs(rate - rawRate) < 0.35);
+    fullRate = matched || (rawRate > 0.5 && rawRate < 40 ? money(rawRate) : 18);
+  }
+
+  if (taxAmount == null || taxAmount <= 0.05) {
+    // Bill already ties out without GST (fuel pump / tax-inclusive).
+    if (scanned != null && money(scanned - baseAmount - money(untaxed) + roundPart) <= 0.05) {
+      return [];
+    }
+    // Still invent default GST when lines have a taxable base but no tax rows.
+    fullRate = 18;
+    taxAmount = money(baseAmount * (fullRate / 100));
+  }
+
+  const company =
+    normalizeStateCode(taxContext.companyStateCode) ||
+    stateCodeFromGstin(taxContext.companyGstin) ||
+    '29';
+  const supplier =
+    stateCodeFromGstin(taxContext.supplierGstin) ||
+    normalizeStateCode(taxContext.supplierStateCode);
+  const isIntra = !supplier || supplier === company;
+
+  if (isIntra) {
+    const halfRate = money(Number(fullRate) / 2);
+    const halfAmount = money(taxAmount / 2);
+    return [
+      { kind: 'CGST', rate: halfRate, base: baseAmount, amount: halfAmount },
+      { kind: 'SGST', rate: halfRate, base: baseAmount, amount: money(taxAmount - halfAmount) },
+    ];
+  }
+
   return [
-    { kind: 'CGST', rate: half, base: baseAmount, amount: halfAmount },
-    { kind: 'SGST', rate: half, base: baseAmount, amount: halfAmount },
+    {
+      kind: 'IGST',
+      rate: money(fullRate),
+      base: baseAmount,
+      amount: money(taxAmount),
+    },
   ];
 }
 
 /** CGST and SGST are both required when the invoice is not IGST. */
-function repairTaxPair(taxes, base, header, untaxed) {
+function repairTaxPair(taxes, base, header, untaxed, taxContext = {}) {
   const hasCgst = taxes.some((tax) => kindOf(tax) === 'CGST');
   const hasSgst = taxes.some((tax) => isSgstFamily(kindOf(tax)));
   const hasIgst = taxes.some((tax) => kindOf(tax) === 'IGST');
   if (hasIgst || (hasCgst && hasSgst)) return taxes;
   if (!hasCgst && !hasSgst) {
-    const created = synthesizeTaxPair(base, header, untaxed);
+    const created = synthesizeTaxLegs(base, header, untaxed, taxContext);
     return created.length ? created : taxes;
   }
 
@@ -382,41 +459,194 @@ function balanceSplitPair(taxes, base) {
   return taxes.map((tax) => (tax === cgst || tax === sgst ? { ...tax, amount: expected } : tax));
 }
 
-function chooseTaxStructure(taxes, base, header, untaxed, { editing }) {
+function chooseTaxStructure(taxes, base, header, untaxed, { editing, taxContext }) {
+  if (!editing && money(base) <= 0.05) {
+    // Fuel / all-untaxed slips: do not invent or keep GST rows.
+    return [];
+  }
   let rows = Array.isArray(taxes) ? taxes : [];
   if (!editing) rows = inferRates(rows);
   rows = dedupeKinds(rows, base, header, untaxed);
   if (editing) return rows;
   rows = resolveIgstMix(rows, base, header, untaxed);
-  rows = repairTaxPair(rows, base, header, untaxed);
+  rows = repairTaxPair(rows, base, header, untaxed, taxContext);
   return rows;
+}
+
+/** Collapse near-duplicate item rows (same master / same normalized name / same rate). */
+function normalizeDiaText(text) {
+  return String(text || '')
+    .replace(/[Øø⌀∅φΦ]/g, 'dia ')
+    .replace(/\b(?:dia|diameter)\.?\b/gi, 'dia ')
+    .replace(
+      /(?<![A-Za-z0-9.])[O0oQ]\s*(\d+\.\d{1,3})\s*(?=(?:SC\s*)?REAMER|DRILL|END\s*MILL|CUTTER|TAP\b|DIE\b|HSS|CARBIDE|INSERT|MM\b)/gi,
+      'dia $1 '
+    )
+    .replace(/\bSCREAMER\b/gi, 'SC REAMER')
+    .replace(/(\d)(SC\s*REAMER)/gi, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeLineKey(text) {
+  return normalizeDiaText(text)
+    .toLowerCase()
+    .replace(/[×x]/gi, ' x ')
+    .replace(/[^a-z0-9.\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sizeTokenFromKey(key) {
+  const dia = String(key || '').match(/\bdia\s+(\d+(?:\.\d+)?)/);
+  if (dia) return dia[1];
+  const ream = String(key || '').match(/(\d+\.\d{1,3})\s+(?:sc\s*)?ream/);
+  return ream ? ream[1] : '';
+}
+
+function lineUnitPrice(line) {
+  const n = Number(line?.unit_price);
+  return Number.isFinite(n) ? money(n) : null;
+}
+
+function linesAreEquivalent(a, b) {
+  if (!a || !b) return false;
+  const aMaster = a.master_record_id ? String(a.master_record_id) : '';
+  const bMaster = b.master_record_id ? String(b.master_record_id) : '';
+  // Same master still needs matching size when both descriptions carry one
+  // (dia 3.91 vs dia 4.91 must never collapse).
+  const aKey = normalizeLineKey(lineText(a));
+  const bKey = normalizeLineKey(lineText(b));
+  const aSize = sizeTokenFromKey(aKey);
+  const bSize = sizeTokenFromKey(bKey);
+  if (aSize && bSize && aSize !== bSize) return false;
+
+  if (aMaster && bMaster && aMaster === bMaster) return true;
+
+  if (!aKey || !bKey) return false;
+  if (aKey === bKey) return true;
+
+  // Different qty AND amount ⇒ distinct invoice rows (do not sum into one).
+  const qtyA = Number(a.quantity);
+  const qtyB = Number(b.quantity);
+  const totA = Number(a.total);
+  const totB = Number(b.total);
+  if (
+    Number.isFinite(qtyA) &&
+    Number.isFinite(qtyB) &&
+    Math.abs(qtyA - qtyB) > 0.01 &&
+    Number.isFinite(totA) &&
+    Number.isFinite(totB) &&
+    Math.abs(totA - totB) > 0.05
+  ) {
+    return false;
+  }
+
+  // STRICT: do not merge on substring names — that collapsed dia 3.91 / 4.91
+  // and description wraps into one row. Exact key (or same master+size) only.
+  return false;
+}
+
+function mergeLinePair(keep, drop) {
+  const qtyA = Number(keep.quantity);
+  const qtyB = Number(drop.quantity);
+  const totalA = Number(keep.total);
+  const totalB = Number(drop.total);
+  const rateA = lineUnitPrice(keep);
+  const rateB = lineUnitPrice(drop);
+  const textA = lineText(keep);
+  const textB = lineText(drop);
+  const next = { ...keep };
+
+  if (textB.length > textA.length) {
+    next.scanned_description = normalizeDiaText(
+      drop.scanned_description || drop.description || textB
+    );
+    next.description = next.scanned_description;
+  }
+  if (!next.master_record_id && drop.master_record_id) {
+    next.master_record_id = drop.master_record_id;
+    next.master_record_label = drop.master_record_label || '';
+    next.master_slug = drop.master_slug || next.master_slug;
+    next.item_category = drop.item_category || next.item_category;
+  }
+  // Do not sum qty/total — that created fake combined rows (2 reamers → qty 2040).
+  // Keep the side that already has economics; fill blanks from the other.
+  if (!Number.isFinite(qtyA) && Number.isFinite(qtyB)) {
+    next.quantity = qtyB;
+  }
+  if (!Number.isFinite(totalA) && Number.isFinite(totalB)) {
+    next.total = totalB;
+  }
+  if (rateA == null && rateB != null) next.unit_price = rateB;
+  const discA = Number(keep.discount);
+  const discB = Number(drop.discount);
+  if ((!Number.isFinite(discA) || discA === 0) && Number.isFinite(discB) && discB !== 0) {
+    next.discount = discB;
+  }
+  // Prefer taxed when either side is taxed.
+  next.taxable = !(keep.taxable === false && drop.taxable === false);
+  return next;
+}
+
+function dedupeEquivalentLines(lines) {
+  const list = Array.isArray(lines) ? [...lines] : [];
+  if (list.length < 2) return list;
+
+  const activeIdx = [];
+  list.forEach((line, idx) => {
+    if (isActiveLine(line)) activeIdx.push(idx);
+  });
+  if (activeIdx.length < 2) return list;
+
+  const drop = new Set();
+  for (let i = 0; i < activeIdx.length; i += 1) {
+    const ai = activeIdx[i];
+    if (drop.has(ai)) continue;
+    for (let j = i + 1; j < activeIdx.length; j += 1) {
+      const bi = activeIdx[j];
+      if (drop.has(bi)) continue;
+      if (!linesAreEquivalent(list[ai], list[bi])) continue;
+      list[ai] = mergeLinePair(list[ai], list[bi]);
+      drop.add(bi);
+    }
+  }
+  if (!drop.size) return list;
+  return list.filter((_, idx) => !drop.has(idx));
 }
 
 function applyRoundOff(header, base, taxes, untaxed) {
   const scanned = scannedTotal(header);
   if (scanned == null) return header;
+  // Prefer residual from grand total: round_off = grand − (base + untaxed + tax).
+  const residual = money(scanned - money(base) - money(untaxed) - taxSum(taxes));
+  if (Math.abs(residual) > 1.05) return header;
+
   const current = Number(header?.round_off);
   const currentRound = Number.isFinite(current) ? current : 0;
-  if (Math.abs(currentRound) >= 0.001) {
-    // Normalize any legacy signed value to a positive deduction.
-    if (currentRound < 0) return { ...header, round_off: Math.abs(currentRound) };
+  // Keep OCR sign when it already matches the residual; otherwise set from grand total.
+  if (Math.abs(currentRound) >= 0.001 && Math.abs(currentRound - residual) <= 0.02) {
     return header;
   }
-  // parts − round_off = scanned  ⇒  round_off = parts − scanned (deduction only)
-  const deduction = money(money(base) + money(untaxed) + taxSum(taxes) - scanned);
-  if (deduction > 0.005 && deduction <= 1) {
-    return { ...header, round_off: deduction };
+  if (Math.abs(residual) < 0.005) {
+    if (Math.abs(currentRound) < 0.005) return header;
+    return { ...header, round_off: 0 };
   }
-  return header;
+  return { ...header, round_off: residual };
 }
 
 /**
  * Fix invoice review errors that can be checked against the scanned grand total.
- * Duplicate tax kinds are removed. If grand total still does not tally after
- * round-off inference, set grand total = taxable + untaxed + tax − round off
- * so the balance error is cleared when the parts are known.
+ * Duplicate tax kinds are removed. Round off is signed (OCR minus → negative).
+ * If grand total still does not tally, set it to base + untaxed + tax + round_off.
  */
-export function repairInvoiceDraft({ lines, taxes, header, mode = 'load' }) {
+export function repairInvoiceDraft({
+  lines,
+  taxes,
+  header,
+  mode = 'load',
+  taxContext = {},
+} = {}) {
   const editing = mode === 'edit';
   const sourceLines = Array.isArray(lines) ? lines : [];
   const sourceTaxes = Array.isArray(taxes) ? taxes : [];
@@ -424,18 +654,23 @@ export function repairInvoiceDraft({ lines, taxes, header, mode = 'load' }) {
 
   let nextHeader = { ...sourceHeader };
   let nextLines = editing ? sourceLines : fillEmptyLineTotals(sourceLines);
+  nextLines = applyFuelUntaxed(nextLines);
   if (!editing) {
     nextLines = removeTaxLabelLines(nextLines, sourceTaxes);
     const roundOffCleaned = removeRoundOffLines(nextLines, nextHeader);
     nextLines = roundOffCleaned.lines;
     nextHeader = roundOffCleaned.header;
+    nextLines = dedupeEquivalentLines(nextLines);
     const inferred = inferUntaxedLines(nextLines, sourceTaxes);
     if (inferred.inferred) nextLines = inferred.lines;
   }
 
   let base = taxableBase(nextLines, nextHeader);
   let untaxed = sumUntaxedLineTotal(nextLines);
-  let structured = chooseTaxStructure(sourceTaxes, base, nextHeader, untaxed, { editing });
+  let structured = chooseTaxStructure(sourceTaxes, base, nextHeader, untaxed, {
+    editing,
+    taxContext,
+  });
 
   if (!editing) {
     const inferred = inferUntaxedLines(nextLines, structured);
@@ -455,10 +690,10 @@ export function repairInvoiceDraft({ lines, taxes, header, mode = 'load' }) {
   }
   if (!editing) nextHeader = applyRoundOff(nextHeader, base, nextTaxes, untaxed);
 
-  // Last resort: when parts are known, force grand = base+untaxed+tax−|round_off|
+  // Last resort: when parts are known, force grand = base+untaxed+tax+signed round_off
   const taxTotal = taxSum(nextTaxes);
   const expectedGrand = money(
-    money(base) + money(untaxed) + taxTotal - Math.abs(money(nextHeader.round_off))
+    money(base) + money(untaxed) + taxTotal + money(nextHeader.round_off)
   );
   const hasParts = money(base) > 0.005 || money(untaxed) > 0.005 || taxTotal > 0.005;
   if (

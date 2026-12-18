@@ -65,6 +65,7 @@ export default function InvoicePdfViewer({
   file,
   fileName = '',
   title = 'Invoice',
+  heading = 'Source file',
   emptyTitle = 'No file yet',
   emptyDescription = 'Upload an invoice PDF or image (JPG, PNG, etc.) to preview it here.',
   emptyActionLabel,
@@ -387,7 +388,44 @@ export default function InvoicePdfViewer({
   const showLoading = externalLoading || resolving || (file && !resolvedFile && !resolveError);
 
   return (
-    <div ref={pdfPanelRef} className="invoice-pdf-panel">
+    <div
+      ref={pdfPanelRef}
+      className={`invoice-pdf-panel${isFullscreen ? ' is-fullscreen' : ''}`}
+    >
+      {heading || file ? (
+        <div className="invoice-pdf-head">
+          {heading ? <h2 className="invoice-pdf-heading">{heading}</h2> : <span />}
+          {file ? (
+            <div className="invoice-pdf-head-actions" role="toolbar" aria-label="File actions">
+              <button
+                type="button"
+                className="invoice-pdf-icon-btn"
+                onClick={handlePrint}
+                aria-label="Print"
+              >
+                <Printer size={15} />
+              </button>
+              <button
+                type="button"
+                className="invoice-pdf-icon-btn"
+                onClick={handleShare}
+                aria-label="Share"
+              >
+                <Share2 size={15} />
+              </button>
+              <button
+                type="button"
+                className="invoice-pdf-icon-btn"
+                onClick={handleFullscreen}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              >
+                {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="invoice-pdf-toolbar">
         <div className="invoice-pdf-toolbar-group">
           <button
@@ -410,7 +448,7 @@ export default function InvoicePdfViewer({
             <ZoomIn size={15} />
           </button>
         </div>
-        <div className="invoice-pdf-toolbar-group">
+        <div className="invoice-pdf-toolbar-group invoice-pdf-toolbar-pages">
           <button
             type="button"
             className="invoice-pdf-icon-btn"
@@ -420,7 +458,7 @@ export default function InvoicePdfViewer({
           >
             <ChevronLeft size={15} />
           </button>
-          <span className="invoice-pdf-toolbar-label">
+          <span className="invoice-pdf-toolbar-label invoice-pdf-toolbar-label-wide">
             {isImage ? 'Image' : `Page ${pageNumber} of ${numPages ?? '…'}`}
           </span>
           <button
@@ -440,12 +478,12 @@ export default function InvoicePdfViewer({
         className="invoice-pdf-area"
         style={{ cursor: resolvedFile ? (isDragging ? 'grabbing' : 'grab') : 'default' }}
         onMouseDown={(e) => {
-          if (!resolvedFile || e.button !== 0 || e.target.closest('button')) return;
+          if (!resolvedFile || e.button !== 0 || e.target.closest('button, a, input')) return;
           e.preventDefault();
           startDrag(e.clientX, e.clientY);
         }}
         onTouchStart={(e) => {
-          if (!resolvedFile || e.target.closest('button')) return;
+          if (!resolvedFile || e.target.closest('button, a, input')) return;
           const touch = e.touches[0];
           if (!touch) return;
           startDrag(touch.clientX, touch.clientY);
@@ -481,76 +519,62 @@ export default function InvoicePdfViewer({
             className="invoice-pdf-canvas"
             style={{ transform: `translate(${pan.x}px, ${pan.y}px)` }}
           >
-            {isImage ? (
-              <img
-                src={resolvedFile}
-                alt={title}
-                className="invoice-pdf-image"
-                style={{
-                  width: pdfWidth ? `${pdfWidth * scale}px` : '100%',
-                  height: 'auto',
-                  display: 'block',
-                  maxWidth: 'none',
-                  userSelect: 'none',
-                  pointerEvents: 'none',
-                }}
-                draggable={false}
-                onLoad={() => {
-                  setNumPages(1);
-                  setPageNumber(1);
-                }}
-                onError={() => {
-                  setResolveError('Unable to display this image');
-                  setResolvedFile(null);
-                }}
-              />
-            ) : (
-              <Document
-                file={resolvedFile}
-                onLoadSuccess={onDocLoad}
-                loading={<div className="invoice-pdf-placeholder">Loading…</div>}
-                error={
-                  <div className="invoice-pdf-placeholder">
-                    Failed to load PDF.
-                    {resolveError ? ` (${resolveError})` : ''}
-                  </div>
-                }
-              >
-                {pdfWidth ? (
-                  <Page
-                    pageNumber={pageNumber}
-                    width={pdfWidth * scale}
-                    renderTextLayer
-                    renderAnnotationLayer
-                  />
-                ) : null}
-              </Document>
-            )}
+            <div
+              className="invoice-pdf-zoom"
+              style={{ transform: `scale(${scale})` }}
+            >
+              {isImage ? (
+                <img
+                  src={resolvedFile}
+                  alt={title}
+                  className="invoice-pdf-image"
+                  style={{
+                    width: pdfWidth ? `${pdfWidth}px` : '100%',
+                    height: 'auto',
+                    display: 'block',
+                    maxWidth: 'none',
+                    userSelect: 'none',
+                    pointerEvents: 'none',
+                  }}
+                  draggable={false}
+                  onLoad={() => {
+                    setNumPages(1);
+                    setPageNumber(1);
+                  }}
+                  onError={() => {
+                    setResolveError('Unable to display this image');
+                    setResolvedFile(null);
+                  }}
+                />
+              ) : (
+                <Document
+                  file={resolvedFile}
+                  onLoadSuccess={onDocLoad}
+                  loading={<div className="invoice-pdf-placeholder">Loading…</div>}
+                  error={
+                    <div className="invoice-pdf-placeholder">
+                      Failed to load PDF.
+                      {resolveError ? ` (${resolveError})` : ''}
+                    </div>
+                  }
+                >
+                  {pdfWidth ? (
+                    <Page
+                      pageNumber={pageNumber}
+                      width={pdfWidth}
+                      renderTextLayer
+                      renderAnnotationLayer
+                    />
+                  ) : null}
+                </Document>
+              )}
+            </div>
           </div>
         )}
 
         {actionMessage ? (
           <div className="invoice-pdf-toast" role="status">
             {actionMessage}
-          </div>
-        ) : null}
-
-        {file ? (
-          <div className="invoice-pdf-floating">
-            <button type="button" className="invoice-pdf-floating-btn" onClick={handlePrint} aria-label="Print">
-              <Printer size={16} />
-            </button>
-            <button type="button" className="invoice-pdf-floating-btn" onClick={handleShare} aria-label="Share">
-              <Share2 size={16} />
-            </button>
-            <button
-              type="button"
-              className="invoice-pdf-floating-btn"
-              onClick={handleFullscreen}
-              aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            >
-              {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            </button>
           </div>
         ) : null}
       </div>

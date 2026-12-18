@@ -15,6 +15,7 @@ import { getCategoryConfig } from '../girn/girnCategoryConfig';
 import InvoiceRecheckLineTable from './InvoiceRecheckLineTable';
 import InvoiceRecheckTaxTable, { recalcTax, taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
 import { repairInvoiceDraft } from './invoiceReviewAutofix';
+import { isFuelLineDescription } from './invoiceFuelLine';
 import {
   buildInvoiceReviewIssues,
   sumTaxedLineTotal,
@@ -28,13 +29,35 @@ import {
 } from './InvoiceUploadQueueContext';
 import { formatDisplayDateTime } from '../utils/dateFormat';
 
+function applyDiscount(product, discount, scanned) {
+  const disc = Number(discount);
+  if (!Number.isFinite(product) || !Number.isFinite(disc) || disc <= 0) {
+    return product;
+  }
+  const asAbs = round2(product - disc);
+  const asPct = disc <= 100 ? round2(product * (1 - disc / 100)) : null;
+  if (Number.isFinite(scanned) && Math.abs(scanned) > 0.005) {
+    const errAbs = Math.abs(asAbs - scanned);
+    const errPct = asPct == null ? Infinity : Math.abs(asPct - scanned);
+    if (errPct < errAbs && asPct != null) return asPct;
+    if (disc <= product) return asAbs;
+  }
+  if (disc <= 100 && (disc > product || asPct != null)) {
+    return asPct != null ? asPct : product;
+  }
+  return disc <= product ? asAbs : product;
+}
+
 function recalcLine(line, { preserveScannedTotal = false } = {}) {
   const qty = Number(line.quantity);
   const rate = Number(line.unit_price);
+  const discount = Number(line.discount);
   const scanned = Number(line.total);
   const explicitRound = Number(line.round_off);
   const hasQtyRate = Number.isFinite(qty) && Number.isFinite(rate);
-  const product = hasQtyRate ? round2(qty * rate) : null;
+  const rawProduct = hasQtyRate ? round2(qty * rate) : null;
+  const product =
+    rawProduct != null ? applyDiscount(rawProduct, discount, scanned) : null;
 
   // Prefer an explicit line round_off; otherwise derive from scanned vs qty×rate
   // when the gap is small (paisa / print rounding).
@@ -68,7 +91,12 @@ function recalcLine(line, { preserveScannedTotal = false } = {}) {
     total = Number.isFinite(scanned) ? scanned : 0;
   }
 
-  return { ...line, total, round_off: roundOff || 0 };
+  return {
+    ...line,
+    discount: Number.isFinite(discount) ? discount : line.discount || 0,
+    total,
+    round_off: roundOff || 0,
+  };
 }
 
 function round2(value) {
@@ -81,7 +109,7 @@ function sumTaxAmount(taxRows) {
   return round2(taxRows.reduce((sum, t) => sum + (Number(t.amount) || 0), 0));
 }
 
-/** Grand total is taxable + untaxed + tax − |round off| (round off is always deducted). */
+/** Grand total is taxable + untaxed + tax + signed round off (minus → negative). */
 function computeHeaderTotal(baseAmount, taxAmount, roundOff, untaxedAmount = 0) {
   const base = Number(baseAmount);
   const tax = Number(taxAmount);
@@ -91,8 +119,8 @@ function computeHeaderTotal(baseAmount, taxAmount, roundOff, untaxedAmount = 0) 
   return round2(
     base +
       (Number.isFinite(untaxed) ? untaxed : 0) +
-      tax -
-      (Number.isFinite(round) ? Math.abs(round) : 0)
+      tax +
+      (Number.isFinite(round) ? round : 0)
   );
 }
 
@@ -208,9 +236,16 @@ function applyReviewPayload(data, setters) {
       total_amount: inv.total_amount ?? '',
       base_amount: inv.base_amount ?? '',
       round_off: inv.round_off ?? '',
+      tax_amount: inv.tax_amount ?? '',
+    },
+    taxContext: {
+      supplierGstin: inv.suppliers?.GSTIN || suggested?.GSTIN || '',
+      supplierStateCode: inv.suppliers?.state || suggested?.state || suggested?.billing_state || '',
+      companyStateCode: '29',
+      companyGstin: '29AADCD1594JIZC',
     },
   });
-  // Prefer repaired grand total (base + untaxed + tax − |round_off|) when parts are known.
+  // Prefer repaired grand total (base + untaxed + tax + signed round_off) when parts are known.
   const derivedTotal = computeHeaderTotal(
     repaired.header.base_amount,
     sumTaxAmount(repaired.taxes),
@@ -574,13 +609,28 @@ export default function InvoiceOcrReviewPage() {
 
   useEffect(() => {
     if (loading) return;
-    const repaired = repairInvoiceDraft({ lines, taxes, header, mode: 'edit' });
+    const repaired = repairInvoiceDraft({
+      lines,
+      taxes,
+      header,
+      mode: 'edit',
+      taxContext: {
+        supplierGstin: invoice?.suppliers?.GSTIN || suggestedSupplier?.GSTIN || '',
+        supplierStateCode:
+          invoice?.suppliers?.state ||
+          suggestedSupplier?.state ||
+          suggestedSupplier?.billing_state ||
+          '',
+        companyStateCode: '29',
+        companyGstin: '29AADCD1594JIZC',
+      },
+    });
     if (!repaired.changed || repairKeyRef.current === repaired.signature) return;
     repairKeyRef.current = repaired.signature;
     setLines(repaired.lines);
     setTaxes(repaired.taxes);
     setHeader(repaired.header);
-  }, [loading, lines, taxes, header]);
+  }, [loading, lines, taxes, header, invoice, suggestedSupplier]);
 
   const hasIgst = taxes.some((tax) => String(tax?.kind || '').toUpperCase() === 'IGST');
   const reviewingNew =
@@ -715,8 +765,20 @@ export default function InvoiceOcrReviewPage() {
         patch.description = value;
         patch.scanned_description = value;
       }
+      if (
+        (field === 'scanned_description' || field === 'item_description') &&
+        isFuelLineDescription(value) &&
+        next[idx].taxable !== true
+      ) {
+        patch.taxable = false;
+      }
       next[idx] = recalcLine({ ...next[idx], ...patch });
-      if (field === 'quantity' || field === 'unit_price') {
+      if (
+        field === 'quantity' ||
+        field === 'unit_price' ||
+        field === 'discount' ||
+        patch.taxable === false
+      ) {
         applyCalculatedFromLines(next);
       }
       return next;
@@ -782,6 +844,7 @@ export default function InvoiceOcrReviewPage() {
           master_record_label: '',
           quantity: '',
           unit_price: '',
+          discount: 0,
           total: 0,
         }),
       ];
@@ -822,9 +885,7 @@ export default function InvoiceOcrReviewPage() {
       }
       // Keep grand total in sync when parts change; allow manual grand total edits.
       if (field === 'round_off') {
-        // Round off is always deducted — keep stored value as a positive magnitude.
-        const n = Number(value);
-        if (Number.isFinite(n) && n < 0) next.round_off = Math.abs(n);
+        // Keep OCR / typed sign (minus → negative round off).
         return syncHeaderTotal(next);
       }
       return next;
@@ -1001,7 +1062,7 @@ export default function InvoiceOcrReviewPage() {
       );
       const rawRound =
         header.round_off === '' || header.round_off == null ? 0 : Number(header.round_off);
-      const roundOff = Number.isFinite(rawRound) ? Math.abs(rawRound) : 0;
+      const roundOff = Number.isFinite(rawRound) ? rawRound : 0;
       const baseAmount = header.base_amount === '' || header.base_amount == null ? null : Number(header.base_amount);
       const reconciledTotal =
         baseAmount != null && Number.isFinite(baseAmount)
@@ -1262,13 +1323,11 @@ export default function InvoiceOcrReviewPage() {
 
       <div className="invoice-recheck-layout">
         <section className="mes-card invoice-recheck-pdf">
-          <header className="invoice-recheck-panel-head">
-            <h2 className="invoice-recheck-panel-title">Source file</h2>
-          </header>
           <InvoicePdfViewer
             file={invoice?.file_url}
             fileName={invoice?.import_filename || invoice?.file_url || ''}
             title={invoice?.invoice_number || invoice?.register_serial || 'Scanned invoice'}
+            heading="Source file"
             loading={false}
             emptyTitle="File unavailable"
             emptyDescription="The uploaded file could not be previewed."
@@ -1333,7 +1392,9 @@ export default function InvoiceOcrReviewPage() {
               label="Round off"
               value={
                 Number(header.round_off)
-                  ? `−₹${formatMoney(Math.abs(Number(header.round_off)))}`
+                  ? `${Number(header.round_off) < 0 ? '−' : '+'}₹${formatMoney(
+                      Math.abs(Number(header.round_off))
+                    )}`
                   : `₹${formatMoney(0)}`
               }
               tone={!totalsBalanced ? 'danger' : 'amber'}
@@ -1509,7 +1570,7 @@ export default function InvoiceOcrReviewPage() {
             {!totalsBalanced ? (
               <p className="invoice-field-hint is-error" style={{ marginBottom: 10 }}>
                 Expected ₹{formatMoney(expectedGrandTotal)} (taxable
-                {untaxedLinesTotal > 0.05 ? ' + no tax' : ''} + tax − round off) vs grand ₹
+                {untaxedLinesTotal > 0.05 ? ' + no tax' : ''} + tax ± round off) vs grand ₹
                 {formatMoney(header.total_amount)}.
               </p>
             ) : null}
