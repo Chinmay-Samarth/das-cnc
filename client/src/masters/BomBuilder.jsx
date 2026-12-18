@@ -33,6 +33,32 @@ function TypeBadge({ slug }) {
   return <span className={`bom-type-badge bom-type-badge--${slug || 'unknown'}`}>{label}</span>;
 }
 
+function RevisionCell({ edge, currentRevision }) {
+  const added = edge?.added_revision;
+  if (added == null) return <span className="muted">—</span>;
+  const changed = edge.changed_revision;
+  const isNewHere = added === currentRevision;
+  const isEditedHere = changed != null && changed === currentRevision;
+  const title = [
+    `Added in rev ${added}${edge.added_on ? ` (${formatDate(edge.added_on)})` : ''}`,
+    changed != null
+      ? `Last changed in rev ${changed}${edge.changed_on ? ` (${formatDate(edge.changed_on)})` : ''}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <span className="bom-rev-cell" title={title}>
+      <span className={`bom-rev-tag${isNewHere ? ' bom-rev-tag--current' : ''}`}>R{added}</span>
+      {changed != null ? (
+        <span className={`bom-rev-tag bom-rev-tag--changed${isEditedHere ? ' bom-rev-tag--current' : ''}`}>
+          ✎R{changed}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function InheritedBadge() {
   return <span className="bom-inherited-badge">Sub-assembly BOM</span>;
 }
@@ -171,6 +197,7 @@ function BomTreeNode({
   onDeleteEdge,
   saving,
   componentRecordId,
+  currentRevision,
 }) {
   const { edge, label, slug, children, recordId, source, cyclic } = node;
   const isInherited = source === 'inherited';
@@ -231,6 +258,9 @@ function BomTreeNode({
         </div>
         <div className="bom-tree-col bom-tree-col-uom">
           {edge && !isEditing ? <span className="bom-tree-uom">{edge.uom}</span> : null}
+        </div>
+        <div className="bom-tree-col bom-tree-col-rev">
+          {isLocal ? <RevisionCell edge={edge} currentRevision={currentRevision} /> : <span className="muted">—</span>}
         </div>
         <div className="bom-tree-col bom-tree-col-notes">
           {edge && !isEditing && edge.notes ? (
@@ -308,6 +338,7 @@ function BomTreeNode({
                 onDeleteEdge={onDeleteEdge}
                 saving={saving}
                 componentRecordId={componentRecordId}
+                currentRevision={currentRevision}
               />
             ))
           ) : canAddChildren && !isAddingHere ? (
@@ -615,6 +646,12 @@ export default function BomBuilder({ slug, recordId, recordTitle }) {
           <div className="bom-tree-col bom-tree-col-type">Type</div>
           <div className="bom-tree-col bom-tree-col-qty">Qty</div>
           <div className="bom-tree-col bom-tree-col-uom">UOM</div>
+          <div
+            className="bom-tree-col bom-tree-col-rev"
+            title="R = revision the line was added in · ✎R = revision it was last changed in"
+          >
+            Rev
+          </div>
           <div className="bom-tree-col bom-tree-col-notes">Notes</div>
           <div className="bom-tree-col bom-tree-col-actions">Actions</div>
         </div>
@@ -638,6 +675,9 @@ export default function BomBuilder({ slug, recordId, recordTitle }) {
               </div>
               <div className="bom-tree-col bom-tree-col-qty"><span className="muted">—</span></div>
               <div className="bom-tree-col bom-tree-col-uom"><span className="muted">—</span></div>
+              <div className="bom-tree-col bom-tree-col-rev">
+                {version ? <span className="bom-rev-tag">R{version.revision}</span> : <span className="muted">—</span>}
+              </div>
               <div className="bom-tree-col bom-tree-col-notes">
                 <span className="muted" style={{ fontSize: 12 }}>Root assembly</span>
               </div>
@@ -689,6 +729,7 @@ export default function BomBuilder({ slug, recordId, recordTitle }) {
                       onDeleteEdge={handleDeleteEdge}
                       saving={saving}
                       componentRecordId={recordId}
+                      currentRevision={version?.revision}
                     />
                   ))
                 ) : !rootAdding ? (
@@ -701,6 +742,19 @@ export default function BomBuilder({ slug, recordId, recordTitle }) {
           </li>
         </ul>
       </div>
+
+      {version?.removed_lines?.length ? (
+        <p className="muted bom-rev-removed">
+          Removed in rev {version.revision}:{' '}
+          {version.removed_lines
+            .map((line) =>
+              line.parent_element_id === recordId
+                ? line.child_label
+                : `${line.child_label} (under ${line.parent_label})`
+            )
+            .join(', ')}
+        </p>
+      ) : null}
     </div>
   );
 }

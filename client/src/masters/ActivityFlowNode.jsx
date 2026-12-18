@@ -2,35 +2,27 @@ import { memo } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { getActivityTypeMeta } from './activityFlowTypes';
 
+/** One name + one detail line; the rest lives in the Details panel. */
 function ActivityFlowNode({ data, selected }) {
   const meta = getActivityTypeMeta(data.activity_type);
-  const subtitle = [];
-
-  if (data.work_center_code && data.activity_type !== 'outsource') {
-    subtitle.push(data.work_center_code);
-  }
-  if (data.activity_type === 'outsource' && data.lead_time_days != null) {
-    subtitle.push(`${data.lead_time_days}d lead`);
-  }
-  if (data.activity_type === 'outsource' && data.min_ship_qty != null) {
-    subtitle.push(`min ${Number(data.min_ship_qty)}`);
-  }
-  if (data.activity_type === 'inspection' && data.inspection_kind) {
-    subtitle.push(data.inspection_kind === 'final' ? 'Final' : 'In-process');
-  }
+  const label = data.label || meta.label;
+  const showType = label.trim().toLowerCase() !== meta.label.toLowerCase();
+  const detail =
+    data.activity_type === 'outsource' ? data.supplier_name : data.work_center_code;
 
   return (
     <div
-      className={`af-node${selected ? ' is-selected' : ''}`}
+      className={`af-node af-node--${meta.shape || 'card'}${selected ? ' is-selected' : ''}`}
       style={{ '--af-node-accent': meta.color }}
+      title={meta.label}
     >
-      <Handle type="target" position={Position.Top} className="af-handle" />
+      <Handle type="target" position={Position.Top} className="af-handle" isConnectable={false} />
       <div className="af-node-body">
-        <span className="af-node-type">{meta.label}</span>
-        <div className="af-node-label">{data.label || meta.label}</div>
-        {subtitle.length ? <div className="af-node-meta">{subtitle.join(' · ')}</div> : null}
+        {showType ? <span className="af-node-type">{meta.label}</span> : null}
+        <div className="af-node-label">{label}</div>
+        {detail ? <div className="af-node-meta">{detail}</div> : null}
       </div>
-      <Handle type="source" position={Position.Bottom} className="af-handle" />
+      <Handle type="source" position={Position.Bottom} className="af-handle" isConnectable={false} />
     </div>
   );
 }

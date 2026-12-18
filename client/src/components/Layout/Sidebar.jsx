@@ -1,100 +1,10 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/authContext';
-import { getRoleNavPaths, isRestrictedRole } from '../../auth/financeAccess';
-import { useEffect, useMemo, useState } from 'react';
-import api from '../../api/client';
-import {
-  LogOut,
-  Home,
-  FileText,
-  Truck,
-  UserCheck,
-  Factory,
-  LayoutGrid,
-  Users,
-  CalendarCheck,
-  CalendarOff,
-  Banknote,
-  Moon,
-  Building2,
-  Package,
-  Warehouse,
-  ClipboardList,
-  Receipt,
-  Wrench,
-  PackageCheck,
-  Send,
-  ChevronDown,
-  Database,
-  Layers,
-  IndianRupee,
-  Plus,
-  ShoppingCart,
-  Image,
-  TrendingUp,
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { LogOut, UserCheck, CalendarOff, ChevronDown, Plus } from 'lucide-react';
+import { HOME_TAB, useNavTabs } from './navTabs';
 
 const STORAGE_KEY = 'das-sidebar-open-sections';
-
-const NAV_SECTIONS = [
-  {
-    id: 'sourcing',
-    label: 'Sourcing',
-    items: [
-      { to: '/blanket-pos', label: 'Blanket POs', icon: FileText },
-      { to: '/purchase-orders', label: 'Purchase Orders', icon: ShoppingCart, adminOnly: true },
-      { to: '/delivery-schedules', label: 'Delivery Schedules', icon: Truck },
-    ],
-  },
-  {
-    id: 'shopfloor',
-    label: 'Shop floor',
-    items: [
-      { to: '/production/horizon-planner', label: 'Horizon Planner', icon: Factory },
-      { to: '/production/campaigns', label: 'Campaigns', icon: Layers },
-      { to: '/production/today', label: 'My Today', icon: UserCheck, managerOnly: true },
-      { to: '/production', label: 'Production', icon: Factory, end: true },
-      { to: '/production/shop-floor', label: 'Shop Floor', icon: Building2 },
-      { to: '/production/work-centers', label: 'WC Board', icon: LayoutGrid },
-      { to: '/production/outsource', label: 'Outsourcing', icon: Send },
-      { to: '/production/dispatch', label: 'Ready for Dispatch', icon: PackageCheck },
-      {
-        to: '/approvals',
-        label: 'Approvals',
-        icon: ClipboardList,
-        adminOrSupervisorOnly: true,
-      },
-    ],
-  },
-  {
-    id: 'catalog',
-    label: 'Catalog',
-    items: [
-      { to: '/work-centers', label: 'Work Centers', icon: Wrench },
-      { to: '/customers', label: 'Customers', icon: Building2 },
-      { to: '/suppliers', label: 'Suppliers', icon: Package },
-      { to: '/stock', label: 'Stock', icon: Warehouse },
-      { to: '/girn', label: 'GIRN', icon: ClipboardList },
-      { to: '/images', label: 'Images', icon: Image },
-      { to: '/invoices', label: 'Purchase Invoices', icon: Receipt },
-      { to: '/raw-material-rates', label: 'RM rate tracking', icon: TrendingUp },
-      { to: '/purchase-payments', label: 'Purchase Payments', icon: Banknote },
-      { to: '/sales-invoices', label: 'Sales Invoices', icon: IndianRupee },
-      { to: '/sales-payments', label: 'Sales Payments', icon: Banknote },
-    ],
-  },
-  {
-    id: 'people',
-    label: 'People',
-    items: [
-      { to: '/attendance', label: 'Attendance', icon: CalendarCheck },
-      { to: '/leave-requests', label: 'Leave Requests', icon: CalendarOff },
-      { to: '/payroll', label: 'Payroll', icon: Banknote },
-      { to: '/night-shift', label: 'Night Shift', icon: Moon },
-      { to: '/employees', label: 'Employees', icon: Users },
-    ],
-  },
-];
 
 function readStoredOpen() {
   try {
@@ -158,79 +68,11 @@ function CollapsibleSection({ id, label, items, open, onToggle, onNavigate, head
 }
 
 export default function Sidebar({ onNavigate }) {
-  const { user, logout, isFloorOnly, isAdmin, defaultHomePath } = useAuth();
+  const { user, logout, isAdmin, defaultHomePath } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const [masters, setMasters] = useState([]);
-  const [managesWorkCenter, setManagesWorkCenter] = useState(false);
   const [openSections, setOpenSections] = useState(() => readStoredOpen() || {});
-  const floorOnly = isFloorOnly();
-  const restrictedOnly = isRestrictedRole(user?.accessLevel);
-  const restrictedNavPaths = getRoleNavPaths(user?.accessLevel);
-
-  useEffect(() => {
-    if (floorOnly || restrictedOnly) {
-      setMasters([]);
-      return undefined;
-    }
-    api.get('/masters/sidebar').then((res) => {
-      setMasters(res.data || []);
-    });
-  }, [floorOnly, restrictedOnly]);
-
-  useEffect(() => {
-    if (floorOnly || restrictedOnly) {
-      setManagesWorkCenter(false);
-      return undefined;
-    }
-    api
-      .get('/campaigns/managed-work-centers')
-      .then(({ data }) => {
-        setManagesWorkCenter((data.work_centers || []).length > 0);
-      })
-      .catch(() => setManagesWorkCenter(false));
-  }, [floorOnly, restrictedOnly]);
-
-  const sections = useMemo(() => {
-    if (floorOnly) {
-      return [
-        {
-          id: 'shopfloor',
-          label: 'Shop floor',
-          items: [
-            { to: '/production/today', label: 'My Today', icon: UserCheck },
-            { to: '/leave-requests', label: 'Leave Request', icon: CalendarOff },
-          ],
-        },
-      ];
-    }
-
-    const isReviewer =
-      user?.accessLevel === 'ADMIN' || user?.accessLevel === 'SUPERVISOR';
-
-    return NAV_SECTIONS.map((section) => ({
-      ...section,
-      items: section.items.filter((item) => {
-        if (restrictedNavPaths && !restrictedNavPaths.has(item.to)) return false;
-        if (item.managerOnly && !managesWorkCenter) return false;
-        if (item.adminOrSupervisorOnly && !isReviewer) return false;
-        if (item.adminOnly && !isAdmin()) return false;
-        return true;
-      }),
-    })).filter((section) => section.items.length > 0);
-  }, [managesWorkCenter, floorOnly, restrictedNavPaths, user?.accessLevel, isAdmin]);
-
-  const masterItems = useMemo(
-    () =>
-      floorOnly || restrictedOnly
-        ? []
-        : masters.map((m) => ({
-            to: `/masters/${m.slug}`,
-            label: m.name.replace(/\s*Master$/i, ''),
-            icon: Database,
-          })),
-    [masters, floorOnly, restrictedOnly]
-  );
+  const { sections, masterItems, floorOnly, restrictedOnly, showHome } = useNavTabs();
 
   // Auto-open the section that owns the current route
   useEffect(() => {
@@ -285,9 +127,9 @@ export default function Sidebar({ onNavigate }) {
       </div>
 
       <nav className="sidebar-nav" aria-label="Main">
-        {isAdmin() ? (
+        {showHome ? (
           <div className="sidebar-pin">
-            <NavItem item={{ to: '/home', label: 'Home', icon: Home, end: true }} onNavigate={onNavigate} />
+            <NavItem item={HOME_TAB} onNavigate={onNavigate} />
           </div>
         ) : null}
 

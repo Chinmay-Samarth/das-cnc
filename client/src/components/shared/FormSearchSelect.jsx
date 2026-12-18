@@ -46,6 +46,8 @@ export default function FormSearchSelect({
   /** When set, show a create action for the current search text. */
   onCreate = null,
   createLabel = null,
+  /** Type directly in the field instead of a second search box in the menu. */
+  inlineSearch = false,
 }) {
   const [open, setOpen] = useState(false)
   const [localSearch, setLocalSearch] = useState('')
@@ -55,6 +57,7 @@ export default function FormSearchSelect({
   const [menuStyle, setMenuStyle] = useState(null)
   const wrapRef = useRef(null)
   const dropdownRef = useRef(null)
+  const inlineInputRef = useRef(null)
   const fetchIdRef = useRef(0)
 
   const isAsync = typeof fetchOptions === 'function'
@@ -225,8 +228,27 @@ export default function FormSearchSelect({
     }
   }
 
-  const showSearch = searchable || isSearchControlled || isAsync
+  const showSearch = !inlineSearch && (searchable || isSearchControlled || isAsync)
   const showDropdown = open && !disabled
+
+  function openInline() {
+    if (disabled || open) return
+    // With a selection, start from an empty query so typing searches right away.
+    if (value) setQuery('')
+    setOpen(true)
+    requestAnimationFrame(() => inlineInputRef.current?.select())
+  }
+
+  function clearSelection(event) {
+    event.stopPropagation()
+    if (isSearchControlled) {
+      if (isAsync) setLocalSearch('')
+      else onSearchChange?.('')
+    } else {
+      setLocalSearch('')
+    }
+    onChange('', null)
+  }
 
   const dropdown = showDropdown ? (
     <div
@@ -309,6 +331,78 @@ export default function FormSearchSelect({
       )}
     </div>
   ) : null
+
+  if (inlineSearch) {
+    const inputValue = open ? query : displayLabel || query
+    return (
+      <div className={`form-search-select global-search-wrap ${className}`.trim()} ref={wrapRef}>
+        <div
+          className={`form-search-select-trigger form-search-select-inline global-search-inner${
+            disabled ? ' is-disabled' : ''
+          }`}
+          onClick={() => {
+            openInline()
+            inlineInputRef.current?.focus()
+          }}
+        >
+          <Search size={15} className="global-search-icon" aria-hidden="true" />
+          <input
+            ref={inlineInputRef}
+            type="text"
+            role="combobox"
+            className="global-search-input form-search-select-inline-input"
+            value={inputValue}
+            placeholder={open && displayLabel ? displayLabel : placeholder}
+            disabled={disabled}
+            autoComplete="off"
+            aria-expanded={showDropdown}
+            aria-haspopup="listbox"
+            onFocus={openInline}
+            onChange={(e) => {
+              if (!open) setOpen(true)
+              setQuery(e.target.value)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Tab') {
+                setOpen(false)
+                return
+              }
+              if (!open) {
+                if (event.key === 'ArrowDown' || event.key === 'Enter') {
+                  event.preventDefault()
+                  openInline()
+                }
+                return
+              }
+              handleKeyDown(event)
+            }}
+          />
+          {clearable && value && !disabled ? (
+            <button
+              type="button"
+              className="global-search-clear form-search-select-clear"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={clearSelection}
+              aria-label="Clear selection"
+            >
+              <X size={14} />
+            </button>
+          ) : null}
+          <ChevronDown
+            size={15}
+            className={`form-search-select-chevron${open ? ' is-open' : ''}`}
+            aria-hidden="true"
+          />
+        </div>
+
+        {portal && typeof document !== 'undefined'
+          ? dropdown
+            ? createPortal(dropdown, document.body)
+            : null
+          : dropdown}
+      </div>
+    )
+  }
 
   return (
     <div className={`form-search-select global-search-wrap ${className}`.trim()} ref={wrapRef}>

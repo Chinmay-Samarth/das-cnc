@@ -8,7 +8,11 @@ function clean(value) {
   return text || null;
 }
 
-const { compactNameKey: compactSupplierKey } = require('../utils/compactName');
+const {
+  compactNameKey: compactSupplierKey,
+  peelInvoiceNoise,
+  resolveSupplierFromKnown,
+} = require('../utils/compactName');
 
 let supplierNameIndexCache = { at: 0, rows: null };
 
@@ -65,19 +69,21 @@ async function findSupplierByGstin(gstin) {
 
 /**
  * Match ledger supplier by name: case-insensitive and ignoring spaces/punctuation.
+ * Falls back to unique substring / regex match (OCR glue like "INVOICEno12321").
  * If several share the same compact key, prefer GSTIN-bearing / oldest row.
  */
 async function findSupplierByName(name) {
   if (!name) return null;
 
-  const key = compactSupplierKey(name);
+  const peeled = peelInvoiceNoise(name) || String(name).trim();
+  const key = compactSupplierKey(peeled) || compactSupplierKey(name);
   if (!key) return null;
 
   // Fast path: exact case-insensitive match (preserves spaced name).
   const { data: exact, error: exactErr } = await supabase
     .from('suppliers')
     .select('id, name, GSTIN, created_at')
-    .ilike('name', name)
+    .ilike('name', peeled)
     .limit(5);
   if (exactErr) throw exactErr;
   if (exact?.length === 1) return exact[0].id;
@@ -87,9 +93,11 @@ async function findSupplierByName(name) {
 
   const rows = await loadSupplierNameIndex();
   const matches = rows.filter((row) => compactSupplierKey(row.name) === key);
-  if (!matches.length) return null;
   if (matches.length === 1) return matches[0].id;
-  return pickCanonicalSupplier(matches).id;
+  if (matches.length > 1) return pickCanonicalSupplier(matches).id;
+
+  const fuzzy = resolveSupplierFromKnown(peeled, rows);
+  return fuzzy?.id ?? null;
 }
 
 function pickCanonicalSupplier(rows = []) {

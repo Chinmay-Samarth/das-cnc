@@ -40,7 +40,10 @@ const emptyFormData = {
   IFSC: '',
   payment_details: '',
   credit_period_days: '',
+  lead_time_days: '',
 };
+
+const leadDaysText = (value) => (value == null || value === '' ? '' : String(value));
 
 const fmt = (value) => {
   if (value == null || value === '' || Number.isNaN(Number(value))) return '--';
@@ -129,6 +132,7 @@ export default function SupplierDetailsPage() {
               match.credit_period_days == null || match.credit_period_days === ''
                 ? ''
                 : String(match.credit_period_days),
+            lead_time_days: leadDaysText(match.lead_time_days),
           });
 
           setIsPdf(match.iso_certificate_url?.toLowerCase().includes('.pdf'))
@@ -361,6 +365,7 @@ export default function SupplierDetailsPage() {
     try {
       const payload = new FormData();
       Object.entries(formData).forEach(([key, value]) => {
+        if (key === 'lead_time_days' && !supplier?.is_outsource_supplier) return;
         if (typeof value === 'boolean') {
           payload.append(key, value ? 'true' : 'false');
         } else {
@@ -401,6 +406,7 @@ export default function SupplierDetailsPage() {
             updated.credit_period_days == null || updated.credit_period_days === ''
               ? ''
               : String(updated.credit_period_days),
+          lead_time_days: leadDaysText(updated.lead_time_days),
         });
         setIsPdf(Boolean(updated.iso_certificate_url?.toLowerCase().includes('.pdf')));
       }
@@ -619,6 +625,16 @@ export default function SupplierDetailsPage() {
                             : null
                         }
                       />
+                      {supplier.is_outsource_supplier ? (
+                        <DetailItem
+                          label="Lead days"
+                          value={
+                            supplier.lead_time_days != null && supplier.lead_time_days !== ''
+                              ? `${supplier.lead_time_days} days`
+                              : 'Not set'
+                          }
+                        />
+                      ) : null}
                       <DetailItem label="Payment Details" value={supplier.payment_details} />
                     </div>
                   </div>
@@ -1019,6 +1035,23 @@ export default function SupplierDetailsPage() {
                 disabled={submitting}
               />
             </label>
+
+            {supplier.is_outsource_supplier ? (
+              <label htmlFor="lead_time_days">
+                Lead days
+                <input
+                  id="lead_time_days"
+                  type="number"
+                  min="0"
+                  step="1"
+                  name="lead_time_days"
+                  value={formData.lead_time_days}
+                  onChange={handleChange}
+                  placeholder="e.g., 7"
+                  disabled={submitting}
+                />
+              </label>
+            ) : null}
 
             <label htmlFor="payment_details">
               Payment Details

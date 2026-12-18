@@ -130,8 +130,9 @@ async function enrichWorkCenter(workCenter, { includeMachines = true } = {}) {
 
 /**
  * Machine records belonging to the `machine` master that are not yet assigned.
+ * When `includeCenterId` is given, machines already on that center are included too.
  */
-async function listAvailableMachines(search = '') {
+async function listAvailableMachines(search = '', { includeCenterId = null, limit = 100 } = {}) {
   const { data: master, error: masterErr } = await supabase
     .from('masters')
     .select('id')
@@ -148,18 +149,22 @@ async function listAvailableMachines(search = '') {
 
   const { data: assigned, error: assignedErr } = await supabase
     .from('work_center_machines')
-    .select('machine_record_id');
+    .select('machine_record_id, work_center_id');
 
   if (assignedErr) throw assignedErr;
 
-  const assignedIds = new Set((assigned || []).map((r) => r.machine_record_id));
+  const assignedIds = new Set(
+    (assigned || [])
+      .filter((r) => !includeCenterId || r.work_center_id !== includeCenterId)
+      .map((r) => r.machine_record_id)
+  );
 
   let query = supabase
     .from('v_master_lookup')
     .select('record_id, label, master_slug')
     .eq('master_slug', MACHINE_MASTER_SLUG)
     .order('label')
-    .limit(100);
+    .limit(limit + assignedIds.size);
 
   if (search && String(search).trim()) {
     query = query.ilike('label', `%${String(search).trim()}%`);
@@ -170,6 +175,7 @@ async function listAvailableMachines(search = '') {
 
   return (lookups || [])
     .filter((row) => !assignedIds.has(row.record_id))
+    .slice(0, limit)
     .map((row) => ({
       record_id: row.record_id,
       label: row.label,
@@ -341,6 +347,78 @@ async function removeMachineFromCenter(workCenterId, machineRecordId) {
   return { success: true };
 }
 
+/**
+ * Replace a work center's machines with `machineRecordIds`; list order becomes `sequence`.
+ */
+async function setMachinesForCenter(workCenterId, machineRecordIds) {
+  const ids = [...new Set((machineRecordIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+  for (const machineRecordId of ids) {
+    await validateMachineRecord(machineRecordId);
+  }
+
+  const { data: center, error: centerErr } = await supabase
+    .from('work_centers')
+    .select('id')
+    .eq('id', workCenterId)
+    .maybeSingle();
+  if (centerErr) throw centerErr;
+  if (!center) {
+    const err = new Error('Work center not found');
+    err.status = 404;
+    throw err;
+  }
+
+  if (ids.length) {
+    const { data: elsewhere, error: elsewhereErr } = await supabase
+      .from('work_center_machines')
+      .select('machine_record_id')
+      .in('machine_record_id', ids)
+      .neq('work_center_id', workCenterId);
+    if (elsewhereErr) throw elsewhereErr;
+    if (elsewhere?.length) {
+      const err = new Error(
+        `${elsewhere.length} selected machine(s) are already assigned to another work center`
+      );
+      err.status = 409;
+      throw err;
+    }
+  }
+
+  const { data: current, error: currentErr } = await supabase
+    .from('work_center_machines')
+    .select('id, machine_record_id')
+    .eq('work_center_id', workCenterId);
+  if (currentErr) throw currentErr;
+
+  const keep = new Set(ids);
+  const removeRowIds = (current || []).filter((r) => !keep.has(r.machine_record_id)).map((r) => r.id);
+  if (removeRowIds.length) {
+    const { error: delErr } = await supabase.from('work_center_machines').delete().in('id', removeRowIds);
+    if (delErr) throw delErr;
+  }
+
+  const existingByRecord = new Map((current || []).map((r) => [r.machine_record_id, r.id]));
+  for (let i = 0; i < ids.length; i += 1) {
+    const sequence = i + 1;
+    const rowId = existingByRecord.get(ids[i]);
+    const { error } = rowId
+      ? await supabase.from('work_center_machines').update({ sequence }).eq('id', rowId)
+      : await supabase
+          .from('work_center_machines')
+          .insert({ work_center_id: workCenterId, machine_record_id: ids[i], sequence });
+    if (error) {
+      if (error.code === '23505') {
+        const err = new Error('A selected machine is already assigned to a work center');
+        err.status = 409;
+        throw err;
+      }
+      throw error;
+    }
+  }
+
+  return listMachinesForCenter(workCenterId);
+}
+
 module.exports = {
   MACHINE_MASTER_SLUG,
   isValidUUID,
@@ -352,4 +430,5 @@ module.exports = {
   listWorkCenters,
   addMachineToCenter,
   removeMachineFromCenter,
+  setMachinesForCenter,
 };

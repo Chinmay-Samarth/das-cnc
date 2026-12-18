@@ -1,8 +1,8 @@
 const ACTIVITY_TYPES = [
   'machining',
+  'inward_inspection',
   'inspection',
   'outsource',
-  'outsource_inward',
   'assembly',
   'firewall',
   'packing',
@@ -14,6 +14,7 @@ const SCHEDULABLE_TYPES = new Set([
   'machining',
   'assembly',
   'inspection',
+  'inward_inspection',
   'packing',
 ]);
 
@@ -32,16 +33,17 @@ const EDGE_KINDS = ['default', 'optional', 'rework'];
 const INSPECTION_KINDS = ['in_process', 'final'];
 
 const DEFAULT_LABELS = {
-  machining: 'Machining',
+  machining: 'Operation',
+  inward_inspection: 'Inward Inspection',
   inspection: 'Inspection',
   outsource: 'Outsource',
-  outsource_inward: 'Outsource Inward',
   assembly: 'Assembly',
   firewall: 'Fire Wall',
   packing: 'Packing',
   dispatch: 'Dispatch',
   note: 'Note',
   // legacy (display only; no longer creatable)
+  outsource_inward: 'Outsource Inward',
   material_issue: 'Material Issue',
   storage: 'Storage',
 };

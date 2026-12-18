@@ -12,6 +12,15 @@ function SizeGlyph({ size }) {
       </svg>
     );
   }
+  if (size === 'third') {
+    return (
+      <svg width="40" height="28" viewBox="0 0 40 28" aria-hidden>
+        <rect x="2" y="7" width="11" height="14" rx="3.5" fill={stroke} opacity="0.85" />
+        <rect x="14.5" y="7" width="11" height="14" rx="3.5" fill="none" stroke={stroke} strokeWidth="1.5" />
+        <rect x="27" y="7" width="11" height="14" rx="3.5" fill="none" stroke={stroke} strokeWidth="1.5" />
+      </svg>
+    );
+  }
   if (size === 'half') {
     return (
       <svg width="40" height="28" viewBox="0 0 40 28" aria-hidden>

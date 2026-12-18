@@ -1,19 +1,29 @@
+/**
+ * `shape` drives the node outline on the flow canvas:
+ * oval (operation / packing), arrow (outsource / dispatch), diamond (inspections), card (default).
+ */
 export const ACTIVITY_TYPES = [
-  { value: 'machining', label: 'Machining', color: '#2563eb' },
-  { value: 'inspection', label: 'Inspection', color: '#7c3aed' },
-  { value: 'outsource', label: 'Outsource', color: '#ea580c' },
-  { value: 'outsource_inward', label: 'Outsource Inward', color: '#c2410c' },
-  { value: 'assembly', label: 'Assembly', color: '#0891b2' },
-  { value: 'firewall', label: 'Fire Wall', color: '#dc2626' },
-  { value: 'packing', label: 'Packing', color: '#059669' },
-  { value: 'dispatch', label: 'Dispatch', color: '#0f766e' },
-  { value: 'note', label: 'Note', color: '#6b7280' },
+  { value: 'machining', label: 'Operation', color: '#2563eb', shape: 'oval' },
+  { value: 'inward_inspection', label: 'Inward Inspection', color: '#9333ea', shape: 'diamond' },
+  { value: 'inspection', label: 'Inspection', color: '#7c3aed', shape: 'diamond' },
+  { value: 'outsource', label: 'Outsource', color: '#ea580c', shape: 'arrow' },
+  { value: 'assembly', label: 'Assembly', color: '#0891b2', shape: 'card' },
+  { value: 'firewall', label: 'Fire Wall', color: '#dc2626', shape: 'card' },
+  { value: 'packing', label: 'Packing', color: '#059669', shape: 'oval' },
+  { value: 'dispatch', label: 'Dispatch', color: '#0f766e', shape: 'arrow' },
+  { value: 'note', label: 'Note', color: '#6b7280', shape: 'card' },
 ];
 
 /** Labels for legacy nodes that may still exist on older flows */
 const LEGACY_TYPES = {
-  material_issue: { value: 'material_issue', label: 'Material Issue', color: '#64748b' },
-  storage: { value: 'storage', label: 'Storage', color: '#78716c' },
+  material_issue: { value: 'material_issue', label: 'Material Issue', color: '#64748b', shape: 'card' },
+  storage: { value: 'storage', label: 'Storage', color: '#78716c', shape: 'card' },
+  outsource_inward: {
+    value: 'outsource_inward',
+    label: 'Outsource Inward (legacy)',
+    color: '#c2410c',
+    shape: 'card',
+  },
 };
 
 export function getActivityTypeMeta(type) {
@@ -23,6 +33,7 @@ export function getActivityTypeMeta(type) {
       value: type,
       label: type,
       color: '#6b7280',
+      shape: 'card',
     }
   );
 }
@@ -31,6 +42,7 @@ export const SCHEDULABLE_TYPES = new Set([
   'machining',
   'assembly',
   'inspection',
+  'inward_inspection',
   'packing',
 ]);
 

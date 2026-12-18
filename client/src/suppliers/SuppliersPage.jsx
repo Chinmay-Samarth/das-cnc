@@ -154,14 +154,18 @@ const SUPPLIER_COLUMNS = [
   },
   {
     id: 'lead_time_days',
-    label: 'Lead time days',
+    label: 'Lead days',
     section: 'Terms',
     getValue: (row) =>
-      row.lead_time_days == null || row.lead_time_days === '' ? '' : String(row.lead_time_days),
-    render: (row) =>
-      row.lead_time_days == null || row.lead_time_days === ''
-        ? '—'
-        : `${row.lead_time_days} days`,
+      !row.is_outsource_supplier || row.lead_time_days == null || row.lead_time_days === ''
+        ? ''
+        : String(row.lead_time_days),
+    render: (row) => {
+      if (!row.is_outsource_supplier) return '—';
+      return row.lead_time_days == null || row.lead_time_days === ''
+        ? 'Not set'
+        : `${row.lead_time_days} days`;
+    },
   },
 ];
 

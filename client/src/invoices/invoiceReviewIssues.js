@@ -168,6 +168,12 @@ function ocrSeverity(warning) {
   return 'warning';
 }
 
+function isOutsideGstInvoice(lines) {
+  const active = (Array.isArray(lines) ? lines : []).filter(isActiveLine);
+  if (!active.length) return false;
+  return active.every((line) => line?.taxable === false);
+}
+
 /** Compact form of a supplier name for matching (letters/digits only). */
 function compactSupplierName(name) {
   return String(name || '')
@@ -310,7 +316,8 @@ export function buildInvoiceReviewIssues({
       : Number.isFinite(headerTax)
         ? headerTax
         : summedTax;
-  if (!(Number.isFinite(effectiveTax) && effectiveTax > 0.005)) {
+  const outsideGst = isOutsideGstInvoice(lines);
+  if (!(Number.isFinite(effectiveTax) && effectiveTax > 0.005) && !outsideGst) {
     push({
       id: 'tax_zero',
       severity: 'error',
@@ -331,7 +338,7 @@ export function buildInvoiceReviewIssues({
     kindCounts[row.kind] = (kindCounts[row.kind] || 0) + 1;
   }
 
-  if (hasCgst !== hasSgst) {
+  if (hasCgst !== hasSgst && !outsideGst) {
     const missing = hasCgst ? 'SGST' : 'CGST';
     const present = hasCgst ? 'CGST' : 'SGST';
     const orphanIdxs = kinds
@@ -366,6 +373,7 @@ export function buildInvoiceReviewIssues({
   }
 
   for (const [kind, count] of Object.entries(kindCounts)) {
+    if (!['CGST', 'SGST', 'IGST', 'UTGST'].includes(kind)) continue;
     if (count > 1) {
       kinds
         .filter((k) => k.kind === kind)
@@ -389,7 +397,7 @@ export function buildInvoiceReviewIssues({
     const rate = Number(tax.rate);
     const amount = Number(tax.amount);
     const base = Number(tax.base);
-    if (!Number.isFinite(rate) || rate <= 0) {
+    if ((!Number.isFinite(rate) || rate <= 0) && !(Number.isFinite(amount) && Math.abs(amount) > 0.005)) {
       taxRowIssues[idx] = { ...(taxRowIssues[idx] || {}), rate: true, severity: 'error' };
       push({
         id: `tax_rate_${idx}`,

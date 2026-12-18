@@ -131,6 +131,51 @@ function inferInvoiceLabelPattern(invoiceNumber) {
   return 'other';
 }
 
+const MAX_NUMBER_SHAPES = 5;
+
+function normGstin(value) {
+  return String(value || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+/** "C/26-27/297" → "C/99-99/999": digits become 9, letters/punctuation kept. */
+function invoiceNumberShape(number) {
+  const text = String(number || '').replace(/\s+/g, '').toUpperCase();
+  return text ? text.replace(/\d/g, '9') : null;
+}
+
+function shapeRegex(shape) {
+  const parts = [];
+  const re = /9+|[^9]/g;
+  let m;
+  while ((m = re.exec(shape)) !== null) {
+    const tok = m[0];
+    if (tok[0] === '9') {
+      // Serial counters grow a digit now and then (0999 → 1000)
+      parts.push(`\\d{${Math.max(1, tok.length - 1)},${tok.length + 1}}`);
+    } else {
+      parts.push(tok.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&'));
+    }
+  }
+  return new RegExp(`^${parts.join('')}$`, 'i');
+}
+
+function numberFitsShapes(number, shapes) {
+  const text = String(number || '').replace(/\s+/g, '');
+  if (!text || !Array.isArray(shapes)) return false;
+  return shapes.some((s) => typeof s === 'string' && s && shapeRegex(s.toUpperCase()).test(text));
+}
+
+function learnedShapes(memInvoice) {
+  const shapes = Array.isArray(memInvoice?.number_shapes)
+    ? memInvoice.number_shapes.filter((s) => typeof s === 'string' && s)
+    : [];
+  const lastShape = invoiceNumberShape(memInvoice?.last_number);
+  if (lastShape && !shapes.includes(lastShape)) shapes.push(lastShape);
+  return shapes;
+}
+
 function mergeIdentity(target, patch) {
   const out = { ...(target || {}) };
   for (const [key, value] of Object.entries(patch || {})) {
@@ -153,6 +198,7 @@ function applyOcrMemory(ocrResult, memory) {
   const next = {
     ...ocrResult,
     supplier: { ...(ocrResult.supplier || {}) },
+    invoice: { ...(ocrResult.invoice || {}) },
     bank: { ...(ocrResult.bank || {}) },
     tax_lines: Array.isArray(ocrResult.tax_lines) ? [...ocrResult.tax_lines] : [],
     totals: { ...(ocrResult.totals || {}) },
@@ -175,9 +221,33 @@ function applyOcrMemory(ocrResult, memory) {
     applied = true;
   }
 
-  if (isWeakName(next.supplier.name) && clean(memSup.name)) {
-    next.supplier.name = clean(memSup.name);
-    applied = true;
+  const memName = clean(memSup.name);
+  const sameGstin = Boolean(
+    normGstin(memSup.gstin) && normGstin(memSup.gstin) === normGstin(next.supplier.gstin)
+  );
+  if (
+    memName &&
+    !OWN_COMPANY_NAME_RE.test(memName) &&
+    (isWeakName(next.supplier.name) || sameGstin)
+  ) {
+    // GSTIN is the identity; the ERP-confirmed name beats any letterhead read
+    if (next.supplier.name !== memName) {
+      next.supplier.name = memName;
+      applied = true;
+    }
+  }
+
+  // Invoice number must fit a shape this supplier has used before
+  const shapes = learnedShapes(mem.invoice);
+  if (shapes.length && sameGstin && !numberFitsShapes(next.invoice.number, shapes)) {
+    const candidates = Array.isArray(next.invoice.number_candidates)
+      ? next.invoice.number_candidates
+      : [];
+    const hit = candidates.find((c) => numberFitsShapes(c, shapes));
+    if (hit) {
+      next.invoice.number = hit;
+      applied = true;
+    }
   }
 
   if (!clean(next.supplier.billing_address) && clean(memSup.billing_address)) {
@@ -295,6 +365,7 @@ function buildPatchFromConfirmed({ invoice, supplierRow, body }) {
     invoice: {
       number_label_pattern: inferInvoiceLabelPattern(invoiceNumber),
       last_number: invoiceNumber,
+      number_shape: invoiceNumberShape(invoiceNumber),
     },
   };
 }
@@ -320,7 +391,19 @@ function mergeMemory(existing, patch) {
     mem.layout = mergeLayout(mem.layout, patch.layout);
   }
   if (patch.invoice && typeof patch.invoice === 'object') {
-    mem.invoice = mergeIdentity(mem.invoice, patch.invoice);
+    const { number_shape: shape, ...scalars } = patch.invoice;
+    const prevShapes = Array.isArray(mem.invoice?.number_shapes)
+      ? mem.invoice.number_shapes
+      : [];
+    mem.invoice = mergeIdentity(mem.invoice, scalars);
+    if (shape) {
+      mem.invoice.number_shapes = [shape, ...prevShapes.filter((s) => s !== shape)].slice(
+        0,
+        MAX_NUMBER_SHAPES
+      );
+    } else if (prevShapes.length) {
+      mem.invoice.number_shapes = prevShapes;
+    }
   }
   return mem;
 }
@@ -402,4 +485,6 @@ module.exports = {
   mergeMemory,
   mergeLayout,
   inferInvoiceLabelPattern,
+  invoiceNumberShape,
+  numberFitsShapes,
 };

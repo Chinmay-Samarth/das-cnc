@@ -22,9 +22,12 @@ import YieldTrendPanel from './YieldTrendPanel';
 import RevenuePulsePanel from './RevenuePulsePanel';
 import ProcurementSpendPanel from './ProcurementSpendPanel';
 import LiveActivityPanel from './LiveActivityPanel';
+import QuickAccessRow from './QuickAccessRow';
+import { useAuth } from '../../auth/authContext';
 
 export default function FactoryDashboardPage() {
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
   const { data, loading, error, reload } = useFactoryDashboard();
   const [layout, setLayout] = useState(readLayout);
   const [kpiOrder, setKpiOrder] = useState(readKpiOrder);
@@ -168,14 +171,16 @@ export default function FactoryDashboardPage() {
               <LayoutGrid size={15} />
               Reset layout
             </button>
-            <button
-              type="button"
-              className="neutral-button"
-              onClick={() => navigate('/home/sample-cards')}
-            >
-              <Printer size={15} />
-              Sample cards
-            </button>
+            {isAdmin() ? (
+              <button
+                type="button"
+                className="neutral-button"
+                onClick={() => navigate('/home/sample-cards')}
+              >
+                <Printer size={15} />
+                Sample cards
+              </button>
+            ) : null}
             <button
               type="button"
               className="neutral-button"
@@ -189,17 +194,20 @@ export default function FactoryDashboardPage() {
         }
       />
 
+      {editing ? (
+        <p className="mes-dash-edit-hint">
+          Drag tiles to reorder. Hide with −, add from the plus card (up to 5 shortcuts). Right-click a widget to change its size.
+        </p>
+      ) : null}
+
+      <QuickAccessRow editing={editing} />
+
       {error ? <AlertBanner title="Unable to load dashboard">{error}</AlertBanner> : null}
 
       {loading && !data ? (
         <SkeletonDashboard showHeader={false} />
       ) : (
         <>
-          {editing ? (
-            <p className="mes-dash-edit-hint">
-              Drag tiles to reorder. Hide with −, add from the plus card. Right-click a widget to change its size.
-            </p>
-          ) : null}
           <DashboardKpiStrip
             data={data}
             editing={editing}

@@ -3,7 +3,7 @@ import {
   sumTaxedLineTotal,
   sumUntaxedLineTotal,
 } from './invoiceReviewIssues';
-import { applyFuelUntaxed } from './invoiceFuelLine';
+import { applyFuelUntaxed, isFuelDocument } from './invoiceFuelLine';
 
 const TAX_KINDS = new Set(['CGST', 'SGST', 'IGST', 'UTGST']);
 const COMMON_RATES = [0.1, 0.25, 1, 1.5, 2.5, 3, 5, 6, 7.5, 9, 12, 14, 18, 28];
@@ -333,6 +333,7 @@ function normalizeStateCode(value) {
 function synthesizeTaxLegs(base, header, untaxed, taxContext = {}) {
   const baseAmount = money(base);
   if (!(baseAmount > 0)) return [];
+  if (taxContext.fuelDocument || taxContext.outsideGst) return [];
 
   const scanned = scannedTotal(header);
   const roundPart = Number(header?.round_off);
@@ -460,7 +461,7 @@ function balanceSplitPair(taxes, base) {
 }
 
 function chooseTaxStructure(taxes, base, header, untaxed, { editing, taxContext }) {
-  if (!editing && money(base) <= 0.05) {
+  if (!editing && (money(base) <= 0.05 || taxContext?.fuelDocument || taxContext?.outsideGst)) {
     // Fuel / all-untaxed slips: do not invent or keep GST rows.
     return [];
   }
@@ -654,7 +655,13 @@ export function repairInvoiceDraft({
 
   let nextHeader = { ...sourceHeader };
   let nextLines = editing ? sourceLines : fillEmptyLineTotals(sourceLines);
-  nextLines = applyFuelUntaxed(nextLines);
+  if (!editing) {
+    nextLines = applyFuelUntaxed(nextLines, taxContext.documentType);
+  }
+  const fuelDocument = isFuelDocument(nextLines, taxContext.documentType);
+  if (fuelDocument) {
+    taxContext = { ...taxContext, fuelDocument: true, outsideGst: true };
+  }
   if (!editing) {
     nextLines = removeTaxLabelLines(nextLines, sourceTaxes);
     const roundOffCleaned = removeRoundOffLines(nextLines, nextHeader);

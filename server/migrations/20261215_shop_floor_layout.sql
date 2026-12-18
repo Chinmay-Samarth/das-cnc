@@ -8,3 +8,5 @@ CREATE TABLE IF NOT EXISTS public.shop_floor_layout (
   pos_y real NOT NULL DEFAULT 0 CHECK (pos_y >= 0 AND pos_y <= 100),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.shop_floor_layout ENABLE ROW LEVEL SECURITY;

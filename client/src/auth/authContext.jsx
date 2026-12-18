@@ -158,7 +158,8 @@ export function AuthProvider({ children }) {
 
   function defaultHomePath() {
     if (!user) return '/auth/login'
-    if (user.accessLevel === 'ADMIN') return '/home'
+    // Work center managers land on My Today; everyone else gets Home.
+    if (user.accessLevel !== 'MANAGER') return '/home'
     const roleHome = getRoleHomePath(user.accessLevel)
     if (roleHome) return roleHome
     return '/production/today'

@@ -199,6 +199,7 @@ function sizeTokenFromKey(key) {
 
 function normalizeLineItems(ocrResult) {
   const lines = Array.isArray(ocrResult?.line_items) ? ocrResult.line_items : [];
+  const fuelDoc = isFuelDocument(ocrResult);
   const mapped = lines.map((item) => {
     const description = normalizeDiaDescription(String(item?.description || '').trim());
     return {
@@ -210,7 +211,7 @@ function normalizeLineItems(ocrResult) {
       discount: toNumberOrNull(item?.discount) ?? 0,
       total: toNumberOrNull(item?.total),
       round_off: toNumberOrNull(item?.round_off) ?? 0,
-      taxable: !isFuelLineDescription(description),
+      taxable: fuelDoc || isFuelLineDescription(description) ? false : true,
     };
   });
 

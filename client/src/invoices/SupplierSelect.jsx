@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../api/client';
 import FormSearchSelect from '../components/shared/FormSearchSelect';
+import { peelInvoiceNoise, resolveSupplierFromKnown } from './matchSupplierName';
+
+function seedSearchFromLabel(label) {
+  const raw = String(label || '').trim();
+  return peelInvoiceNoise(raw) || raw;
+}
 
 export default function SupplierSelect({
   value,
@@ -12,24 +18,45 @@ export default function SupplierSelect({
   onCreate = null,
 }) {
   const [options, setOptions] = useState([]);
-  const [search, setSearch] = useState(label || '');
+  const [search, setSearch] = useState(() => (value ? '' : seedSearchFromLabel(label)));
   const [loading, setLoading] = useState(false);
   // After the user hits X, never reseed search from a stale label prop.
   const clearedRef = useRef(false);
+  const autoMatchedRef = useRef(false);
+  const syncedRef = useRef({ value, label });
 
   useEffect(() => {
+    if (value) autoMatchedRef.current = true;
+  }, [value]);
+
+  // Reseed only when the selection or suggested name changes, never while typing.
+  useEffect(() => {
+    const prev = syncedRef.current;
+    if (prev.value === value && prev.label === label) return;
+    syncedRef.current = { value, label };
     if (clearedRef.current) {
       if (!label && !value) clearedRef.current = false;
       return;
     }
-    // Sync when a real selection exists, or seed the typed field with a
-    // suggested name so Create is one click away.
-    if (value && label && search !== label) {
-      setSearch(label);
-    } else if (!value && label && !search) {
-      setSearch(label);
-    }
-  }, [label, value, search]);
+    if (value) setSearch('');
+    else if (label) setSearch(seedSearchFromLabel(label));
+  }, [label, value]);
+
+  useEffect(() => {
+    if (autoMatchedRef.current || value || !label || !options.length) return;
+    if (clearedRef.current) return;
+    const seeded = seedSearchFromLabel(label);
+    const typed = String(search || '').trim();
+    if (typed && typed !== seeded && typed !== String(label).trim()) return;
+    const hit = resolveSupplierFromKnown(label, options);
+    if (!hit) return;
+    autoMatchedRef.current = true;
+    onChange({
+      id: hit.value || hit.id,
+      label: hit.name || hit.label,
+      credit_period_days: hit.credit_period_days ?? null,
+    });
+  }, [options, value, label, search, onChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +118,7 @@ export default function SupplierSelect({
       placeholder={placeholder}
       disabled={disabled}
       searchable
+      inlineSearch
       search={search}
       onSearchChange={(next) => {
         if (next) clearedRef.current = false;

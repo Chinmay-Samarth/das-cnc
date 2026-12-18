@@ -6,6 +6,7 @@ const { uploadFile } = require('../lib/storage');
 const path = require('path');
 const { isValidExpenseType } = require('../config/tallyLedgers');
 const { isAdminUser } = require('../utils/accessLevel');
+const { peelInvoiceNoise, compactNameKey, scoreNamePair } = require('../utils/compactName');
 
 const router = express.Router();
 const supabase = getDb()
@@ -84,6 +85,34 @@ function toSupplier(s) {
   };
 }
 
+/** Supplier ids picked on an Outsource step of any draft or active component flow. */
+async function loadOutsourceSupplierIds(supplierIds = null) {
+  let query = supabase
+    .from('activity_flow_nodes')
+    .select('supplier_id, flow_version_id')
+    .eq('activity_type', 'outsource')
+    .not('supplier_id', 'is', null);
+  if (supplierIds) query = query.in('supplier_id', supplierIds);
+  const { data: nodes, error } = await query;
+  if (error) throw error;
+  if (!nodes?.length) return new Set();
+
+  const versionIds = [...new Set(nodes.map((n) => n.flow_version_id))];
+  const { data: versions, error: vErr } = await supabase
+    .from('activity_flow_versions')
+    .select('id')
+    .in('id', versionIds)
+    .in('status', ['draft', 'active']);
+  if (vErr) throw vErr;
+  const liveVersions = new Set((versions || []).map((v) => v.id));
+  return new Set(nodes.filter((n) => liveVersions.has(n.flow_version_id)).map((n) => n.supplier_id));
+}
+
+async function toSupplierWithOutsource(s) {
+  const outsourceIds = await loadOutsourceSupplierIds([s.id]);
+  return { ...toSupplier(s), is_outsource_supplier: outsourceIds.has(s.id) };
+}
+
 async function uploadCertificatePhoto(supplierId, file) {
   if (!file) {
     return null;
@@ -109,7 +138,11 @@ router.get('/',verifyEmployeeAuth, async(req,res)=>{
             throw error;
         }
 
-        const suppliers = (data || []).map(toSupplier)
+        const outsourceIds = await loadOutsourceSupplierIds()
+        const suppliers = (data || []).map((s) => ({
+          ...toSupplier(s),
+          is_outsource_supplier: outsourceIds.has(s.id),
+        }))
 
         return res.json({ suppliers })
     }
@@ -129,27 +162,33 @@ router.get('/lookup', verifyEmployeeAuth, async (req, res) => {
       .limit(50);
 
     if (search) {
-      const compact = String(search).toLowerCase().replace(/[^a-z0-9]/g, '');
-      const searchHasSeparators = /[^a-z0-9]/i.test(search);
-      // "electrocoats" (no spaces) → match "Electro Coats" via compact key.
-      if (compact && !searchHasSeparators) {
+      const peeled = peelInvoiceNoise(search) || search;
+      const compact = compactNameKey(peeled);
+      const searchHasSeparators = /[^a-z0-9]/i.test(peeled);
+      // Compact / substring match so "HANUMANMETALFINISHERSINVOICENO123"
+      // and "electrocoats" still hit the ledger name.
+      if (compact && (!searchHasSeparators || compact.length >= 6)) {
         const { data: all, error: allErr } = await supabase
           .from('suppliers')
           .select('id, name, GSTIN, credit_period_days')
           .order('name', { ascending: true })
           .limit(500);
         if (allErr) throw allErr;
-        const matched = (all || []).filter((row) => {
-          const key = String(row.name || '')
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, '');
-          const gst = String(row.GSTIN || '')
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, '');
-          return key.includes(compact) || gst.includes(compact);
-        });
+        const scored = (all || [])
+          .map((row) => {
+            const key = compactNameKey(row.name);
+            const gst = compactNameKey(row.GSTIN);
+            let score = scoreNamePair(peeled, row.name);
+            if (key.includes(compact) || (compact.includes(key) && key.length >= 6)) {
+              score = Math.max(score, compact.length);
+            }
+            if (gst && gst.includes(compact)) score = Math.max(score, compact.length);
+            return { row, score };
+          })
+          .filter((item) => item.score > 0)
+          .sort((a, b) => b.score - a.score);
         return res.json({
-          results: matched.slice(0, 50).map((row) => ({
+          results: scored.slice(0, 50).map(({ row }) => ({
             id: row.id,
             label: row.GSTIN ? `${row.name} · ${row.GSTIN}` : row.name,
             name: row.name,
@@ -161,7 +200,7 @@ router.get('/lookup', verifyEmployeeAuth, async (req, res) => {
           })),
         });
       }
-      query = query.or(`name.ilike.%${search}%,GSTIN.ilike.%${search}%`);
+      query = query.or(`name.ilike.%${peeled}%,GSTIN.ilike.%${peeled}%`);
     }
 
     const { data, error } = await query;
@@ -374,9 +413,16 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             account_type: account_type || null,
             ifsc: IFSC || null,
             payment_details: payment_details || null,
-            lead_time_days: lead_time_days != null && lead_time_days !== '' ? Number(lead_time_days) : null,
             credit_period_days: credit_period_days != null && credit_period_days !== '' ? Number(credit_period_days) : null,
             updated_at: new Date().toISOString(),
+        }
+
+        if (lead_time_days !== undefined) {
+            const days = lead_time_days === null || lead_time_days === '' ? null : Number(lead_time_days)
+            if (days != null && (!Number.isInteger(days) || days < 0)) {
+                return res.status(400).json({ error: 'Lead days must be a whole number of 0 or more' })
+            }
+            updatePayload.lead_time_days = days
         }
 
         if(req.file){
@@ -394,7 +440,7 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
 
         return res.json({
             message: 'Supplier Updated Successfully',
-            supplier: toSupplier(updatedSupplier),
+            supplier: await toSupplierWithOutsource(updatedSupplier),
         })
     }
     catch(err){
@@ -437,12 +483,44 @@ router.patch('/:id/tds', verifyEmployeeAuth, async (req, res) => {
 
     return res.json({
       message: 'TDS updated',
-      supplier: toSupplier(updatedSupplier),
+      supplier: await toSupplierWithOutsource(updatedSupplier),
     });
   } catch (err) {
     console.error('Supplier TDS update error', err);
     return res.status(500).json({
       error: err.message || 'Unable to update TDS',
+      details: err.details || err.hint || undefined,
+    });
+  }
+});
+
+router.patch('/:id/lead-days', verifyEmployeeAuth, async (req, res) => {
+  try {
+    const days = Number(req.body?.lead_time_days);
+    if (req.body?.lead_time_days === '' || !Number.isInteger(days) || days < 0) {
+      return res.status(400).json({ error: 'Lead days must be a whole number of 0 or more' });
+    }
+
+    const { data: updatedSupplier, error: updateError } = await supabase
+      .from('suppliers')
+      .update({ lead_time_days: days, updated_at: new Date().toISOString() })
+      .eq('id', req.params.id)
+      .select()
+      .maybeSingle();
+
+    if (updateError) throw updateError;
+    if (!updatedSupplier) {
+      return res.status(404).json({ error: 'Supplier not found' });
+    }
+
+    return res.json({
+      message: 'Lead days updated',
+      supplier: await toSupplierWithOutsource(updatedSupplier),
+    });
+  } catch (err) {
+    console.error('Supplier lead days update error', err);
+    return res.status(500).json({
+      error: err.message || 'Unable to update lead days',
       details: err.details || err.hint || undefined,
     });
   }

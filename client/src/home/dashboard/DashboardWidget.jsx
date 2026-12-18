@@ -12,7 +12,7 @@ function isChromeClick(target) {
 
 export default function DashboardWidget({
   id,
-  size = 'half',
+  size = 'third',
   title,
   href,
   children,

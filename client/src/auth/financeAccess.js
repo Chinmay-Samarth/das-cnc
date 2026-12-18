@@ -14,7 +14,7 @@ export const ACCOUNTING_ALLOWED_PREFIXES = [
   '/account',
 ];
 
-export const ACCOUNTING_ALLOWED_EXACT = [];
+export const ACCOUNTING_ALLOWED_EXACT = ['/home'];
 
 export const ACCOUNTING_NAV_PATHS = new Set([
   '/customers',
@@ -40,7 +40,7 @@ export const QC_ALLOWED_PREFIXES = [
   '/account',
 ];
 
-export const QC_ALLOWED_EXACT = [];
+export const QC_ALLOWED_EXACT = ['/home'];
 
 export const QC_NAV_PATHS = new Set(['/girn', '/stock', '/production/outsource']);
 

@@ -9,11 +9,12 @@ import {
   UserMinus,
   Star,
   Save,
+  Cog,
+  MinusCircle,
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../auth/authContext';
 import { appAlert, appConfirm } from '../components/dialog';
-import AvailableMachineSelect from './AvailableMachineSelect';
 import {
   AlertBanner,
   EmptyState,
@@ -70,9 +71,10 @@ export default function WorkCenterDetailsPage() {
   const isAdmin = hasAccess('ADMIN');
   const [error, setError] = useState(null);
   const [machineError, setMachineError] = useState(null);
-  const [selectedMachine, setSelectedMachine] = useState(null);
-  const [addingMachine, setAddingMachine] = useState(false);
-  const [removingId, setRemovingId] = useState(null);
+  const [allMachines, setAllMachines] = useState([]);
+  const [selectedMachineIds, setSelectedMachineIds] = useState([]);
+  const [savingMachines, setSavingMachines] = useState(false);
+  const [machineSearch, setMachineSearch] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [operators, setOperators] = useState([]);
   const [allEmployees, setAllEmployees] = useState([]);
@@ -88,6 +90,8 @@ export default function WorkCenterDetailsPage() {
       setTab('edit');
     } else if (location.hash === '#operators') {
       setTab('operators');
+    } else if (location.hash === '#machines') {
+      setTab('machines');
     } else {
       setTab('details');
     }
@@ -147,6 +151,22 @@ export default function WorkCenterDetailsPage() {
 
   useEffect(() => {
     let mounted = true;
+    if (!id) return undefined;
+    api
+      .get('/work-centers/available-machines', { params: { work_center_id: id } })
+      .then(({ data }) => {
+        if (mounted) setAllMachines(data.machines || []);
+      })
+      .catch((err) => {
+        if (mounted) setMachineError(err.response?.data?.error || 'Unable to load machines.');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [id, reloadKey]);
+
+  useEffect(() => {
+    let mounted = true;
 
     async function loadWorkCenter() {
       try {
@@ -168,6 +188,7 @@ export default function WorkCenterDetailsPage() {
             is_active: wc.is_active ? 'true' : 'false',
           });
           setSelectedManagerId(wc.manager_employee_id || '');
+          setSelectedMachineIds((wc.machines || []).map((m) => m.machine_record_id));
         }
       } catch (err) {
         console.error('Failed to load work center:', err);
@@ -264,47 +285,28 @@ export default function WorkCenterDetailsPage() {
     }
   };
 
-  const handleAddMachine = async () => {
-    if (!selectedMachine?.machine_record_id) {
-      setMachineError('Select a machine to add.');
-      return;
-    }
-    setAddingMachine(true);
-    setMachineError(null);
-    try {
-      await api.post(`/work-centers/${id}/machines`, {
-        machine_record_id: selectedMachine.machine_record_id,
-      });
-      setSelectedMachine(null);
-      setReloadKey((k) => k + 1);
-    } catch (err) {
-      console.error('Failed to add machine:', err);
-      setMachineError(err.response?.data?.error || 'Unable to add machine.');
-    } finally {
-      setAddingMachine(false);
-    }
+  const toggleMachine = (machineRecordId) => {
+    setSelectedMachineIds((ids) =>
+      ids.includes(machineRecordId)
+        ? ids.filter((x) => x !== machineRecordId)
+        : [...ids, machineRecordId]
+    );
   };
 
-  const handleRemoveMachine = async (machineRecordId) => {
-    if (
-      !(await appConfirm({
-        title: 'Remove machine',
-        message: 'Remove this machine from the work center?',
-        confirmLabel: 'Remove',
-        tone: 'danger',
-      }))
-    )
-      return;
-    setRemovingId(machineRecordId);
+  const handleSaveMachines = async () => {
+    setSavingMachines(true);
     setMachineError(null);
     try {
-      await api.delete(`/work-centers/${id}/machines/${machineRecordId}`);
-      setReloadKey((k) => k + 1);
+      const { data } = await api.put(`/work-centers/${id}/machines`, {
+        machine_record_ids: selectedMachineIds,
+      });
+      const saved = data.machines || [];
+      setWorkCenter((wc) => (wc ? { ...wc, machines: saved, machine_count: saved.length } : wc));
+      setSelectedMachineIds(saved.map((m) => m.machine_record_id));
     } catch (err) {
-      console.error('Failed to remove machine:', err);
-      setMachineError(err.response?.data?.error || 'Unable to remove machine.');
+      setMachineError(err.response?.data?.error || 'Unable to save machines.');
     } finally {
-      setRemovingId(null);
+      setSavingMachines(false);
     }
   };
 
@@ -399,6 +401,44 @@ export default function WorkCenterDetailsPage() {
     setOperatorError(null);
   };
 
+  const savedMachineIdSet = useMemo(
+    () => new Set(machines.map((m) => m.machine_record_id)),
+    [machines]
+  );
+
+  const machinesDirty = useMemo(() => {
+    if (selectedMachineIds.length !== machines.length) return true;
+    return selectedMachineIds.some((mid, idx) => machines[idx]?.machine_record_id !== mid);
+  }, [selectedMachineIds, machines]);
+
+  const selectedMachineRows = useMemo(() => {
+    const labelById = Object.fromEntries(allMachines.map((m) => [m.record_id, m.label]));
+    const savedById = Object.fromEntries(machines.map((m) => [m.machine_record_id, m.label]));
+    return selectedMachineIds.map((mid, idx) => ({
+      machine_record_id: mid,
+      label: savedById[mid] || labelById[mid] || 'Unknown machine',
+      sequence: idx + 1,
+      is_saved: savedMachineIdSet.has(mid),
+    }));
+  }, [selectedMachineIds, allMachines, machines, savedMachineIdSet]);
+
+  const filteredMachines = useMemo(() => {
+    const q = machineSearch.trim().toLowerCase();
+    return allMachines
+      .filter((m) => !q || String(m.label || '').toLowerCase().includes(q))
+      .sort((a, b) => {
+        const aSel = selectedMachineIds.includes(a.record_id) ? 0 : 1;
+        const bSel = selectedMachineIds.includes(b.record_id) ? 0 : 1;
+        if (aSel !== bSel) return aSel - bSel;
+        return String(a.label || '').localeCompare(String(b.label || ''));
+      });
+  }, [allMachines, machineSearch, selectedMachineIds]);
+
+  const resetMachines = () => {
+    setSelectedMachineIds(machines.map((m) => m.machine_record_id));
+    setMachineError(null);
+  };
+
   return (
     <main className="mes-shell employee-shell">
       <header className="app-header employee-card">
@@ -461,6 +501,21 @@ export default function WorkCenterDetailsPage() {
             Operators
             {operators.length ? (
               <span style={{ marginLeft: 6, opacity: 0.75 }}>({operators.length})</span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className={`pill-tab ${tab === 'machines' ? 'pill-tab-active' : ''}`}
+            onClick={() => {
+              setTab('machines');
+              navigate(`/work-centers/${id}#machines`);
+            }}
+            aria-selected={tab === 'machines'}
+            role="tab"
+          >
+            Machines
+            {machines.length ? (
+              <span style={{ marginLeft: 6, opacity: 0.75 }}>({machines.length})</span>
             ) : null}
           </button>
         </SlidingPillBar>
@@ -696,6 +751,175 @@ export default function WorkCenterDetailsPage() {
               </div>
             </div>
           </>
+        ) : tab === 'machines' ? (
+          <>
+            <div style={{ marginBottom: 16 }}>
+              <h2 style={{ margin: '0 0 4px', fontSize: 24 }}>Machines</h2>
+              <p className="muted" style={{ margin: 0, maxWidth: '56ch' }}>
+                Each machine can belong to only one work center.
+              </p>
+            </div>
+
+            <div className="mes-metric-grid" style={{ marginBottom: 16 }}>
+              <MetricCard
+                label="Linked"
+                value={selectedMachineIds.length}
+                hint={machinesDirty ? 'Unsaved changes' : 'Saved machines'}
+                icon={Cog}
+                tone={machinesDirty ? 'amber' : 'info'}
+              />
+            </div>
+
+            {machineError ? <p className="error-message">{machineError}</p> : null}
+
+            <div className="wc-ops-layout">
+              <div className="wc-ops-panel">
+                <div className="wc-ops-panel-head">
+                  <div>
+                    <h3>Assigned machines</h3>
+                  </div>
+                  <StatusBadge status={machinesDirty ? 'pending' : 'assigned'}>
+                    {machinesDirty ? 'Unsaved' : 'Saved'}
+                  </StatusBadge>
+                </div>
+
+                {!selectedMachineRows.length ? (
+                  <EmptyState
+                    icon={Cog}
+                    title="No machines linked"
+                    description="Pick machines from the list on the right."
+                  />
+                ) : (
+                  <div className="wc-ops-roster">
+                    {selectedMachineRows.map((m) => (
+                      <div key={m.machine_record_id} className="wc-ops-member">
+                        <span className="mes-avatar" title={m.label}>
+                          {m.sequence}
+                        </span>
+                        <div className="wc-ops-member-info">
+                          <strong>
+                            <TruncatedText>{m.label}</TruncatedText>
+                          </strong>
+                          <span>
+                            Sequence {m.sequence}
+                            {!m.is_saved ? ' · New' : ''}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="mes-btn mes-btn-secondary"
+                          style={{ padding: '8px 10px' }}
+                          disabled={savingMachines}
+                          onClick={() => toggleMachine(m.machine_record_id)}
+                          title="Remove from work center"
+                          aria-label={`Remove ${m.label}`}
+                        >
+                          <MinusCircle size={15} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="wc-ops-panel">
+                <div className="wc-ops-panel-head">
+                  <div>
+                    <h3>Add from machines</h3>
+                  </div>
+                </div>
+
+                <label style={{ display: 'block', marginBottom: 0 }}>
+                  <div style={{ position: 'relative' }}>
+                    <Search
+                      size={15}
+                      style={{
+                        position: 'absolute',
+                        left: 12,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        color: 'var(--text-secondary)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="search"
+                      value={machineSearch}
+                      onChange={(e) => setMachineSearch(e.target.value)}
+                      placeholder="Machine name…"
+                      disabled={savingMachines}
+                      style={{ paddingLeft: 36, width: '100%' }}
+                    />
+                  </div>
+                </label>
+
+                <div className="wc-ops-directory">
+                  {filteredMachines.map((m) => {
+                    const selected = selectedMachineIds.includes(m.record_id);
+                    return (
+                      <button
+                        key={m.record_id}
+                        type="button"
+                        className={`wc-ops-dir-row${selected ? ' is-selected' : ''}`}
+                        disabled={savingMachines}
+                        onClick={() => toggleMachine(m.record_id)}
+                        aria-pressed={selected}
+                      >
+                        <span className="wc-ops-check" aria-hidden>
+                          <Check size={12} strokeWidth={3} />
+                        </span>
+                        <span className="mes-avatar">{initials(m.label)}</span>
+                        <div className="wc-ops-member-info">
+                          <strong>
+                            <TruncatedText>{m.label}</TruncatedText>
+                          </strong>
+                          <span>{savedMachineIdSet.has(m.record_id) ? 'On this work center' : 'Unassigned'}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                  {!filteredMachines.length ? (
+                    <p className="muted" style={{ padding: 12, margin: 0 }}>
+                      {machineSearch.trim()
+                        ? `No machines match “${machineSearch}”.`
+                        : 'No unassigned machines available.'}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <div className="wc-ops-footer">
+              <div>
+                {machinesDirty ? (
+                  <span className="wc-ops-dirty">You have unsaved machine changes</span>
+                ) : (
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    Machines match what is saved
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="mes-btn mes-btn-secondary"
+                  disabled={savingMachines || !machinesDirty}
+                  onClick={resetMachines}
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  className="mes-btn mes-btn-primary"
+                  disabled={savingMachines || !machinesDirty}
+                  onClick={handleSaveMachines}
+                >
+                  <Save size={15} />
+                  {savingMachines ? 'Saving…' : 'Save machines'}
+                </button>
+              </div>
+            </div>
+          </>
         ) : tab === 'details' ? (
           <>
             <div className="employee-details-grid">
@@ -730,96 +954,10 @@ export default function WorkCenterDetailsPage() {
                       : 'None linked'
                   }
                 />
-              </div>
-            </div>
-
-            <div style={{ marginTop: 28 }}>
-              <div
-                className="section-header"
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'flex-start',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                  marginBottom: 12,
-                }}
-              >
-                <div>
-                  <h2>Machines</h2>
-                  <p className="muted">
-                    Machines assigned to this work center. Each machine can belong to only one center.
-                  </p>
-                </div>
-              </div>
-
-              {machineError ? <p className="error-message">{machineError}</p> : null}
-
-              <div
-                style={{
-                  display: 'flex',
-                  gap: 12,
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  marginBottom: 16,
-                }}
-              >
-                <AvailableMachineSelect
-                  value={selectedMachine?.machine_record_id}
-                  label={selectedMachine?.label || ''}
-                  onChange={setSelectedMachine}
-                  disabled={addingMachine}
+                <DetailItem
+                  label="Machines"
+                  value={machines.length ? machines.map((m) => m.label).join(', ') : 'None linked'}
                 />
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={handleAddMachine}
-                  disabled={addingMachine || !selectedMachine?.machine_record_id}
-                >
-                  {addingMachine ? 'Adding...' : 'Add Machine'}
-                </button>
-              </div>
-
-              <div className="employees-table-wrap">
-                <table className="app-table">
-                  <thead>
-                    <tr>
-                      <th className="col-sno">#</th>
-                      <th>Machine</th>
-                      <th style={{ width: 100 }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {machines.map((m) => (
-                      <tr key={m.id}>
-                        <td className="col-sno">{m.sequence}</td>
-                        <td>
-                          <strong>{m.label}</strong>
-                          <div className="table-subtext">{m.machine_record_id.slice(0, 8)}…</div>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="cancel-button"
-                            disabled={removingId === m.machine_record_id}
-                            onClick={() => handleRemoveMachine(m.machine_record_id)}
-                            title="Remove machine"
-                            style={{ padding: '6px 10px' }}
-                          >
-                            <Trash2 size={14} style={{ display: 'inline' }} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                    {machines.length === 0 ? (
-                      <tr>
-                        <td colSpan="3" className="muted">
-                          No machines assigned yet.
-                        </td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
               </div>
             </div>
           </>

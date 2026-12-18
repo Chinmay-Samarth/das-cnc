@@ -6,6 +6,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const { getFactoryDashboard } = require('../services/factoryDashboardEngine');
 const { listActivityEvents } = require('../services/activityFeedEngine');
+const { accessLevelFromUser } = require('../utils/accessLevel');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
@@ -23,24 +24,17 @@ function verifyEmployeeAuth(req, res, next) {
   }
 }
 
-function isAdmin(user) {
-  const level = String(
-    user?.access_level || user?.accessLevel || user?.job_description || ''
-  ).toUpperCase();
-  return (
-    level === 'ADMIN' ||
-    level.includes('ADMIN') ||
-    level.includes('MANAGING DIRECTOR') ||
-    level === 'MD'
-  );
+/** Home dashboard is open to everyone except work center managers. */
+function canViewHome(user) {
+  return accessLevelFromUser(user) !== 'MANAGER';
 }
 
 router.use(verifyEmployeeAuth);
 
 router.get('/factory-dashboard', async (req, res) => {
   try {
-    if (!isAdmin(req.user)) {
-      return res.status(403).json({ error: 'Admin access required' });
+    if (!canViewHome(req.user)) {
+      return res.status(403).json({ error: 'Home is not available for work center managers' });
     }
     const date = req.query.date || undefined;
     const dashboard = await getFactoryDashboard({ date });
@@ -53,8 +47,8 @@ router.get('/factory-dashboard', async (req, res) => {
 
 router.get('/activity-feed', async (req, res) => {
   try {
-    if (!isAdmin(req.user)) {
-      return res.status(403).json({ error: 'Admin access required' });
+    if (!canViewHome(req.user)) {
+      return res.status(403).json({ error: 'Home is not available for work center managers' });
     }
     const items = await listActivityEvents({ limit: req.query.limit });
     res.json({ items });

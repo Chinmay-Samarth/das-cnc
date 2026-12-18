@@ -79,6 +79,7 @@ function taxContextFromInvoice(inv = {}, suggested = null) {
       inv.suppliers?.state || suggested?.state || suggested?.billing_state || '',
     companyStateCode: '29',
     companyGstin: '29AADCD1594JIZC',
+    documentType: inv.document_type || inv.raw_ocr_response?.document_type || '',
   };
 }
 

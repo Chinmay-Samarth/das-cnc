@@ -18,6 +18,8 @@ const {
   updateLayout,
   insertSkeleton,
   activateVersion,
+  generateFromSteps,
+  saveDraftSteps,
 } = require('../../services/activityFlowEngine');
 
 const router = express.Router();
@@ -213,6 +215,36 @@ router.post(
       read_only: true,
       message: 'Activity flow activated',
     });
+  })
+);
+
+router.post(
+  '/:slug/records/:recordId/activity-flow/generate',
+  wrap(async (req, res) => {
+    const { slug, recordId } = req.params;
+    assertRoutable(slug);
+    const master = await getMaster(slug);
+    await verifyRecordBelongsToMaster(recordId, master.id);
+
+    const activated = await generateFromSteps(recordId, req.body?.steps, req.user?.sub);
+    return res.json({
+      ...flowResponse(activated, true),
+      read_only: true,
+      message: 'Activity flow generated and activated',
+    });
+  })
+);
+
+router.put(
+  '/:slug/records/:recordId/activity-flow/draft-steps',
+  wrap(async (req, res) => {
+    const { slug, recordId } = req.params;
+    assertRoutable(slug);
+    const master = await getMaster(slug);
+    await verifyRecordBelongsToMaster(recordId, master.id);
+
+    const draft = await saveDraftSteps(recordId, req.body?.steps, req.user?.sub);
+    return res.json({ ...flowResponse(draft, false), read_only: false });
   })
 );
 

@@ -654,7 +654,7 @@ async function insertSkeleton(masterRecordId, createdBy) {
   }
 
   const skeleton = [
-    { activity_type: 'machining', label: 'Machining', sequence: 1, x: 280, y: 0 },
+    { activity_type: 'machining', label: 'Operation', sequence: 1, x: 280, y: 0 },
     { activity_type: 'inspection', label: 'Inspection', sequence: 2, x: 280, y: 140, inspection_kind: 'in_process' },
     { activity_type: 'packing', label: 'Packing', sequence: 3, x: 280, y: 280 },
     { activity_type: 'dispatch', label: 'Dispatch', sequence: 4, x: 280, y: 420 },
@@ -785,9 +785,183 @@ async function activateVersion(versionId, masterRecordId) {
   return attachVersionPayload(activated);
 }
 
+/**
+ * Build a linear flow from table rows (type, name, work center / supplier),
+ * replace any open draft with it, and activate it.
+ * Outsource lead days come from the supplier master.
+ */
+function parsePlanSteps(steps, { strict }) {
+  if (!Array.isArray(steps)) steps = [];
+  if (strict && !steps.length) throw httpError('Add at least one activity line');
+
+  const rows = [];
+  steps.forEach((s, i) => {
+    const lineNo = i + 1;
+    const type = String(s?.activity_type || '').trim();
+    if (!ACTIVITY_TYPES.includes(type)) {
+      if (strict) throw httpError(`Line ${lineNo}: choose an activity type`);
+      return;
+    }
+    const label = String(s?.label || '').trim() || DEFAULT_LABELS[type] || type;
+    let workCenterId = s?.work_center_id || null;
+    let supplierId = s?.supplier_id || null;
+    if (workCenterId && !isValidUUID(workCenterId)) {
+      if (strict) throw httpError(`Line ${lineNo}: invalid work center`);
+      workCenterId = null;
+    }
+    if (supplierId && !isValidUUID(supplierId)) {
+      if (strict) throw httpError(`Line ${lineNo}: invalid supplier`);
+      supplierId = null;
+    }
+    if (strict && SCHEDULABLE_TYPES.has(type) && !workCenterId) {
+      throw httpError(`Line ${lineNo} (${label}): choose a work center`);
+    }
+    if (strict && type === 'outsource' && !supplierId) {
+      throw httpError(`Line ${lineNo} (${label}): choose a supplier`);
+    }
+    rows.push({ type, label, workCenterId, supplierId, lineNo });
+  });
+
+  if (strict && rows[rows.length - 1].type !== 'dispatch') {
+    throw httpError('The last line must be Dispatch');
+  }
+  return rows;
+}
+
+/** Replace the draft's nodes with `rows` as a straight chain. Returns the draft row. */
+async function writeDraftSteps(masterRecordId, rows, createdBy, { strict }) {
+  const supplierIds = [...new Set(rows.map((r) => r.supplierId).filter(Boolean))];
+  const supplierMap = new Map();
+  if (supplierIds.length) {
+    const { data, error } = await supabase
+      .from('suppliers')
+      .select('id, name, lead_time_days')
+      .in('id', supplierIds);
+    if (error) throw error;
+    for (const s of data || []) supplierMap.set(s.id, s);
+  }
+  if (strict) {
+    for (const r of rows) {
+      if (r.type !== 'outsource') continue;
+      const supplier = supplierMap.get(r.supplierId);
+      if (!supplier) throw httpError(`Line ${r.lineNo}: supplier not found`);
+      if (supplier.lead_time_days == null || supplier.lead_time_days === '') {
+        throw httpError(
+          `Set lead time days for supplier "${supplier.name}" in Suppliers before generating`
+        );
+      }
+    }
+  }
+
+  // Keep min ship qty already agreed for the same outsource supplier
+  const previous = (await getDraftVersionForRecord(masterRecordId))
+    || (await getActiveVersionForRecord(masterRecordId));
+  const prevMinShip = new Map();
+  for (const n of previous?.nodes || []) {
+    if (n.activity_type === 'outsource' && n.supplier_id && Number(n.min_ship_qty) > 0) {
+      prevMinShip.set(n.supplier_id, Number(n.min_ship_qty));
+    }
+  }
+
+  let draft = await getDraftVersionRow(masterRecordId);
+  if (draft) {
+    const { error: edgeDelErr } = await supabase
+      .from('activity_flow_edges')
+      .delete()
+      .eq('flow_version_id', draft.id);
+    if (edgeDelErr) throw edgeDelErr;
+    const { error: nodeDelErr } = await supabase
+      .from('activity_flow_nodes')
+      .delete()
+      .eq('flow_version_id', draft.id);
+    if (nodeDelErr) throw nodeDelErr;
+  } else {
+    const { data: latest, error: latestErr } = await supabase
+      .from('activity_flow_versions')
+      .select('revision')
+      .eq('master_record_id', masterRecordId)
+      .order('revision', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latestErr) throw latestErr;
+    const { data: created, error: createErr } = await supabase
+      .from('activity_flow_versions')
+      .insert({
+        master_record_id: masterRecordId,
+        revision: (latest?.revision || 0) + 1,
+        status: 'draft',
+        created_by: createdBy || null,
+      })
+      .select()
+      .single();
+    if (createErr) throw createErr;
+    draft = created;
+  }
+
+  if (!rows.length) return draft;
+
+  const nodeRows = rows.map((r, i) => {
+    const supplier = r.supplierId ? supplierMap.get(r.supplierId) : null;
+    const lead = supplier?.lead_time_days;
+    return {
+      flow_version_id: draft.id,
+      activity_type: r.type,
+      label: r.label,
+      sequence: i + 1,
+      work_center_id: SCHEDULABLE_TYPES.has(r.type) ? r.workCenterId : null,
+      supplier_id: r.type === 'outsource' && supplier ? r.supplierId : null,
+      lead_time_days:
+        r.type === 'outsource' && lead != null && lead !== '' ? Number(lead) : null,
+      min_ship_qty: r.type === 'outsource' ? prevMinShip.get(r.supplierId) || 1 : null,
+      inspection_kind: r.type === 'inspection' ? 'in_process' : null,
+      position_x: 0,
+      position_y: i * 180,
+    };
+  });
+
+  const { data: inserted, error: insertErr } = await supabase
+    .from('activity_flow_nodes')
+    .insert(nodeRows)
+    .select('id, sequence');
+  if (insertErr) throw insertErr;
+
+  const bySeq = new Map((inserted || []).map((n) => [n.sequence, n.id]));
+  const edgeRows = [];
+  for (let seq = 1; seq < nodeRows.length; seq++) {
+    edgeRows.push({
+      flow_version_id: draft.id,
+      from_node_id: bySeq.get(seq),
+      to_node_id: bySeq.get(seq + 1),
+      edge_kind: 'default',
+    });
+  }
+  if (edgeRows.length) {
+    const { error: edgeErr } = await supabase.from('activity_flow_edges').insert(edgeRows);
+    if (edgeErr) throw edgeErr;
+  }
+
+  return draft;
+}
+
+/** Strict: validate, write the draft, then activate it. */
+async function generateFromSteps(masterRecordId, steps, createdBy) {
+  const rows = parsePlanSteps(steps, { strict: true });
+  const draft = await writeDraftSteps(masterRecordId, rows, createdBy, { strict: true });
+  return activateVersion(draft.id, masterRecordId);
+}
+
+/** Lenient autosave of the plan table; untyped lines are skipped. */
+async function saveDraftSteps(masterRecordId, steps, createdBy) {
+  const rows = parsePlanSteps(steps, { strict: false });
+  const draft = await writeDraftSteps(masterRecordId, rows, createdBy, { strict: false });
+  return getVersionById(draft.id, masterRecordId);
+}
+
 module.exports = {
   ACTIVITY_TYPES,
   DEFAULT_LABELS,
+  generateFromSteps,
+  saveDraftSteps,
   getDraftVersionForRecord,
   getActiveVersionForRecord,
   getLatestVersionForRecord,

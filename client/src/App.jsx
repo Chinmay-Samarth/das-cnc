@@ -15,6 +15,7 @@ import SampleShopCardsPage from './home/SampleShopCardsPage';
 import { MastersNavProvider } from './context/MastersNavContext';
 import { InvoiceUploadQueueProvider } from './invoices/InvoiceUploadQueueContext';
 import AppLayout from './components/Layout/AppLayout';
+import { canUseHome } from './components/Layout/navTabs';
 import ImageLibraryPage from './library/ImageLibraryPage';
 import InvoicesPage from './pages/InvoicesPage';
 import InvoiceDetails from './components/Invoices/InvoiceDetails';
@@ -148,6 +149,21 @@ function RequireRestrictedPages() {
   return <Outlet />;
 }
 
+/** Home dashboard — everyone except work center managers (MANAGER). */
+function RequireHome() {
+  const { loading, user, defaultHomePath } = useAuth();
+
+  if (loading) {
+    return <MesLoading />;
+  }
+
+  if (!canUseHome(user?.accessLevel)) {
+    return <Navigate to={defaultHomePath()} replace />;
+  }
+
+  return <Outlet />;
+}
+
 function PublicOnly() {
   const { user, loading, defaultHomePath } = useAuth();
 
@@ -209,10 +225,13 @@ export default function App() {
               </MastersNavProvider>
             }
           >
+            <Route element={<RequireHome />}>
+              <Route path="/home" element={<HomePage />} />
+            </Route>
+
             <Route element={<RequireFullApp />}>
               <Route element={<RequireRestrictedPages />}>
               <Route element={<RequireAdmin />}>
-                <Route path="/home" element={<HomePage />} />
                 <Route path="/home/sample-cards" element={<SampleShopCardsPage />} />
                 <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/purchase-orders" element={<PurchaseOrdersListPage />} />

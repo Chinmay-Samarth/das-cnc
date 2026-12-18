@@ -22,6 +22,7 @@ import {
   sumUntaxedLineTotal,
 } from './invoiceReviewIssues';
 import SupplierSelect from './SupplierSelect';
+import { peelInvoiceNoise } from './matchSupplierName';
 import { InvoiceUploadInlineStatus } from './InvoiceUploadQueueStatus';
 import {
   isInvoiceUploadBusy,
@@ -243,6 +244,11 @@ function applyReviewPayload(data, setters) {
       supplierStateCode: inv.suppliers?.state || suggested?.state || suggested?.billing_state || '',
       companyStateCode: '29',
       companyGstin: '29AADCD1594JIZC',
+      documentType:
+        inv.document_type ||
+        inv.raw_ocr_response?.document_type ||
+        data.review?.document_type ||
+        '',
     },
   });
   // Prefer repaired grand total (base + untaxed + tax + signed round_off) when parts are known.
@@ -417,6 +423,8 @@ export default function InvoiceOcrReviewPage() {
     const name = String(suggestedSupplier?.name || '').trim();
     const gstin = String(suggestedSupplier?.GSTIN || '').trim();
     if (!name && !gstin) return undefined;
+    // Invoice-number OCR glue is not a trading name — don't offer Create.
+    if (!gstin && !peelInvoiceNoise(name) && /invoice/i.test(name)) return undefined;
 
     const promptKey = `${id}:${name}|${gstin}`;
     if (supplierCreatePromptedRef.current === promptKey) return undefined;
@@ -623,6 +631,8 @@ export default function InvoiceOcrReviewPage() {
           '',
         companyStateCode: '29',
         companyGstin: '29AADCD1594JIZC',
+        documentType:
+          invoice?.document_type || invoice?.raw_ocr_response?.document_type || '',
       },
     });
     if (!repaired.changed || repairKeyRef.current === repaired.signature) return;
@@ -895,6 +905,13 @@ export default function InvoiceOcrReviewPage() {
   function handleSupplierChange({ id: sid, label, credit_period_days }) {
     setSupplierId(sid);
     setSupplierLabel(label);
+    if (sid) {
+      setSupplierLedger((prev) => ({
+        ...(prev || {}),
+        status: 'linked',
+        created: Boolean(prev?.created),
+      }));
+    }
     const days = parseCreditDays(credit_period_days);
     setSupplierCreditDays(days);
     const credit = days ?? DEFAULT_CREDIT_DAYS;

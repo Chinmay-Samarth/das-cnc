@@ -1,7 +1,9 @@
-const STORAGE_KEY = 'das-admin-dashboard-widget-order-v2';
+// v3: tiles default to a third of the row (3 landscape widgets per row).
+const STORAGE_KEY = 'das-admin-dashboard-widget-order-v3';
 
 export const SIZE_OPTIONS = [
   { id: 'quarter', label: 'Small', hint: 'Quarter width', span: 3, title: 'Small · 1/4 width' },
+  { id: 'third', label: 'Wide', hint: 'Third width · 3 per row', span: 4, title: 'Wide · 1/3 width' },
   { id: 'half', label: 'Medium', hint: 'Half width', span: 6, title: 'Medium · 1/2 width' },
   { id: 'full', label: 'Large', hint: 'Full width', span: 12, title: 'Large · full width' },
 ];
@@ -9,33 +11,33 @@ export const SIZE_OPTIONS = [
 export const SIZE_SPAN = Object.fromEntries(SIZE_OPTIONS.map((s) => [s.id, s.span]));
 
 const ALLOWED_SIZES = {
-  activity: ['full'],
-  attendance: ['half', 'full'],
-  approvals: ['half', 'full'],
-  delivery: ['full'],
-  revenue: ['half', 'full'],
-  yield: ['half', 'full'],
-  delivery_load: ['half', 'full'],
-  procurement: ['half', 'full'],
-  heatmap: ['half', 'full'],
-  campaigns: ['half', 'full'],
+  activity: ['third', 'half', 'full'],
+  attendance: ['third', 'half', 'full'],
+  approvals: ['third', 'half', 'full'],
+  delivery: ['third', 'half', 'full'],
+  revenue: ['third', 'half', 'full'],
+  yield: ['third', 'half', 'full'],
+  delivery_load: ['third', 'half', 'full'],
+  procurement: ['third', 'half', 'full'],
+  heatmap: ['third', 'half', 'full'],
+  campaigns: ['third', 'half', 'full'],
 };
 
 const DEFAULT_SIZES = {
-  activity: 'full',
-  revenue: 'half',
-  yield: 'half',
-  delivery_load: 'half',
-  procurement: 'half',
-  campaigns: 'half',
-  heatmap: 'half',
-  attendance: 'half',
+  activity: 'third',
+  revenue: 'third',
+  yield: 'third',
+  delivery_load: 'third',
+  procurement: 'third',
+  campaigns: 'third',
+  heatmap: 'third',
+  attendance: 'third',
+  alerts: 'third',
+  approvals: 'third',
+  outsource: 'third',
+  waves: 'third',
+  dispatch: 'third',
   delivery: 'full',
-  dispatch: 'quarter',
-  alerts: 'half',
-  approvals: 'half',
-  outsource: 'half',
-  waves: 'half',
 };
 
 export const DEFAULT_WIDGET_ORDER = [
@@ -47,12 +49,12 @@ export const DEFAULT_WIDGET_ORDER = [
   'campaigns',
   'heatmap',
   'attendance',
-  'delivery',
   'alerts',
   'approvals',
   'dispatch',
   'outsource',
   'waves',
+  'delivery',
 ];
 
 export function defaultLayout() {
@@ -65,11 +67,11 @@ export function defaultLayout() {
 function normalizeSize(size, widgetId) {
   const allowed = allowedSizesFor(widgetId);
   if (allowed.includes(size)) return size;
-  return allowed[0] || 'half';
+  return allowed.includes('third') ? 'third' : allowed[0] || 'third';
 }
 
 export function allowedSizesFor(widgetId) {
-  return ALLOWED_SIZES[widgetId] || ['quarter', 'half', 'full'];
+  return ALLOWED_SIZES[widgetId] || ['quarter', 'third', 'half', 'full'];
 }
 
 function normalizeLayout(raw) {
@@ -99,7 +101,6 @@ function normalizeLayout(raw) {
   for (const id of DEFAULT_WIDGET_ORDER) {
     if (seen.has(id)) continue;
     const item = { id, size: normalizeSize(DEFAULT_SIZES[id], id) };
-    // New live feed should sit at the top of existing saved layouts
     if (id === 'activity') next.unshift(item);
     else next.push(item);
   }
@@ -131,5 +132,5 @@ export function resetLayout() {
 }
 
 export function spanForSize(size) {
-  return SIZE_SPAN[size] || SIZE_SPAN.half;
+  return SIZE_SPAN[size] || SIZE_SPAN.third;
 }

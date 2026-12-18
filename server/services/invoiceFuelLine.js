@@ -25,10 +25,13 @@ function isFuelDocument(ocrResult) {
 }
 
 function applyFuelUntaxed(lines) {
+  const fuelDoc = isFuelDocument({ line_items: lines });
   return (Array.isArray(lines) ? lines : []).map((line) => {
-    if (!line || line.taxable === true || line.taxable === false) return line;
-    if (!isFuelInvoiceLine(line)) return line;
-    return { ...line, taxable: false };
+    if (!line) return line;
+    if (fuelDoc || isFuelInvoiceLine(line)) {
+      return { ...line, taxable: false };
+    }
+    return line;
   });
 }
 

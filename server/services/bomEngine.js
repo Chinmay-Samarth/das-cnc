@@ -272,11 +272,118 @@ function buildTree(rootId, edges) {
   return buildNode(rootId);
 }
 
+function edgeKey(edge) {
+  return `${edge.parent_element_id}|${edge.child_element_id}`;
+}
+
+function edgeSignature(edge) {
+  const qty = Number(edge.quantity);
+  return [
+    Number.isFinite(qty) ? qty : String(edge.quantity ?? ''),
+    String(edge.uom || '').trim().toLowerCase(),
+    String(edge.notes || '').trim(),
+  ].join('|');
+}
+
+/**
+ * Walk every revision up to `version` and tag each line with the revision it
+ * was added in and the revision it was last edited in (qty / UOM / notes).
+ * Also returns lines that were in the previous revision but dropped here.
+ */
+async function computeRevisionTrail(version, edges) {
+  const { data: versions, error } = await supabase
+    .from('bom_versions')
+    .select('id, revision, valid_from, created_at')
+    .eq('master_record_id', version.master_record_id)
+    .lte('revision', version.revision)
+    .order('revision', { ascending: true });
+
+  if (error) throw error;
+  const ordered = (versions || []).filter((v) => v.id !== version.id);
+  ordered.push(version);
+
+  const priorIds = ordered.filter((v) => v.id !== version.id).map((v) => v.id);
+  let priorEdges = [];
+  if (priorIds.length) {
+    const { data, error: edgeError } = await supabase
+      .from('bom_structure')
+      .select('id, bom_version_id, parent_element_id, child_element_id, quantity, uom, notes')
+      .in('bom_version_id', priorIds);
+    if (edgeError) throw edgeError;
+    priorEdges = data || [];
+  }
+
+  const edgesByVersion = new Map();
+  for (const edge of priorEdges) {
+    const list = edgesByVersion.get(edge.bom_version_id) || [];
+    list.push(edge);
+    edgesByVersion.set(edge.bom_version_id, list);
+  }
+  edgesByVersion.set(version.id, edges);
+
+  const revisionDate = (v) => v.valid_from || (v.created_at ? String(v.created_at).slice(0, 10) : null);
+  const state = new Map();
+  let previousEdges = [];
+
+  for (const v of ordered) {
+    const current = edgesByVersion.get(v.id) || [];
+    const seen = new Set();
+    for (const edge of current) {
+      const key = edgeKey(edge);
+      seen.add(key);
+      const sig = edgeSignature(edge);
+      const prev = state.get(key);
+      if (!prev) {
+        state.set(key, {
+          added_revision: v.revision,
+          added_on: revisionDate(v),
+          changed_revision: null,
+          changed_on: null,
+          sig,
+        });
+      } else if (prev.sig !== sig) {
+        state.set(key, { ...prev, changed_revision: v.revision, changed_on: revisionDate(v), sig });
+      }
+    }
+    for (const key of [...state.keys()]) {
+      if (!seen.has(key)) state.delete(key);
+    }
+    if (v.id !== version.id) previousEdges = current;
+  }
+
+  const currentKeys = new Set(edges.map(edgeKey));
+  const removed = ordered.length > 1
+    ? previousEdges.filter((e) => !currentKeys.has(edgeKey(e)))
+    : [];
+
+  return { state, removed };
+}
+
 async function attachVersionPayload(version, masterRecordId) {
   const edges = await loadBomEdges(version.id);
   const enriched = await enrichEdges(edges);
-  const tree = await buildExplodedTree(masterRecordId, enriched);
-  return { ...version, edges: enriched, tree };
+  const { state, removed } = await computeRevisionTrail(version, enriched);
+  const annotated = enriched.map((edge) => {
+    const trail = state.get(edgeKey(edge)) || {};
+    return {
+      ...edge,
+      added_revision: trail.added_revision ?? version.revision,
+      added_on: trail.added_on ?? null,
+      changed_revision: trail.changed_revision ?? null,
+      changed_on: trail.changed_on ?? null,
+    };
+  });
+  const removedLines = (await enrichEdges(removed)).map((edge) => ({
+    parent_element_id: edge.parent_element_id,
+    child_element_id: edge.child_element_id,
+    parent_label: edge.parent_label,
+    child_label: edge.child_label,
+    child_slug: edge.child_slug,
+    quantity: edge.quantity,
+    uom: edge.uom,
+  }));
+  const tree = await buildExplodedTree(masterRecordId, annotated);
+  return { ...version, edges: annotated, tree, removed_lines: removedLines };
 }
 
 async function attachVersionEdgesOnly(version, masterRecordId) {

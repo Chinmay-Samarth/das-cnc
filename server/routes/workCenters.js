@@ -9,6 +9,7 @@ const {
   listMachinesForCenter,
   addMachineToCenter,
   removeMachineFromCenter,
+  setMachinesForCenter,
 } = require('../services/workCenterEngine');
 const { isAdminUser } = require('../utils/accessLevel');
 
@@ -225,12 +226,19 @@ router.get(
   })
 );
 
-// GET /api/work-centers/available-machines?search=
+// GET /api/work-centers/available-machines?search=&work_center_id=
 router.get(
   '/available-machines',
   verifyEmployeeAuth,
   wrap(async (req, res) => {
-    const machines = await listAvailableMachines(req.query.search || '');
+    const includeCenterId = cleanText(req.query.work_center_id);
+    if (includeCenterId && !isValidUUID(includeCenterId)) {
+      return res.status(400).json({ error: 'Invalid work_center_id' });
+    }
+    const machines = await listAvailableMachines(req.query.search || '', {
+      includeCenterId,
+      limit: includeCenterId ? 1000 : 100,
+    });
     return res.json({ machines });
   })
 );
@@ -483,6 +491,22 @@ router.get(
     // Ensure center exists
     await getWorkCenterById(req.params.id);
     const machines = await listMachinesForCenter(req.params.id);
+    return res.json({ machines });
+  })
+);
+
+// PUT /api/work-centers/:id/machines
+router.put(
+  '/:id/machines',
+  verifyEmployeeAuth,
+  wrap(async (req, res) => {
+    if (!isValidUUID(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid work center id' });
+    }
+    const machineRecordIds = Array.isArray(req.body?.machine_record_ids)
+      ? req.body.machine_record_ids
+      : [];
+    const machines = await setMachinesForCenter(req.params.id, machineRecordIds);
     return res.json({ machines });
   })
 );
