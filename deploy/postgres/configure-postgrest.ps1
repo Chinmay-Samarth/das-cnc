@@ -30,6 +30,10 @@ if ($JwtSecret.Length -lt 64) { throw 'JwtSecret must be at least 64 characters.
 $exe = Join-Path $PostgrestDir 'postgrest.exe'
 if (-not (Test-Path $exe)) { throw "postgrest.exe not found at $exe" }
 if (-not (Test-Path $Nssm)) { throw "nssm.exe not found at $Nssm" }
+$localUser = $ServiceAccount -replace '^\.\\', ''
+if (-not (Get-LocalUser -Name $localUser -ErrorAction SilentlyContinue)) {
+  throw "Windows user $localUser not found. Create it first (plan.md Phase B4)."
+}
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
@@ -42,10 +46,13 @@ $confPath = Join-Path $PostgrestDir 'postgrest.conf'
 Set-Content -Path $confPath -Value $conf -Encoding ASCII
 
 icacls $confPath /inheritance:r | Out-Null
-icacls $confPath /grant:r 'Administrators:F' 'SYSTEM:F' "${ServiceAccount}:R" | Out-Null
+$aclAccount = $ServiceAccount -replace '^\.\\', "$env:COMPUTERNAME\"
+icacls $confPath /grant:r 'Administrators:F' 'SYSTEM:F' "${aclAccount}:R" | Out-Null
 
-& $Nssm stop DasCncPostgrest 2>$null | Out-Null
-& $Nssm remove DasCncPostgrest confirm 2>$null | Out-Null
+if (Get-Service DasCncPostgrest -ErrorAction SilentlyContinue) {
+  Stop-Service DasCncPostgrest -Force -ErrorAction SilentlyContinue
+  & $Nssm remove DasCncPostgrest confirm | Out-Null
+}
 & $Nssm install DasCncPostgrest $exe $confPath
 & $Nssm set DasCncPostgrest AppDirectory $PostgrestDir
 if ($ServiceAccountPassword) {
