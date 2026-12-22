@@ -20,7 +20,8 @@ param(
   [string]$ServiceAccount = '.\svc_dascnc',
   [string]$ServiceAccountPassword = '',
   [string]$LogDir = 'C:\apps\logs\postgrest',
-  [string]$PostgresService = 'postgresql-x64-16'
+  [string]$PostgresService = 'postgresql-x64-16',
+  [string]$PgBin = 'C:\Program Files\PostgreSQL\16\bin'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,7 @@ if ($JwtSecret.Length -lt 64) { throw 'JwtSecret must be at least 64 characters.
 $exe = Join-Path $PostgrestDir 'postgrest.exe'
 if (-not (Test-Path $exe)) { throw "postgrest.exe not found at $exe" }
 if (-not (Test-Path $Nssm)) { throw "nssm.exe not found at $Nssm" }
+if (-not (Test-Path (Join-Path $PgBin 'libpq.dll'))) { throw "libpq.dll not found in $PgBin (postgrest.exe needs it)" }
 $localUser = $ServiceAccount -replace '^\.\\', ''
 if (-not (Get-LocalUser -Name $localUser -ErrorAction SilentlyContinue)) {
   throw "Windows user $localUser not found. Create it first (plan.md Phase B4)."
@@ -55,6 +57,7 @@ if (Get-Service DasCncPostgrest -ErrorAction SilentlyContinue) {
 }
 & $Nssm install DasCncPostgrest $exe $confPath
 & $Nssm set DasCncPostgrest AppDirectory $PostgrestDir
+& $Nssm set DasCncPostgrest AppEnvironmentExtra "PATH=$PgBin;$env:SystemRoot\system32;$env:SystemRoot"
 if ($ServiceAccountPassword) {
   & $Nssm set DasCncPostgrest ObjectName $ServiceAccount $ServiceAccountPassword
 }
