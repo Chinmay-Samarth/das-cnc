@@ -16006,7 +16006,7 @@ select.invoice-field-suspect {
     minmax(80px, 0.65fr)
     64px
     minmax(90px, 0.65fr)
-    96px;
+    124px;
   align-items: center;
   gap: 12px 14px;
   padding: 12px 16px;
@@ -16161,7 +16161,8 @@ select.invoice-field-suspect {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .invoice-quick-action-btn {
@@ -16189,17 +16190,26 @@ select.invoice-field-suspect {
   border-color: #cbd5e1 !important;
 }
 
-.invoice-quick-row-actions .mes-btn-danger {
-  background: #fee2e2 !important;
-  color: #b91c1c !important;
-  border: 1px solid #fecaca !important;
+.invoice-quick-action-btn.is-compact {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.invoice-quick-delete-btn {
+  min-width: 32px;
+  width: 32px;
+  flex: 0 0 32px;
+  padding: 0 !important;
+  background: transparent !important;
+  color: #94a3b8 !important;
+  border: 1px solid #e2e8f0 !important;
   box-shadow: none !important;
 }
 
-.invoice-quick-row-actions .mes-btn-danger:hover:not(:disabled) {
-  background: #dc2626 !important;
-  color: #fff !important;
-  border-color: #dc2626 !important;
+.invoice-quick-delete-btn:hover:not(:disabled) {
+  background: #fef2f2 !important;
+  color: #dc2626 !important;
+  border-color: #fecaca !important;
 }
 
 .invoice-status-pill.is-duplicate {

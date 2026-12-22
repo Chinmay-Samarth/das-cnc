@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, Loader2 } from 'lucide-react';
+import { ArrowLeft, Check, Loader2, Trash2 } from 'lucide-react';
 import api from '../api/client';
 import {
   AlertBanner,
@@ -1534,7 +1534,14 @@ export default function InvoiceBulkReviewPage() {
                     <ProgressBar value={row.pct ?? 10} max={100} showLabel={false} />
                   </div>
                 ) : null}
-                <span className={`invoice-status-pill${isDuplicate ? ' is-duplicate' : ''}`}>
+                <span
+                  className={`invoice-status-pill${isDuplicate ? ' is-duplicate' : ''}`}
+                  title={
+                    isDuplicate
+                      ? 'This supplier invoice number is already saved — review it or delete this draft'
+                      : undefined
+                  }
+                >
                   {row.status === 'confirmed'
                     ? 'Confirmed'
                     : row.status === 'confirming'
@@ -1552,11 +1559,7 @@ export default function InvoiceBulkReviewPage() {
                             ? 'Processing'
                             : 'Needs review'}
                 </span>
-                {isDuplicate ? (
-                  <span className="invoice-quick-row-error" title={row.error || ''}>
-                    Duplicate — this supplier invoice number is already saved
-                  </span>
-                ) : row.error ? (
+                {!isDuplicate && row.error ? (
                   <span className="invoice-quick-row-error" title={row.error}>
                     {row.error}
                   </span>
@@ -1568,15 +1571,7 @@ export default function InvoiceBulkReviewPage() {
                   <>
                     <button
                       type="button"
-                      className="mes-btn mes-btn-danger invoice-quick-action-btn"
-                      disabled={confirming}
-                      onClick={(event) => handleDeleteDuplicate({ key, job, row }, event)}
-                    >
-                      Delete
-                    </button>
-                    <button
-                      type="button"
-                      className="mes-btn invoice-quick-action-btn invoice-quick-review-btn"
+                      className="mes-btn invoice-quick-action-btn invoice-quick-review-btn is-compact"
                       disabled={confirming}
                       onClick={(event) => {
                         event.stopPropagation();
@@ -1584,6 +1579,16 @@ export default function InvoiceBulkReviewPage() {
                       }}
                     >
                       Review
+                    </button>
+                    <button
+                      type="button"
+                      className="mes-btn invoice-quick-action-btn invoice-quick-delete-btn"
+                      disabled={confirming}
+                      onClick={(event) => handleDeleteDuplicate({ key, job, row }, event)}
+                      aria-label="Delete duplicate draft"
+                      title="Delete duplicate draft"
+                    >
+                      <Trash2 size={15} />
                     </button>
                   </>
                 ) : canConfirm ? (
