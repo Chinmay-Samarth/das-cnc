@@ -31,8 +31,20 @@ function isReadyStatus(status) {
   return status === 'needs_review' || status === 'done';
 }
 
+const DUPLICATE_INVOICE_RE =
+  /invoices_supplier_invoice_number_uidx|already exists for this supplier|duplicate invoices are not allowed/i;
+
+function isDuplicateInvoiceError(message) {
+  return DUPLICATE_INVOICE_RE.test(String(message || ''));
+}
+
+function rowIsDuplicate(row) {
+  return Boolean(row && (row.duplicate || isDuplicateInvoiceError(row.error)));
+}
+
 function rowHasErrors(row) {
   if (!row) return false;
+  if (rowIsDuplicate(row)) return true;
   // Only hard failures / blocking review validation → red. Missing supplier is
   // "needs attention" (amber), not an OCR error highlight.
   // Do not treat a leftover confirm toast string as a red highlight when
@@ -203,6 +215,7 @@ function previewFromInvoice(invoice, suggested) {
     taxAmount: taxAmountFromInvoice(invoice),
     confirmed: invoice?.review_status === 'confirmed',
     source: invoice?.import_source === 'folder' ? 'folder' : 'upload',
+    duplicate: isDuplicateInvoiceError(invoice?.import_error),
   };
 }
 
@@ -225,6 +238,7 @@ export default function InvoiceBulkReviewPage() {
     jobs,
     dismissJob,
     markInvoiceAdded,
+    unmarkInvoiceAdded,
   } = useInvoiceUploadQueue();
 
   const [sessionOrder, setSessionOrder] = useState([]);
@@ -1149,10 +1163,11 @@ export default function InvoiceBulkReviewPage() {
       return { ok: true };
     } catch (err) {
       const message = err.response?.data?.error || err.message || 'Confirm failed';
-      if (!skipAlerts) {
+      const duplicate = isDuplicateInvoiceError(message);
+      if (!skipAlerts && !duplicate) {
         await appAlert({ title: 'Could not confirm', message, tone: 'danger' });
       }
-      patchRow(key, { error: message });
+      patchRow(key, { error: message, duplicate: duplicate || Boolean(row.duplicate) });
       return { ok: false, error: message };
     }
   }
@@ -1164,6 +1179,42 @@ export default function InvoiceBulkReviewPage() {
     const result = await confirmOne(entry);
     if (!result.ok) {
       patchRow(entry.key, { status: 'ready', error: result.error || '' });
+    }
+  }
+
+  async function handleDeleteDuplicate(entry, event) {
+    event?.stopPropagation?.();
+    const { key, row } = entry;
+    if (!row?.invoiceId) return;
+    const ok = await appConfirm({
+      title: 'Delete this duplicate?',
+      message: `${row.fileName || 'This invoice'} already exists${
+        row.supplierName ? ` for ${row.supplierName}` : ''
+      }${row.invoiceNumber ? ` (invoice ${row.invoiceNumber})` : ''}. Delete this draft? The saved invoice is not touched.`,
+      tone: 'danger',
+      confirmLabel: 'Delete',
+      cancelLabel: 'Keep',
+    });
+    if (!ok) return;
+    patchRow(key, { status: 'confirming' });
+    try {
+      await api.post(`/invoices/${row.invoiceId}/abandon-review`);
+      unmarkInvoiceAdded?.(row.invoiceId);
+      if (row.jobId) dismissJob(row.jobId);
+      clearHydrateState(key);
+      setSessionOrder((prev) => prev.filter((item) => item.key !== key));
+      setRows((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    } catch (err) {
+      patchRow(key, { status: row.status });
+      await appAlert({
+        title: 'Could not delete',
+        message: err.response?.data?.error || err.message || 'Delete failed',
+        tone: 'danger',
+      });
     }
   }
 
@@ -1361,6 +1412,7 @@ export default function InvoiceBulkReviewPage() {
             row.confidence ?? job?.result?.ocr_confidence_level
           );
           const hasErrors = rowHasErrors(row);
+          const isDuplicate = rowIsDuplicate(row);
           const needsAttention = rowNeedsAttention(row);
           const canConfirm =
             row.status === 'ready' &&
@@ -1482,12 +1534,14 @@ export default function InvoiceBulkReviewPage() {
                     <ProgressBar value={row.pct ?? 10} max={100} showLabel={false} />
                   </div>
                 ) : null}
-                <span className="invoice-status-pill">
+                <span className={`invoice-status-pill${isDuplicate ? ' is-duplicate' : ''}`}>
                   {row.status === 'confirmed'
                     ? 'Confirmed'
                     : row.status === 'confirming'
                       ? 'Saving'
-                      : row.status === 'ready'
+                      : isDuplicate
+                        ? 'Already exists'
+                        : row.status === 'ready'
                         ? 'Needs review'
                         : row.status === 'error' || hasErrors
                           ? 'Error'
@@ -1498,7 +1552,11 @@ export default function InvoiceBulkReviewPage() {
                             ? 'Processing'
                             : 'Needs review'}
                 </span>
-                {row.error ? (
+                {isDuplicate ? (
+                  <span className="invoice-quick-row-error" title={row.error || ''}>
+                    Duplicate — this supplier invoice number is already saved
+                  </span>
+                ) : row.error ? (
                   <span className="invoice-quick-row-error" title={row.error}>
                     {row.error}
                   </span>
@@ -1506,7 +1564,29 @@ export default function InvoiceBulkReviewPage() {
               </div>
 
               <div className="invoice-quick-row-actions">
-                {canConfirm ? (
+                {isDuplicate && row.invoiceId && row.status !== 'confirming' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="mes-btn mes-btn-danger invoice-quick-action-btn"
+                      disabled={confirming}
+                      onClick={(event) => handleDeleteDuplicate({ key, job, row }, event)}
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      className="mes-btn invoice-quick-action-btn invoice-quick-review-btn"
+                      disabled={confirming}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openFullEditor({ key, job, row, item: { invoiceId: row.invoiceId } });
+                      }}
+                    >
+                      Review
+                    </button>
+                  </>
+                ) : canConfirm ? (
                   <button
                     type="button"
                     className="mes-btn mes-btn-primary invoice-quick-action-btn"
@@ -1515,7 +1595,7 @@ export default function InvoiceBulkReviewPage() {
                   >
                     Confirm
                   </button>
-                ) : hasErrors && row.invoiceId ? (
+                ) : clickable && (hasErrors || needsAttention || row.status === 'error' || row.error) ? (
                   <button
                     type="button"
                     className="mes-btn invoice-quick-action-btn invoice-quick-review-btn"

@@ -16189,6 +16189,25 @@ select.invoice-field-suspect {
   border-color: #cbd5e1 !important;
 }
 
+.invoice-quick-row-actions .mes-btn-danger {
+  background: #fee2e2 !important;
+  color: #b91c1c !important;
+  border: 1px solid #fecaca !important;
+  box-shadow: none !important;
+}
+
+.invoice-quick-row-actions .mes-btn-danger:hover:not(:disabled) {
+  background: #dc2626 !important;
+  color: #fff !important;
+  border-color: #dc2626 !important;
+}
+
+.invoice-status-pill.is-duplicate {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
 .invoice-quick-row-open {
   font-size: 0.75rem;
   font-weight: 600;
