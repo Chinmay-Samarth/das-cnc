@@ -28,7 +28,7 @@ step C4 sets `DB_MODE=local`; rolling back is setting it back.
    }
    $owner = New-Secret 24; $auth = New-Secret 24; $jwt = New-Secret 64
    $env:PGPASSWORD = '<postgres password>'
-   & 'C:\Program Files\PostgreSQL\16\bin\psql.exe' -h 127.0.0.1 -U postgres -v owner_pw="'$owner'" -v auth_pw="'$auth'" -f roles.sql
+   & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h 127.0.0.1 -U postgres -v owner_pw="'$owner'" -v auth_pw="'$auth'" -f roles.sql
    .\configure-postgrest.ps1 -AuthenticatorPassword $auth -JwtSecret $jwt -ServiceAccountPassword '<svc_dascnc password>'
    .\firewall.ps1
    ..\iis\configure-logging.ps1
@@ -53,7 +53,7 @@ cd C:\apps\das-cnc\server
 .\scripts\migrate\dumpSupabase.ps1                       # note any "-Extensions" warning
 .\scripts\migrate\restoreLocal.ps1 -DumpFile C:\apps\backups\migration\supabase_public_<stamp>.dump
 $env:PGPASSWORD = '<dascnc_owner password>'
-& 'C:\Program Files\PostgreSQL\16\bin\psql.exe' -h 127.0.0.1 -U dascnc_owner -d dascnc -f .\scripts\migrate\rewriteStorageUrls.sql
+& 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h 127.0.0.1 -U dascnc_owner -d dascnc -f .\scripts\migrate\rewriteStorageUrls.sql
 node .\scripts\migrate\copyStorage.js                    # ~340 MB, 6 buckets
 node .\scripts\migrate\verifyMigration.js --allow-drift  # drift = rows written since the dump
 .\scripts\migrate\startRehearsalApi.ps1                  # second API on :3002, UI on http://localhost:4173
@@ -77,7 +77,7 @@ Until cutover, keep Supabase usage low: avoid bulk exports and repeated rehearsa
    cd C:\apps\das-cnc\server
    .\scripts\migrate\dumpSupabase.ps1
    .\scripts\migrate\restoreLocal.ps1 -DumpFile <new dump> -Recreate
-   & 'C:\Program Files\PostgreSQL\16\bin\psql.exe' -h 127.0.0.1 -U dascnc_owner -d dascnc -f .\scripts\migrate\rewriteStorageUrls.sql
+   & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h 127.0.0.1 -U dascnc_owner -d dascnc -f .\scripts\migrate\rewriteStorageUrls.sql
    node .\scripts\migrate\copyStorage.js        # delta: only new/changed files download
    ```
 3. `node .\scripts\migrate\verifyMigration.js` (strict). Every check must pass.

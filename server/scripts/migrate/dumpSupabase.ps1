@@ -16,7 +16,7 @@
 #>
 param(
   [string]$SourceUrl = $env:SUPABASE_DB_URL,
-  [string]$PgBin = 'C:\Program Files\PostgreSQL\16\bin',
+  [string]$PgBin = 'C:\Program Files\PostgreSQL\17\bin',
   [string]$OutDir = 'C:\apps\backups\migration'
 )
 

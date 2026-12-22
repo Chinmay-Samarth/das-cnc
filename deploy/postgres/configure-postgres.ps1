@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Apply DasCNC PostgreSQL 16 settings after running the EDB installer.
+  Apply DasCNC PostgreSQL 17 settings after running the EDB installer.
 
 .DESCRIPTION
   - Copies dascnc.conf next to postgresql.conf and includes it
@@ -13,8 +13,8 @@
     .\configure-postgres.ps1
 #>
 param(
-  [string]$DataDir = 'C:\apps\pgdata',
-  [string]$ServiceName = 'postgresql-x64-16',
+  [string]$DataDir = 'C:\Program Files\PostgreSQL\17\data',
+  [string]$ServiceName = 'postgresql-x64-17',
   [string]$WalArchiveDir = 'C:\apps\backups\wal'
 )
 
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 if (-not (Test-Path (Join-Path $DataDir 'postgresql.conf'))) {
-  throw "postgresql.conf not found in $DataDir. Install PostgreSQL 16 with data directory $DataDir first."
+  throw "postgresql.conf not found in $DataDir. Install PostgreSQL 17 with data directory $DataDir first."
 }
 
 New-Item -ItemType Directory -Force -Path $WalArchiveDir | Out-Null
@@ -53,4 +53,4 @@ Write-Host 'Replaced pg_hba.conf (backup: pg_hba.conf.installer-default)'
 
 Restart-Service $ServiceName
 Write-Host "Restarted $ServiceName. Verify with:"
-Write-Host "  & 'C:\Program Files\PostgreSQL\16\bin\psql.exe' -U postgres -h 127.0.0.1 -c 'SHOW shared_buffers; SHOW listen_addresses; SHOW archive_mode;'"
+Write-Host "  & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -U postgres -h 127.0.0.1 -c 'SHOW shared_buffers; SHOW listen_addresses; SHOW archive_mode;'"

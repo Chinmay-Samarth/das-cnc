@@ -20,8 +20,8 @@ param(
   [string]$ServiceAccount = '.\svc_dascnc',
   [string]$ServiceAccountPassword = '',
   [string]$LogDir = 'C:\apps\logs\postgrest',
-  [string]$PostgresService = 'postgresql-x64-16',
-  [string]$PgBin = 'C:\Program Files\PostgreSQL\16\bin'
+  [string]$PostgresService = 'postgresql-x64-17',
+  [string]$PgBin = 'C:\Program Files\PostgreSQL\17\bin'
 )
 
 $ErrorActionPreference = 'Stop'

@@ -21,7 +21,7 @@
 param(
   [Parameter(Mandatory = $true)][string]$DumpFile,
   [string]$Database = 'dascnc',
-  [string]$PgBin = 'C:\Program Files\PostgreSQL\16\bin',
+  [string]$PgBin = 'C:\Program Files\PostgreSQL\17\bin',
   [string]$DeployDir = 'C:\apps\das-cnc\deploy\postgres',
   [string]$MigrationsDir = 'C:\apps\das-cnc\server\migrations',
   [string[]]$Extensions = @(),
@@ -88,11 +88,18 @@ $skipPatterns = @(
   ' SCHEMA - public ',
   ' COMMENT - SCHEMA public '
 )
+# Foreign keys into Supabase-only schemas (auth.users, storage.objects) cannot exist locally
+$postData = (& $pgRestore --section=post-data -f - $DumpFile) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw 'pg_restore --section=post-data failed' }
+$supabaseFks = [regex]::Matches($postData, 'ALTER TABLE ONLY public\.("?[^\s"]+"?)\s+ADD CONSTRAINT ("?[^\s"]+"?) FOREIGN KEY [^;]*REFERENCES (auth|storage)\.') |
+  ForEach-Object { " FK CONSTRAINT public $($_.Groups[1].Value.Trim('"')) $($_.Groups[2].Value.Trim('"')) " }
+foreach ($fk in $supabaseFks) { Write-Host "Skipping Supabase foreign key:$fk" }
+
 $skipped = 0
 Get-Content $tocAll | Where-Object {
   $line = $_
   $drop = $false
-  foreach ($p in $skipPatterns) { if ($line.Contains($p)) { $drop = $true; break } }
+  foreach ($p in @($skipPatterns + $supabaseFks)) { if ($line.Contains($p)) { $drop = $true; break } }
   if ($drop -and -not $line.StartsWith(';')) { $script:skipped++; return $false }
   return $true
 } | Set-Content -Encoding utf8 $tocUse

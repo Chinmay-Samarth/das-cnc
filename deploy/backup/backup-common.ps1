@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 $Backup = @{
-  PgBin        = 'C:\Program Files\PostgreSQL\16\bin'
+  PgBin        = 'C:\Program Files\PostgreSQL\17\bin'
   Database     = 'dascnc'
   Root         = 'C:\apps\backups'
   DailyDir     = 'C:\apps\backups\db\daily'

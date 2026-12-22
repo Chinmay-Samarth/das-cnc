@@ -12,7 +12,7 @@
   .\apply-migrations.ps1 -MarkAllApplied # record all as applied without running
 #>
 param(
-  [string]$Psql = 'C:\Program Files\PostgreSQL\16\bin\psql.exe',
+  [string]$Psql = 'C:\Program Files\PostgreSQL\17\bin\psql.exe',
   [string]$Database = 'dascnc',
   [string]$Owner = 'dascnc_owner',
   [string]$MigrationsDir = 'C:\apps\das-cnc\server\migrations',
