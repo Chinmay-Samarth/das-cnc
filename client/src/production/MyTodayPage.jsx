@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
+  Monitor,
   Package,
+  Play,
   RefreshCw,
   UserCheck,
   Users,
@@ -21,6 +23,7 @@ import {
   LotCardSheet,
   SkeletonDetail,
   SkeletonList,
+  EfficiencyHero,
 } from '../components/mes';
 import { appAlert } from '../components/dialog';
 import { formatDisplayDate, formatDisplayDateTime } from '../utils/dateFormat';
@@ -91,39 +94,6 @@ function buildLeaveDays(records) {
   return leaveDays;
 }
 
-function getEfficiencyMood(efficiency, opsCompletedToday, hasActive) {
-  if (efficiency >= 80 && opsCompletedToday >= 1) return 'good';
-  if (efficiency >= 50 || (opsCompletedToday >= 1 && efficiency < 80)) return 'ok';
-  if (efficiency < 50 && (opsCompletedToday === 0 || hasActive)) return 'low';
-  return 'ok';
-}
-
-const MOOD_META = {
-  good: { emoji: '🙂', label: 'On track', className: 'is-good' },
-  ok: { emoji: '😐', label: 'Steady pace', className: 'is-ok' },
-  low: { emoji: '☹️', label: 'Needs attention', className: 'is-low' },
-};
-
-function EfficiencyHero({ efficiency, good, goal, opsCompletedToday, hasActive }) {
-  const mood = getEfficiencyMood(efficiency, opsCompletedToday, hasActive);
-  const meta = MOOD_META[mood];
-  return (
-    <section className={`mt-efficiency-hero ${meta.className}`} aria-label="Efficiency index">
-      <span className="mt-efficiency-emoji" role="img" aria-label={meta.label}>
-        {meta.emoji}
-      </span>
-      <div className="mt-efficiency-body">
-        <p className="mt-efficiency-label">Efficiency index</p>
-        <p className="mt-efficiency-value">{efficiency}%</p>
-        <p className="mt-efficiency-sub">
-          {opsCompletedToday} op{opsCompletedToday === 1 ? '' : 's'} done · {Number(good)} /{' '}
-          {Number(goal)} good vs goal
-        </p>
-      </div>
-    </section>
-  );
-}
-
 function LotReceiptModal({ lot, cardLabel, row, lineOnly, operations, overflow, onClose }) {
   if (overflow) {
     return (
@@ -179,6 +149,7 @@ function MyTodayJobCard({
   onScrapChange,
   onDone,
   isActive,
+  actions,
   children,
 }) {
   return (
@@ -210,7 +181,9 @@ function MyTodayJobCard({
         ) : null}
       </div>
 
-      {isActive ? (
+      {actions || null}
+
+      {isActive && !actions ? (
         <div className="mt-job-actions">
           <label className="mt-qty-label mt-qty-good">
             Good
@@ -249,6 +222,130 @@ function MyTodayJobCard({
 
       {children}
     </article>
+  );
+}
+
+/** Start a first-op job with the worker's employee code; the worker ends it at the kiosk. */
+function JobSessionPanel({ job, startUrl, kioskPath, onStarted, navigate, canStart }) {
+  const [changing, setChanging] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const operator = job.operator;
+  const showForm = canStart && (!operator || changing);
+
+  if (!canStart) {
+    return (
+      <div className="mt-job-session">
+        {operator ? (
+          <p className="mt-job-session-who">
+            <UserCheck size={16} />
+            <span>
+              <strong>{operator.full_name}</strong> ({operator.employee_code}) is on this job
+              {job.operator_started_at ? ` since ${formatDisplayDateTime(job.operator_started_at)}` : ''}
+            </span>
+          </p>
+        ) : null}
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          {operator ? 'Ended at the lot card kiosk.' : 'Not started.'} Only the work center manager starts job
+          cards, with the worker&apos;s employee code.
+        </p>
+      </div>
+    );
+  }
+
+  async function handleStart(e) {
+    e.preventDefault();
+    const trimmed = code.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.post(startUrl, { employee_code: trimmed });
+      setCode('');
+      setChanging(false);
+      await onStarted();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not start this job');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-job-session">
+      {operator && !changing ? (
+        <>
+          <p className="mt-job-session-who">
+            <UserCheck size={16} />
+            <span>
+              <strong>{operator.full_name}</strong> ({operator.employee_code}) is on this job
+              {job.operator_started_at ? ` since ${formatDisplayDateTime(job.operator_started_at)}` : ''}
+            </span>
+          </p>
+          <div className="mt-job-session-actions">
+            <button
+              type="button"
+              className="mes-btn mes-btn-primary"
+              onClick={() => navigate(kioskPath)}
+            >
+              <Monitor size={16} />
+              End job at kiosk
+            </button>
+            <button type="button" className="mes-btn mes-btn-secondary" onClick={() => setChanging(true)}>
+              Change worker
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {showForm ? (
+        <form className="mt-job-session-form" onSubmit={handleStart}>
+          <label className="mt-qty-label">
+            {changing ? 'New worker’s employee code' : 'Worker’s employee code'}
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\s/g, '').slice(0, 12))}
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="e.g. 562"
+              disabled={busy}
+              autoFocus={changing}
+            />
+          </label>
+          <button type="submit" className="mes-btn mes-btn-primary" disabled={!code.trim() || busy}>
+            <Play size={16} />
+            {busy ? 'Starting…' : changing ? 'Hand over' : 'Start job'}
+          </button>
+          {changing ? (
+            <button
+              type="button"
+              className="mes-btn mes-btn-secondary"
+              onClick={() => {
+                setChanging(false);
+                setCode('');
+                setError('');
+              }}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+          ) : null}
+        </form>
+      ) : null}
+
+      {error ? (
+        <p className="error-message" style={{ margin: '8px 0 0' }}>
+          {error}
+        </p>
+      ) : null}
+      {!operator ? (
+        <p className="muted" style={{ margin: '8px 0 0', fontSize: 13 }}>
+          A job can’t start without the employee code of the worker doing it. They end it at the lot card
+          kiosk{job.lot_number ? ', which signs this operation on the lot card.' : ', which makes the new lot card.'}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -774,6 +871,7 @@ function ManagerMyToday({ floorOnly, navigate }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { subscribe } = useSocket();
   const { user } = useAuth();
+  const canStartJobs = !['ADMIN', 'ACCOUNTING', 'FINANCE', 'QC'].includes(user?.accessLevel);
   const [managedWcs, setManagedWcs] = useState([]);
   const [selectedWc, setSelectedWc] = useState('');
   const [command, setCommand] = useState(null);
@@ -785,12 +883,15 @@ function ManagerMyToday({ floorOnly, navigate }) {
   const [lotReceipt, setLotReceipt] = useState(null);
   const [efficiencyUnlocked, setEfficiencyUnlocked] = useState(false);
   const [justCompletedCard, setJustCompletedCard] = useState(null);
-  const [incomingForms, setIncomingForms] = useState({});
+  const [kioskJobs, setKioskJobs] = useState([]);
+  const [incomingJobs, setIncomingJobs] = useState([]);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     const wcId = searchParams.get('wc') || selectedWc;
     if (!wcId) {
       setCommand(null);
+      setKioskJobs([]);
+      setIncomingJobs([]);
       if (!silent) setLoading(false);
       return;
     }
@@ -798,9 +899,14 @@ function ManagerMyToday({ floorOnly, navigate }) {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const { data } = await api.get(`/campaigns/work-centers/${wcId}/command`, {
-        params: { work_date: todayStr() },
-      });
+      const [{ data }, jobsRes] = await Promise.all([
+        api.get(`/campaigns/work-centers/${wcId}/command`, {
+          params: { work_date: todayStr() },
+        }),
+        api.get(`/kiosk/${wcId}/jobs`).catch(() => ({ data: { jobs: [], incoming: [] } })),
+      ]);
+      setKioskJobs(jobsRes.data?.jobs || []);
+      setIncomingJobs(jobsRes.data?.incoming || []);
       setCommand(data);
       if (
         data?.efficiency_saved ||
@@ -967,94 +1073,24 @@ function ManagerMyToday({ floorOnly, navigate }) {
     }
   }
 
-  async function handleIncomingOpDone(op) {
-    if (!op?.id) return;
-    const form = incomingForms[op.id] || { good: '', scrap: '' };
-    const hasQty =
-      (form.good !== '' && Number(form.good) > 0) ||
-      (form.scrap !== '' && Number(form.scrap) > 0);
-    if (!hasQty) {
-      setError('Enter good or scrap quantity before Done.');
-      return;
-    }
-
-    setBusyId(op.id);
-    setError(null);
-    try {
-      await api.post(`/production/op-cards/${op.id}/progress`, {
-        good_qty: form.good !== '' ? Number(form.good) : undefined,
-        scrap_qty: form.scrap !== '' ? Number(form.scrap) : undefined,
-        done_for_day: true,
-      });
-      if (op.production_lot_id && op.activity_flow_node_id) {
-        try {
-          const { data: lotData } = await api.get(`/production/lots/${op.production_lot_id}`, {
-            params: { node_id: op.activity_flow_node_id },
-          });
-          const line = lotData?.card_line;
-          const operations = Array.isArray(lotData?.card_operations) ? lotData.card_operations : [];
-          if (line?.overflow) {
-            setLotReceipt({
-              lot: lotData.lot || { lot_number: op.lot_number },
-              overflow: true,
-            });
-          } else if (line && line.row_index != null) {
-            setLotReceipt({
-              lot: lotData.lot || { lot_number: op.lot_number },
-              cardLabel: op.component_label || null,
-              operations,
-              lineOnly: {
-                rowIndex: line.row_index,
-                date: formatDisplayDate(line.date, ''),
-                operator: line.operator || '',
-                quantity: line.quantity ?? (form.good !== '' ? Number(form.good) : ''),
-              },
-            });
-          }
-        } catch (lineErr) {
-          console.error('Lot card line lookup failed:', lineErr);
-        }
-      }
-      setIncomingForms((prev) => {
-        const next = { ...prev };
-        delete next[op.id];
-        return next;
-      });
-      setEfficiencyUnlocked(true);
-      setJustCompletedCard({
-        id: op.id,
-        kind: 'mid_route_op',
-        card_number: op.op_card_number || op.card_number || null,
-        component_label: op.component_label || op.lot_number || null,
-        good_qty: Number(form.good || op.good_qty || 0),
-        committed_qty: Number(op.target_quantity || 0),
-        completed_at: new Date().toISOString(),
-        lot_number: op.lot_number || null,
-        efficiency_unlocked: true,
-      });
-      await load({ silent: true });
-    } catch (err) {
-      setError(err.response?.data?.error || 'Incoming op Done failed');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   function handleWcChange(wcId) {
     setSelectedWc(wcId);
     setSearchParams(wcId ? { wc: wcId } : {});
     setJustCompletedCard(null);
     setEfficiencyUnlocked(false);
-    setIncomingForms({});
   }
 
   const camp = command?.active_campaign;
   const commit = command?.today_card || command?.today_commitment;
+  const commitJob = commit ? kioskJobs.find((j) => j.production_card_id === commit.id) || null : null;
+  const showCommitCard = !!(camp && commit && commit.status !== 'COMPLETED');
+  const otherJobs = kioskJobs.filter(
+    (j) => !(showCommitCard && commitJob && j.production_card_id === commitJob.production_card_id)
+  );
   const campaignQueue = command?.campaign_queue || [];
   const team = command?.team || [];
   const closedCommitments = command?.closed_cards || command?.closed_commitments || [];
-  const incomingOps = command?.incoming_ops || [];
-  const hasIncoming = incomingOps.length > 0;
+  const hasIncoming = incomingJobs.length > 0;
 
   const opsCompletedToday =
     Number(command?.ops_completed_today ?? closedCommitments.length) || 0;
@@ -1196,7 +1232,7 @@ function ManagerMyToday({ floorOnly, navigate }) {
           title="Select a work center"
           description="Choose a work center to view today's daily card and post good/scrap quantities."
         />
-      ) : !camp && !hasIncoming && !hasFloorActivity ? (
+      ) : !camp && !hasIncoming && !hasFloorActivity && !kioskJobs.length ? (
         <EmptyState
           icon={UserCheck}
           title="No work queued"
@@ -1224,48 +1260,36 @@ function ManagerMyToday({ floorOnly, navigate }) {
                 Incoming lots
               </h3>
               <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
-                WIP parked here after an upstream operation. Start/complete these before they move on.
+                Lots waiting for an operation here. Start each with the worker&apos;s employee code; they end it at
+                the kiosk. Inspections are logged at the kiosk only.
               </p>
-              {incomingOps.map((op) => {
-                const form = incomingForms[op.id] || { good: '', scrap: '' };
-                return (
-                  <MyTodayJobCard
-                    key={op.id}
-                    cardNumber={op.op_card_number || op.card_number}
-                    componentLabel={op.component_label || op.lot_number || 'Incoming lot'}
-                    operationLabel={
-                      op.current_node_label ||
-                      `${op.lot_number ? `Lot ${op.lot_number} · ` : ''}Mid-route op`
-                    }
-                    todayGoal={Number(op.target_quantity || 0)}
-                    goodSoFar={Number(op.good_qty || 0)}
-                    busy={busyId === op.id}
-                    goodValue={form.good}
-                    scrapValue={form.scrap}
-                    onGoodChange={(v) =>
-                      setIncomingForms((prev) => ({
-                        ...prev,
-                        [op.id]: { ...(prev[op.id] || { good: '', scrap: '' }), good: v },
-                      }))
-                    }
-                    onScrapChange={(v) =>
-                      setIncomingForms((prev) => ({
-                        ...prev,
-                        [op.id]: { ...(prev[op.id] || { good: '', scrap: '' }), scrap: v },
-                      }))
-                    }
-                    onDone={() => handleIncomingOpDone(op)}
-                    isActive
-                  >
-                    <p className="muted" style={{ margin: '8px 0 0', fontSize: 13 }}>
-                      {op.lot_number ? `Lot ${op.lot_number}` : 'Lot'}
-                      {op.parent_card_number ? ` · from ${op.parent_card_number}` : ''}
-                      {op.status ? ` · ${op.status}` : ''}
-                      {op.lot_status ? ` · lot ${op.lot_status}` : ''}
-                    </p>
-                  </MyTodayJobCard>
-                );
-              })}
+              {incomingJobs.map((op) => (
+                <MyTodayJobCard
+                  key={op.op_card_id}
+                  cardNumber={op.lot_number}
+                  componentLabel={op.component_label || 'Incoming lot'}
+                  operationLabel={op.operation_label}
+                  todayGoal={op.target}
+                  goodSoFar={op.good}
+                  isActive
+                  actions={
+                    <JobSessionPanel
+                      job={op}
+                      startUrl={`/kiosk/${selectedWc}/op-jobs/${op.op_card_id}/start`}
+                      kioskPath={`/production/kiosk/${selectedWc}?lot=${encodeURIComponent(op.lot_number)}`}
+                      onStarted={() => load({ silent: true })}
+                      navigate={navigate}
+                      canStart={canStartJobs}
+                    />
+                  }
+                >
+                  <p className="muted" style={{ margin: '8px 0 0', fontSize: 13 }}>
+                    Lot {op.lot_number}
+                    {op.parent_card_number ? ` · from ${op.parent_card_number}` : ''}
+                    {` · ${op.remaining} piece${op.remaining === 1 ? '' : 's'} left`}
+                  </p>
+                </MyTodayJobCard>
+              ))}
             </section>
           ) : null}
 
@@ -1285,7 +1309,49 @@ function ManagerMyToday({ floorOnly, navigate }) {
               onScrapChange={(v) => setPostForm((f) => ({ ...f, scrap: v }))}
               onDone={handleDone}
               isActive
+              actions={
+                commitJob ? (
+                  <JobSessionPanel
+                    key={commitJob.production_card_id}
+                    job={commitJob}
+                    startUrl={`/kiosk/${selectedWc}/jobs/${commitJob.production_card_id}/start`}
+                    kioskPath={`/production/kiosk/${selectedWc}?card=${commitJob.production_card_id}`}
+                    onStarted={() => load({ silent: true })}
+                    navigate={navigate}
+                    canStart={canStartJobs}
+                  />
+                ) : null
+              }
             />
+          ) : null}
+
+          {otherJobs.length ? (
+            <section style={{ marginTop: 16 }} aria-label="Jobs to start">
+              <h3 className="mes-section-title" style={{ marginBottom: 10 }}>
+                {commitJob ? 'Other jobs to start' : 'Jobs to start'}
+              </h3>
+              {otherJobs.map((job) => (
+                <MyTodayJobCard
+                  key={job.production_card_id}
+                  cardNumber={job.card_number}
+                  componentLabel={job.component_label}
+                  operationLabel={job.operation_label}
+                  todayGoal={job.goal}
+                  goodSoFar={job.good}
+                  isActive
+                  actions={
+                    <JobSessionPanel
+                      job={job}
+                      startUrl={`/kiosk/${selectedWc}/jobs/${job.production_card_id}/start`}
+                      kioskPath={`/production/kiosk/${selectedWc}?card=${job.production_card_id}`}
+                      onStarted={() => load({ silent: true })}
+                      navigate={navigate}
+                      canStart={canStartJobs}
+                    />
+                  }
+                />
+              ))}
+            </section>
           ) : null}
 
           {camp && !commit && command?.next_card_date ? (

@@ -18,6 +18,7 @@ function getSupabase() {
 }
 
 const SKIP_TYPES = new Set([
+  'raw_material',
   'firewall',
   'note',
   'outsource_inward',

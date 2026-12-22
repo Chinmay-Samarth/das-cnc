@@ -11,11 +11,44 @@
 //   recordId = uuid      → edit mode
 // =============================================================================
 
-import { useState, useEffect, useCallback, useRef } from 'react'
-import { Plus, X, Check } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { Plus, X, Check, ImageIcon, UploadCloud, FileText, ExternalLink } from 'lucide-react'
 import api from '../api/client'   // your existing axios instance
 import { mediaUrl } from '../utils/mediaUrl'
-import { PageHeader, AlertBanner, SkeletonForm, SlidingPillBar } from '../components/mes'
+import { PageHeader, AlertBanner, SkeletonForm, SlidingPillBar, FilePicker } from '../components/mes'
+import FormSearchSelect from '../components/shared/FormSearchSelect'
+
+function RecordImageField({ file, existingUrl, onPick, onRemove, disabled }) {
+  const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
+  const shown = previewUrl || mediaUrl(existingUrl)
+
+  return (
+    <div className="mf-record-image">
+      <div className="mf-record-image-thumb">
+        {shown ? <img src={shown} alt="" /> : <ImageIcon size={28} aria-hidden="true" />}
+      </div>
+      <div className="mf-record-image-body">
+        <span className="mf-record-image-label">Image</span>
+        <div className="mf-record-image-actions">
+          <FilePicker
+            id="record-image"
+            accept="image/*"
+            disabled={disabled}
+            fileName={file?.name}
+            label={shown ? 'Replace image' : 'Choose image'}
+            onChange={onPick}
+          />
+          {shown ? (
+            <button type="button" className="cancel-button" disabled={disabled} onClick={onRemove}>
+              Remove
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -52,194 +85,251 @@ function buildEmptyRow(fields) {
 
 // Relation field — searchable dropdown backed by /api/masters/:slug/lookup
 function RelationField({ field, value, onChange, disabled }) {
-  const [options, setOptions] = useState([])
-  const [search, setSearch] = useState('')
-  const [open, setOpen] = useState(false)
-  const [loading, setLoading] = useState(false)
   const [selectedLabel, setSelectedLabel] = useState('')
-  const wrapRef = useRef(null)
+  const relatedSlug = field.related_master_slug
 
-  // Load initial label when editing
   useEffect(() => {
-    if (!value) { setSelectedLabel(''); return }
-    api.get(`/masters/${field.related_master_slug}/lookup?search=`)
-      .then(res => {
-        const match = res.data.find(o => o.record_id === value)
-        if (match) setSelectedLabel(match.label)
+    if (!value || !relatedSlug) { setSelectedLabel(''); return undefined }
+    let cancelled = false
+    api.get(`/masters/${relatedSlug}/lookup`, { params: { record_id: value } })
+      .then((res) => {
+        const match = Array.isArray(res.data) ? res.data.find((o) => o.record_id === value) : null
+        if (!cancelled && match) setSelectedLabel(match.label)
       })
-  }, [value, field.related_master_slug])
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [value, relatedSlug])
 
-  // Search on type
-  useEffect(() => {
-    if (!open) return
-    setLoading(true)
-    const timer = setTimeout(() => {
-      api.get(`/masters/${field.related_master_slug}/lookup?search=${encodeURIComponent(search)}`)
-        .then(res => setOptions(res.data))
-        .finally(() => setLoading(false))
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [search, open, field.related_master_slug])
-
-  // Close on outside click
-  useEffect(() => {
-    function handler(e) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
+  const fetchOptions = useCallback(async (term) => {
+    if (!relatedSlug) return []
+    const res = await api.get(`/masters/${relatedSlug}/lookup`, { params: { search: term || '' } })
+    return Array.isArray(res.data) ? res.data : []
+  }, [relatedSlug])
 
   return (
-    <div ref={wrapRef} style={{ position: 'relative' }}>
-      <div
-        className={`mf-relation-trigger ${disabled ? 'mf-disabled' : ''}`}
-        onClick={() => !disabled && setOpen(o => !o)}
-      >
-        <span className={selectedLabel ? '' : 'mf-placeholder'}>
-          {selectedLabel || `Select ${field.label}…`}
-        </span>
-        <i className="ti ti-chevron-down" aria-hidden="true" />
-      </div>
-      {open && (
-        <div className="mf-dropdown">
-          <div className="global-search-input">
-            <i className="ti ti-search" aria-hidden="true" />
-            <input
-              autoFocus
-              placeholder="Search…"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
-          </div>
-          <div className="mf-dropdown-list">
-            {loading && <div className="mf-dropdown-hint">Loading…</div>}
-            {!loading && options.length === 0 && (
-              <div className="mf-dropdown-hint">No results</div>
-            )}
-            {options.map(opt => (
-              <div
-                key={opt.record_id}
-                // className={`mf-dropdown-item ${value === opt.record_id ? 'mf-active' : ''}`}
-                className={`global-search-result ${value === opt.record_id ? 'is-active' : ""}`}
-                onClick={() => {
-                  onChange(opt.record_id)
-                  setSelectedLabel(opt.label)
-                  setOpen(false)
-                  setSearch('')
-                }}
-              >
-                <span className='global-search-result-title'>{opt.label}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+    <FormSearchSelect
+      value={value || ''}
+      selectedLabel={selectedLabel}
+      onChange={(next, option) => {
+        setSelectedLabel(option?.label || '')
+        onChange(next || '')
+      }}
+      fetchOptions={fetchOptions}
+      placeholder={`Select ${field.label.toLowerCase()}`}
+      disabled={disabled}
+      searchable
+    />
   )
 }
 
-// File field — single file upload with preview/remove
-function FileField({ field, value, onChange, disabled, existingUrl }) {
+const MAX_UPLOAD_MB = 10
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i
+
+function storedFileUrl(entry) {
+  if (!entry) return null
+  return typeof entry === 'string' ? entry : entry.url || null
+}
+
+function fileExtLabel(name) {
+  const ext = String(name || '').split('?')[0].split('.').pop()
+  return ext && ext.length <= 5 ? ext.toUpperCase() : 'FILE'
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return ''
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function UploadDropzone({ multiple, disabled, compact, onFiles, accept }) {
   const inputRef = useRef(null)
-  const isImage = existingUrl && /\.(png|jpg|jpeg|gif|webp)$/i.test(existingUrl)
+  const [dragging, setDragging] = useState(false)
+
+  function take(list) {
+    const files = Array.from(list || [])
+    if (files.length) onFiles(multiple ? files : [files[0]])
+  }
 
   return (
-    <div className="mf-file-field">
-      {existingUrl && (
-        <div className="mf-file-existing">
-          {isImage
-            ? <img src={mediaUrl(existingUrl)} alt="attachment" className="mf-file-thumb" />
-            : <a href={mediaUrl(existingUrl)} target="_blank" rel="noreferrer" className="mf-file-link">
-              <i className="ti ti-file" /> View existing file
-            </a>
-          }
-        </div>
-      )}
-      <div
-        className={`mf-file-drop ${disabled ? 'mf-disabled' : ''}`}
-        onClick={() => !disabled && inputRef.current?.click()}
-      >
-        {value
-          ? <><i className="ti ti-check" /> {value.name}</>
-          : <><i className="ti ti-upload" /> {existingUrl ? 'Replace file' : 'Choose file'}</>
+    <div
+      role="button"
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled}
+      className={`mf-dropzone${compact ? ' is-compact' : ''}${dragging ? ' is-dragging' : ''}${disabled ? ' is-disabled' : ''}`}
+      onClick={() => !disabled && inputRef.current?.click()}
+      onKeyDown={(e) => {
+        if (disabled) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          inputRef.current?.click()
         }
-      </div>
+      }}
+      onDragOver={(e) => {
+        if (disabled) return
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragging(false)
+        if (!disabled) take(e.dataTransfer.files)
+      }}
+    >
+      <span className="mf-dropzone-icon" aria-hidden="true"><UploadCloud size={compact ? 18 : 22} /></span>
+      <span className="mf-dropzone-text">
+        <strong>{multiple ? 'Add files' : 'Upload a file'}</strong>
+        <span> or drag and drop</span>
+      </span>
+      {!compact ? <span className="mf-dropzone-hint">Images, PDF or documents · up to {MAX_UPLOAD_MB} MB</span> : null}
       <input
         ref={inputRef}
         type="file"
-        style={{ display: 'none' }}
+        hidden
+        multiple={multiple}
+        accept={accept}
         disabled={disabled}
-        onChange={e => onChange(e.target.files[0] || null)}
+        onChange={(e) => {
+          take(e.target.files)
+          e.target.value = ''
+        }}
       />
-      {value && (
-        <button type="button" className="cancel-button" onClick={() => onChange(null)}>
-          Remove
-        </button>
-      )}
     </div>
   )
 }
 
-// Multi-file field
-function MultiFileField({ field, value = [], onChange, disabled, existingUrls = [] }) {
-  const inputRef = useRef(null)
-
-  function addFiles(e) {
-    const newFiles = Array.from(e.target.files)
-    onChange([...value, ...newFiles])
-    e.target.value = ''
-  }
-
-  function removeNew(idx) {
-    onChange(value.filter((_, i) => i !== idx))
-  }
+function FileRow({ file, url, name, status, onRemove, onReplace, disabled }) {
+  const previewUrl = useMemo(
+    () => (file && String(file.type || '').startsWith('image/') ? URL.createObjectURL(file) : null),
+    [file]
+  )
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
+  const href = url ? mediaUrl(url) : null
+  const thumb = previewUrl || (href && IMAGE_EXT.test(url) ? href : null)
+  const displayName = file?.name || name
 
   return (
-    <div className="mf-multifile-field">
-      {existingUrls.map((f, i) => (
-        <div key={i} className="mf-multifile-item mf-existing">
-          <i className="ti ti-file" />
-          <a href={mediaUrl(f.url)} target="_blank" rel="noreferrer">{f.name || 'File ' + (i + 1)}</a>
-          <span className="mf-badge">saved</span>
-        </div>
-      ))}
-      {value.map((f, i) => (
-        <div key={i} className="mf-multifile-item">
-          <i className="ti ti-file" />
-          <span>{f.name}</span>
-          <button type="button" className="cancel-button" onClick={() => removeNew(i)}>
-            <X size={16} />
+    <div className="mf-file-row">
+      <span className="mf-file-row-thumb">
+        {thumb ? <img src={thumb} alt="" /> : <FileText size={18} aria-hidden="true" />}
+      </span>
+      <span className="mf-file-row-body">
+        <span className="mf-file-row-name" title={displayName}>{displayName}</span>
+        <span className="mf-file-row-meta">
+          <span className={`mf-file-row-tag${status === 'saved' ? ' is-saved' : ''}`}>
+            {status === 'saved' ? 'Saved' : 'Ready to upload'}
+          </span>
+          {file ? <span>{formatBytes(file.size)}</span> : <span>{fileExtLabel(url)}</span>}
+        </span>
+      </span>
+      <span className="mf-file-row-actions">
+        {href ? (
+          <a className="mf-file-row-btn" href={href} target="_blank" rel="noreferrer" title="Open file">
+            <ExternalLink size={15} />
+          </a>
+        ) : null}
+        {onReplace ? (
+          <button type="button" className="mf-file-row-btn is-text" disabled={disabled} onClick={onReplace}>
+            Replace
           </button>
-        </div>
-      ))}
-      <button
-        type="button"
-        className="neutral-button"
-        disabled={disabled}
-        onClick={() => inputRef.current?.click()}
-      >
-        <Plus size={16} style={{ display: 'inline', marginRight: 4 }} /> Add files
-      </button>
+        ) : null}
+        {onRemove ? (
+          <button type="button" className="mf-file-row-btn is-danger" disabled={disabled} onClick={onRemove} title="Remove">
+            <X size={15} />
+          </button>
+        ) : null}
+      </span>
+    </div>
+  )
+}
+
+// File field — single file with preview, replace and remove
+function FileField({ field, value, onChange, disabled, existingUrl }) {
+  const replaceRef = useRef(null)
+  const savedUrl = storedFileUrl(existingUrl)
+  const pickReplace = () => replaceRef.current?.click()
+
+  return (
+    <div className="mf-upload">
+      {value instanceof File ? (
+        <FileRow
+          file={value}
+          status="new"
+          disabled={disabled}
+          onReplace={pickReplace}
+          onRemove={() => onChange(null)}
+        />
+      ) : savedUrl ? (
+        <FileRow
+          url={savedUrl}
+          name={`${field.label} · ${fileExtLabel(savedUrl)}`}
+          status="saved"
+          disabled={disabled}
+          onReplace={pickReplace}
+        />
+      ) : (
+        <UploadDropzone disabled={disabled} onFiles={([file]) => onChange(file)} />
+      )}
       <input
-        ref={inputRef}
+        ref={replaceRef}
         type="file"
-        multiple
-        style={{ display: 'none' }}
+        hidden
         disabled={disabled}
-        onChange={addFiles}
+        onChange={(e) => {
+          onChange(e.target.files?.[0] || null)
+          e.target.value = ''
+        }}
+      />
+    </div>
+  )
+}
+
+// Multi-file field — saved files plus new files queued for upload
+function MultiFileField({ field, value = [], onChange, disabled, existingUrls = [] }) {
+  const saved = existingUrls.map(storedFileUrl).filter(Boolean)
+  const hasAny = saved.length > 0 || value.length > 0
+
+  return (
+    <div className="mf-upload">
+      {hasAny ? (
+        <div className="mf-file-list">
+          {saved.map((url, i) => (
+            <FileRow
+              key={`saved-${url}`}
+              url={url}
+              name={`${field.label} ${i + 1} · ${fileExtLabel(url)}`}
+              status="saved"
+              disabled={disabled}
+            />
+          ))}
+          {value.map((file, i) => (
+            <FileRow
+              key={`new-${file.name}-${i}`}
+              file={file}
+              status="new"
+              disabled={disabled}
+              onRemove={() => onChange(value.filter((_, idx) => idx !== i))}
+            />
+          ))}
+        </div>
+      ) : null}
+      <UploadDropzone
+        multiple
+        compact={hasAny}
+        disabled={disabled}
+        onFiles={(files) => onChange([...value, ...files])}
       />
     </div>
   )
 }
 
 // Single field renderer — dispatches to the right input type
-function FieldInput({ field, value, onChange, disabled, existingFile }) {
+function FieldInput({ field, value, onChange, disabled, existingFile, inputId }) {
   switch (field.field_type) {
     case 'textarea':
       return (
         <textarea
-          className="mf-input"
+          id={inputId}
           rows={3}
           placeholder={field.placeholder || ''}
           value={value || ''}
@@ -250,10 +340,10 @@ function FieldInput({ field, value, onChange, disabled, existingFile }) {
     case 'number':
       return (
         <input
+          id={inputId}
           type="number"
-          className="mf-input"
           placeholder={field.placeholder || ''}
-          value={value || ''}
+          value={value ?? ''}
           disabled={disabled}
           onChange={e => onChange(e.target.value)}
         />
@@ -261,27 +351,26 @@ function FieldInput({ field, value, onChange, disabled, existingFile }) {
     case 'date':
       return (
         <input
+          id={inputId}
           type="date"
-          className="mf-input"
           value={value || ''}
           disabled={disabled}
           onChange={e => onChange(e.target.value)}
         />
       )
-    case 'select':
+    case 'select': {
+      const options = (field.options || []).map((opt) => ({ value: opt, label: opt }))
       return (
-        <select
-          className="mf-input mf-select"
+        <FormSearchSelect
           value={value || ''}
+          onChange={(next) => onChange(next || '')}
+          options={options}
+          placeholder={field.placeholder || `Select ${field.label.toLowerCase()}`}
           disabled={disabled}
-          onChange={e => onChange(e.target.value)}
-        >
-          <option value="">Select…</option>
-          {(field.options || []).map(opt => (
-            <option key={opt} value={opt} className='global-search-result'>{opt}</option>
-          ))}
-        </select>
+          searchable={options.length > 6}
+        />
       )
+    }
     case 'relation':
       return (
         <RelationField
@@ -298,7 +387,7 @@ function FieldInput({ field, value, onChange, disabled, existingFile }) {
           value={value}
           onChange={onChange}
           disabled={disabled}
-          existingUrl={existingFile?.url || (typeof existingFile === 'string' ? existingFile : null)}
+          existingUrl={existingFile}
         />
       )
     case 'multi_file':
@@ -314,8 +403,8 @@ function FieldInput({ field, value, onChange, disabled, existingFile }) {
     default:
       return (
         <input
+          id={inputId}
           type="text"
-          className="mf-input"
           placeholder={field.placeholder || ''}
           value={value || ''}
           disabled={disabled}
@@ -325,28 +414,40 @@ function FieldInput({ field, value, onChange, disabled, existingFile }) {
   }
 }
 
-// Flat section — renders a 2-col grid of labelled fields
-function FlatSection({ section, values, onChange, disabled, existingFiles }) {
+function FieldLabel({ field, htmlFor }) {
+  return (
+    <label className="mf-label" htmlFor={htmlFor}>
+      {field.label}
+      {field.is_required ? <span className="req"> *</span> : null}
+    </label>
+  )
+}
+
+// Flat section — 2-col grid of labelled fields, matching the other add/edit pages
+function FlatSection({ section, values, onChange, disabled, existingFiles, errors, idPrefix }) {
   return (
     <div className="mf-flat-section">
-      {section.fields.map(field => (
-        <div
-          key={field.id}
-          className={`mf-field-wrap ${FIELD_TYPES_WITH_FULL_WIDTH.includes(field.field_type) || field.field_type === 'file' || field.field_type === 'multi_file' ? 'mf-full' : ''}`}
-        >
-          <label className="mf-label">
-            {field.label}
-            {field.is_required && <span className="mf-required">*</span>}
-          </label>
-          <FieldInput
-            field={field}
-            value={values?.[field.slug]}
-            onChange={val => onChange(section.slug, field.slug, val)}
-            disabled={disabled}
-            existingFile={existingFiles?.[field.slug]}
-          />
-        </div>
-      ))}
+      {section.fields.map(field => {
+        const isFull = FIELD_TYPES_WITH_FULL_WIDTH.includes(field.field_type)
+          || field.field_type === 'file'
+          || field.field_type === 'multi_file'
+        const inputId = `mf-${idPrefix || section.slug}-${field.slug}`
+        const error = errors?.[`${section.slug}__${field.slug}`]
+        return (
+          <div key={field.id} className={`mf-field${isFull ? ' mf-full' : ''}${error ? ' has-error' : ''}`}>
+            <FieldLabel field={field} htmlFor={inputId} />
+            <FieldInput
+              field={field}
+              inputId={inputId}
+              value={values?.[field.slug]}
+              onChange={val => onChange(section.slug, field.slug, val)}
+              disabled={disabled}
+              existingFile={existingFiles?.[field.slug]}
+            />
+            {error ? <p className="mf-field-error">{error}</p> : null}
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -439,6 +540,7 @@ function RepeatableSection({ section, rows, onRowChange, onAddRow, onRemoveRow, 
               <FlatSection
                 section={section}
                 values={row}
+                idPrefix={`${section.slug}-${rowIdx}`}
                 onChange={(_sSlug, fieldSlug, val) => onRowChange(section.slug, rowIdx, fieldSlug, val)}
                 disabled={disabled}
                 existingFiles={existingFiles?.[rowIdx]}
@@ -495,6 +597,9 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState({})
   const [name, setName] = useState('')
+  const [imageFile, setImageFile] = useState(null)
+  const [existingImage, setExistingImage] = useState(null)
+  const [removeImage, setRemoveImage] = useState(false)
 
   // ── Load schema ─────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -513,7 +618,9 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
   useEffect(() => {
     if (!isEdit || !schema) return
     api.get(`/masters/${slug}/records/${recordId}`).then(res => {
-      const { flat: rFlat, repeatable: rRep, label: recordName } = res.data
+      const { flat: rFlat, repeatable: rRep, label: recordName, record } = res.data
+      setExistingImage(record?.image_url || null)
+      setRemoveImage(false)
 
       // Hydrate flat state
       const flatState = buildEmptyFlat(schema.sections)
@@ -735,7 +842,12 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
         })
       }
 
-      formData.append('data', JSON.stringify({ flat: flatPayload, repeatable: repPayload }))
+      formData.append('data', JSON.stringify({
+        flat: flatPayload,
+        repeatable: repPayload,
+        remove_image: removeImage && !imageFile,
+      }))
+      if (imageFile) formData.append('record_image', imageFile)
 
       // Attach files — flat: file__sectionSlug__fieldSlug
       for (const [sSlug, fields] of Object.entries(fileMap)) {
@@ -787,6 +899,22 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
 
   const { master, sections } = schema
 
+  const imageField = (
+    <RecordImageField
+      file={imageFile}
+      existingUrl={removeImage ? null : existingImage}
+      disabled={saving}
+      onPick={(file) => {
+        setImageFile(file)
+        if (file) setRemoveImage(false)
+      }}
+      onRemove={() => {
+        setImageFile(null)
+        setRemoveImage(true)
+      }}
+    />
+  )
+
   function renderSectionBody(section) {
     if (!section) return null
     if (section.is_repeatable) {
@@ -810,13 +938,8 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
           onChange={handleFlatChange}
           disabled={saving}
           existingFiles={existingFiles[section.slug]}
+          errors={errors}
         />
-        {section.fields.map(f => {
-          const err = errors[`${section.slug}__${f.slug}`]
-          return err
-            ? <p key={f.id} className="mf-field-error">{err}</p>
-            : null
-        })}
       </>
     )
   }
@@ -871,22 +994,24 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
 
           {!isReview && currentSection ? (
             <div className="bpo-panel">
-              <h2 style={{ marginTop: 0 }}>{currentSection.name}</h2>
-              <p className="muted" style={{ marginTop: 0 }}>
+              <h2>{currentSection.name}</h2>
+              <p className="muted bpo-lead">
                 {currentSection.is_repeatable
                   ? 'Add rows as needed, then continue.'
                   : 'Complete the fields below to continue.'}
               </p>
+              {current.sectionIndex === 0 ? imageField : null}
               {renderSectionBody(currentSection)}
             </div>
           ) : null}
 
           {isReview ? (
             <div className="bpo-panel mf-review">
-              <h2 style={{ marginTop: 0 }}>Review</h2>
-              <p className="muted" style={{ marginTop: 0 }}>
+              <h2>Review</h2>
+              <p className="muted bpo-lead">
                 {reviewAction}
               </p>
+              {imageField}
               {sections.map((section) => (
                 <div key={section.id} className="mf-review-block">
                   <h3>{section.name}</h3>
@@ -1043,6 +1168,7 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
       {/* Tab content */}
       <form onSubmit={handleSubmit} noValidate>
         <div className="card" style={{ marginTop: 0 }}>
+          {imageField}
           <div className="mrd-section-title">
             {sections[activeTab]?.name}
           </div>

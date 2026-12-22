@@ -16,6 +16,7 @@ const {
   stageOutsourceLots,
   splitRemainingToNewCard,
 } = require('../services/productionCardEngine');
+const { assertNotKioskJob, assertNotKioskOpCard } = require('../services/kioskEngine');
 const {
   unstageOutsourceLots,
   listOutsourceBatches,
@@ -397,6 +398,7 @@ router.get(
 router.post(
   '/cards/:id/start',
   wrap(async (req, res) => {
+    await assertNotKioskJob(req.params.id);
     const card = await startCard(req.params.id, req.user?.sub, {
       isManager: isManager(req.user),
       lean: true,
@@ -416,6 +418,7 @@ router.post(
   '/cards/:id/progress',
   wrap(async (req, res) => {
     const body = req.body || {};
+    await assertNotKioskJob(req.params.id);
     const card = await reportProgress(req.params.id, body, req.user?.sub, {
       isManager: isManager(req.user),
     });
@@ -440,6 +443,7 @@ router.post(
     const body = req.body || {};
     const cardId = body.production_card_id || body.card_id || req.params?.id;
     if (!cardId) return res.status(400).json({ error: 'production_card_id is required' });
+    await assertNotKioskJob(cardId);
     const card = await reportProgress(
       cardId,
       {
@@ -813,6 +817,7 @@ router.get(
 router.post(
   '/op-cards/:id/start',
   wrap(async (req, res) => {
+    await assertNotKioskOpCard(req.params.id);
     const op_card = await startOpCard(req.params.id, req.user?.sub, {
       isManager: isManager(req.user),
     });
@@ -845,6 +850,7 @@ router.post(
   '/op-cards/:id/progress',
   wrap(async (req, res) => {
     const body = req.body || {};
+    await assertNotKioskOpCard(req.params.id);
     const result = await reportOpCardProgress(req.params.id, body, req.user?.sub, {
       isManager: isManager(req.user),
     });

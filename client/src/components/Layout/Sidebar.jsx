@@ -1,7 +1,7 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/authContext';
 import { useEffect, useState } from 'react';
-import { LogOut, UserCheck, CalendarOff, ChevronDown, Plus } from 'lucide-react';
+import { LogOut, ChevronDown, Plus } from 'lucide-react';
 import { HOME_TAB, useNavTabs } from './navTabs';
 
 const STORAGE_KEY = 'das-sidebar-open-sections';
@@ -136,14 +136,11 @@ export default function Sidebar({ onNavigate }) {
         <div className="sidebar-sections">
           {floorOnly ? (
             <div className="sidebar-pin">
-              <NavItem
-                item={{ to: '/production/today', label: 'My Today', icon: UserCheck }}
-                onNavigate={onNavigate}
-              />
-              <NavItem
-                item={{ to: '/leave-requests', label: 'Leave Request', icon: CalendarOff }}
-                onNavigate={onNavigate}
-              />
+              {sections
+                .flatMap((section) => section.items)
+                .map((item) => (
+                  <NavItem key={item.to} item={item} onNavigate={onNavigate} />
+                ))}
             </div>
           ) : (
             <>

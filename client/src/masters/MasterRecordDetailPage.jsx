@@ -3,14 +3,14 @@ import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom'
 import api from '../api/client'
 import ImageLightbox from '../components/shared/ImageLightBox'
 import InspectionPlanBuilder from './InspectionPlanBuilder'
-import BomBuilder from './BomBuilder'
 import ActivityFlowBuilder from './ActivityFlowBuilder'
+import { BomDrawingTab } from './ActivityBomSection'
+import { isBomsMasterSlug } from './bomsMasterSlugs'
 import RmCommercialRateTracker from './RmCommercialRateTracker'
 import { isInspectableMasterSlug } from './inspectableMasterSlugs'
 import { isStockableMasterSlug } from './stockableMasterSlugs'
-import { isBomsMasterSlug } from './bomsMasterSlugs'
 import { isRoutableMasterSlug } from './routableMasterSlugs'
-import { Pencil } from 'lucide-react'
+import { ImageIcon, Pencil } from 'lucide-react'
 import { formatDisplayDate } from '../utils/dateFormat'
 import { mediaUrl, mediaFileEntry } from '../utils/mediaUrl'
 import { PageHeader, SkeletonDetail, SkeletonList, SlidingPillBar } from '../components/mes'
@@ -318,6 +318,8 @@ export default function MasterRecordDetailPage() {
   const [activeTab,  setActiveTab]  = useState(0)
   const [loading,    setLoading]    = useState(true)
   const [error,      setError]      = useState(null)
+  const [recordImage, setRecordImage] = useState(null)
+  const [imageOpen,  setImageOpen]  = useState(false)
 
   useEffect(() => {
     setLoading(true)
@@ -332,7 +334,8 @@ export default function MasterRecordDetailPage() {
       const { master, sections } = schemaRes.data
       setSchema({ master, sections })
 
-      const { flat, repeatable } = recordRes.data
+      const { flat, repeatable, record } = recordRes.data
+      setRecordImage(record?.image_url ? mediaUrl(record.image_url) : null)
       setFlatValues(flat || {})
       setRepValues(repeatable || {})
 
@@ -442,6 +445,17 @@ export default function MasterRecordDetailPage() {
   return (
     <main className="mes-shell employee-shell mrd-page">
       <PageHeader
+        media={
+          recordImage ? (
+            <button type="button" className="mrd-record-image" onClick={() => setImageOpen(true)} aria-label="View image">
+              <img src={recordImage} alt={recordTitle || master.name} />
+            </button>
+          ) : (
+            <div className="mrd-record-image is-empty" aria-hidden="true">
+              <ImageIcon size={30} />
+            </div>
+          )
+        }
         title={recordTitle || master.name}
         subtitle={`#${id.slice(0, 8)}`}
         actions={
@@ -500,7 +514,7 @@ export default function MasterRecordDetailPage() {
                   className={`mrd-tab${pageTab === 'activity-flow' ? ' is-active' : ''}`}
                   onClick={() => setPageTab('activity-flow')}
                 >
-                  Flow Chart
+                  Activity Work Flow
                 </button>
               ) : null}
             </SlidingPillBar>
@@ -535,8 +549,8 @@ export default function MasterRecordDetailPage() {
           <InspectionPlanBuilder slug={slug} recordId={id} />
         </div>
       ) : pageTab === 'boms' ? (
-        <div className="card mrd-panel">
-          <BomBuilder slug={slug} recordId={id} recordTitle={recordTitle} />
+        <div className="card mrd-panel mrd-panel-boms">
+          <BomDrawingTab slug={slug} recordId={id} />
         </div>
       ) : pageTab === 'activity-flow' ? (
         <div className="card mrd-panel mrd-panel-af">
@@ -562,6 +576,9 @@ export default function MasterRecordDetailPage() {
             <FlatSectionView section={activeSection} flatValues={flatValues} />
           )}
         </div>
+      ) : null}
+      {imageOpen && recordImage ? (
+        <ImageLightbox src={recordImage} alt={recordTitle || master.name} onClose={() => setImageOpen(false)} />
       ) : null}
     </main>
   )

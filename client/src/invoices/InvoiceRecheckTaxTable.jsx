@@ -1,7 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react';
 import useHandPanScroll from './useHandPanScroll';
-
-const TAX_KINDS = ['CGST', 'SGST', 'IGST', 'UTGST'];
+import { GST_TAX_KINDS as TAX_KINDS, isGstTaxKind, normalizeTaxKind } from './invoiceFuelLine';
 
 function toPercent(rate) {
   const n = Number(rate);
@@ -18,7 +17,7 @@ function recalcTax(tax) {
   }
   return {
     ...tax,
-    kind: String(tax.kind || 'CGST').toUpperCase(),
+    kind: normalizeTaxKind(tax.kind),
     rate: Number.isFinite(ratePct) ? ratePct : '',
     base: Number.isFinite(base) ? base : tax.base ?? '',
     amount: Number.isFinite(amount) ? amount : tax.amount ?? '',
@@ -42,9 +41,9 @@ export function normalizeTaxRows(taxItems = [], baseAmount) {
 export function taxRowsFromInvoice(taxItems = [], baseAmount) {
   const rows = Array.isArray(taxItems) ? taxItems : [];
   return rows.map((t) => ({
-    kind: String(t.kind || 'CGST').toUpperCase(),
+    kind: normalizeTaxKind(t.kind),
     rate: toPercent(t.rate),
-    base: t.base ?? baseAmount ?? '',
+    base: isGstTaxKind(t.kind) ? t.base ?? baseAmount ?? '' : t.base ?? '',
     amount: t.amount ?? '',
   }));
 }
@@ -60,6 +59,8 @@ export default function InvoiceRecheckTaxTable({
   onRemove,
   onAdd,
   rowIssues = {},
+  namedKinds = false,
+  taxOptional = false,
 }) {
   const totalTax = taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   const { panProps, dragging } = useHandPanScroll();
@@ -85,7 +86,9 @@ export default function InvoiceRecheckTaxTable({
           {taxes.length === 0 ? (
             <tr>
               <td colSpan={6} className="invoice-recheck-empty">
-                No tax lines. Add CGST/SGST or IGST if this invoice has GST.
+                {taxOptional
+                  ? 'No tax lines. Tax is optional here; add one only if the bill prints it.'
+                  : 'No tax lines. Add CGST/SGST or IGST if this invoice has GST.'}
               </td>
             </tr>
           ) : null}
@@ -105,19 +108,33 @@ export default function InvoiceRecheckTaxTable({
               >
                 <td className="col-sno">{idx + 1}</td>
                 <td>
-                  <select
-                    className={fieldClass('invoice-recheck-select', issue.kind, sev)}
-                    value={tax.kind || 'CGST'}
-                    onChange={(e) => onChange(idx, 'kind', e.target.value)}
-                    aria-label={`Tax kind for row ${idx + 1}`}
-                    aria-invalid={Boolean(issue.kind)}
-                  >
-                    {TAX_KINDS.map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
+                  {namedKinds ? (
+                    <input
+                      type="text"
+                      list="invoice-tax-kind-options"
+                      className={fieldClass('invoice-recheck-input', issue.kind, sev)}
+                      value={tax.kind ?? ''}
+                      onChange={(e) => onChange(idx, 'kind', e.target.value)}
+                      aria-label={`Tax kind for row ${idx + 1}`}
+                      aria-invalid={Boolean(issue.kind)}
+                    />
+                  ) : (
+                    <select
+                      className={fieldClass('invoice-recheck-select', issue.kind, sev)}
+                      value={tax.kind || 'CGST'}
+                      onChange={(e) => onChange(idx, 'kind', e.target.value)}
+                      aria-label={`Tax kind for row ${idx + 1}`}
+                      aria-invalid={Boolean(issue.kind)}
+                    >
+                      {(isGstTaxKind(tax.kind) || !tax.kind ? TAX_KINDS : [...TAX_KINDS, tax.kind]).map(
+                        (k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        )
+                      )}
+                    </select>
+                  )}
                 </td>
                 <td>
                   <input
@@ -185,6 +202,13 @@ export default function InvoiceRecheckTaxTable({
         </tbody>
       </table>
 
+      {namedKinds ? (
+        <datalist id="invoice-tax-kind-options">
+          {['Tax', 'Electricity Tax', 'Interest on Tax', ...TAX_KINDS].map((k) => (
+            <option key={k} value={k} />
+          ))}
+        </datalist>
+      ) : null}
       <div className="invoice-recheck-tax-footer">
         <button type="button" className="invoice-recheck-add-tax" onClick={onAdd}>
           <Plus size={15} />

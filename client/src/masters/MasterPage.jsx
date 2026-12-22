@@ -18,7 +18,8 @@ import MasterForm   from './MasterForm'
 import MasterDetail from './MasterDetailsPage'
 import api from '../api/client'
 import { appConfirm } from '../components/dialog'
-import { Check, Columns3, Plus, Settings } from 'lucide-react'
+import { Check, Columns3, ImageIcon, Plus, Settings } from 'lucide-react'
+import { mediaUrl } from '../utils/mediaUrl'
 import { EmptyState, ListPage } from '../components/mes'
 import { getVisiblePages, sortBy } from '../utils/listHelpers'
 import { formatDisplayDate } from '../utils/dateFormat'
@@ -446,6 +447,7 @@ export default function MasterPage() {
             <thead>
               <tr>
                 <th className="col-sno">#</th>
+                <th className="mp-col-thumb" aria-label="Image" />
                 {visibleColumns.map((c) => (
                   <th key={c.id} onClick={() => handleSort(`${c.id}`)}>
                     {columnHeading(c, columns)}
@@ -471,6 +473,15 @@ export default function MasterPage() {
                   style={{ cursor: 'pointer' }}
                 >
                   <td className="col-sno">{pageStart + index + 1}</td>
+                  <td className="mp-col-thumb">
+                    {r.image_url ? (
+                      <img className="mp-record-thumb" src={mediaUrl(r.image_url)} alt="" loading="lazy" />
+                    ) : (
+                      <span className="mp-record-thumb is-empty" aria-hidden="true">
+                        <ImageIcon size={16} />
+                      </span>
+                    )}
+                  </td>
                   {visibleColumns.map((c) => {
                     const value = valueForColumn(r, c, columns)
                     return <td key={c.id}>{displayCell(c, value, relationLabels)}</td>

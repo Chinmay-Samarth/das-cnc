@@ -38,6 +38,29 @@ function formatMasterSlug(slug) {
     .join(' ');
 }
 
+/** Results aren't per-user (page access is filtered client-side), so a short shared cache is safe. */
+const CACHE_TTL_MS = 30_000;
+const CACHE_MAX = 300;
+const resultCache = new Map();
+
+function cacheGet(key) {
+  const hit = resultCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    resultCache.delete(key);
+    return null;
+  }
+  return hit.results;
+}
+
+function cacheSet(key, results) {
+  resultCache.delete(key);
+  resultCache.set(key, { at: Date.now(), results });
+  if (resultCache.size > CACHE_MAX) {
+    resultCache.delete(resultCache.keys().next().value);
+  }
+}
+
 function queryData(result, label) {
   if (result.error) {
     console.error(`Global search ${label} query failed:`, result.error.message);
@@ -54,6 +77,10 @@ router.get('/', verifyEmployeeAuth, async (req, res) => {
     if (!raw || raw.length < 2) {
       return res.json({ results: [] });
     }
+
+    const cacheKey = `${raw.toLowerCase()}|${perType}`;
+    const cached = cacheGet(cacheKey);
+    if (cached) return res.json({ results: cached });
 
     const q = escapeIlike(raw);
     const pattern = `%${q}%`;
@@ -90,8 +117,8 @@ router.get('/', verifyEmployeeAuth, async (req, res) => {
 
       supabase
         .from('invoices')
-        .select('id, invoice_number, invoice_date, total_amount, suppliers(name)')
-        .or(`invoice_number.ilike.${pattern}`)
+        .select('id, invoice_number, invoice_date, suppliers(name)')
+        .ilike('invoice_number', pattern)
         .order('created_at', { ascending: false })
         .limit(perType),
 
@@ -179,6 +206,9 @@ router.get('/', verifyEmployeeAuth, async (req, res) => {
       }));
     }
 
+    const anyFailed = [employeesRes, suppliersRes, customersRes, invoicesRes, girnsRes, mastersRes]
+      .some((r) => r.error);
+    if (!anyFailed) cacheSet(cacheKey, results);
     res.json({ results });
   } catch (err) {
     console.error('Global search failed:', err);

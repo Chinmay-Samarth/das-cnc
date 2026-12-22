@@ -24,6 +24,34 @@ function isFuelDocument(ocrResult) {
   return lines.length > 0 && lines.every((line) => isFuelLineDescription(line?.description));
 }
 
+const GST_TAX_KINDS = ['CGST', 'SGST', 'IGST', 'UTGST'];
+
+function isGstTaxKind(kind) {
+  return GST_TAX_KINDS.includes(String(kind || '').trim().toUpperCase());
+}
+
+/** GST kinds are upper-cased; printed names (e.g. "Electricity Tax") are kept as-is. */
+function normalizeTaxKind(kind, fallback = 'GST') {
+  const raw = String(kind || '').trim().slice(0, 60);
+  if (!raw) return fallback;
+  return isGstTaxKind(raw) ? raw.toUpperCase() : raw;
+}
+
+/** Thermal slips and electricity bills carry tax only when it is printed — never required. */
+function isTaxOptionalDocument(documentType) {
+  const dt = String(documentType || '').toLowerCase();
+  return dt.startsWith('thermal') || dt === 'electricity_bill';
+}
+
+/** Electricity bills have no CGST/SGST/IGST; tax rows keep the bill's own row name as kind. */
+function keepsNamedTaxKinds(documentType) {
+  return String(documentType || '').toLowerCase() === 'electricity_bill';
+}
+
+function hasPrintedTax(taxes) {
+  return (Array.isArray(taxes) ? taxes : []).some((tax) => Math.abs(Number(tax?.amount) || 0) > 0.005);
+}
+
 function applyFuelUntaxed(lines) {
   const fuelDoc = isFuelDocument({ line_items: lines });
   return (Array.isArray(lines) ? lines : []).map((line) => {
@@ -40,4 +68,10 @@ module.exports = {
   isFuelInvoiceLine,
   isFuelDocument,
   applyFuelUntaxed,
+  GST_TAX_KINDS,
+  isGstTaxKind,
+  normalizeTaxKind,
+  isTaxOptionalDocument,
+  keepsNamedTaxKinds,
+  hasPrintedTax,
 };

@@ -1,4 +1,5 @@
 const ACTIVITY_TYPES = [
+  'raw_material',
   'machining',
   'inward_inspection',
   'inspection',
@@ -32,7 +33,11 @@ const TERMINAL_DISPATCH_TYPES = new Set(['dispatch']);
 const EDGE_KINDS = ['default', 'optional', 'rework'];
 const INSPECTION_KINDS = ['in_process', 'final'];
 
+/** BOM card: raw materials consumed/backflushed for the component. One per flow. */
+const SINGLE_PER_FLOW_TYPES = new Set(['raw_material']);
+
 const DEFAULT_LABELS = {
+  raw_material: 'Raw Materials',
   machining: 'Operation',
   inward_inspection: 'Inward Inspection',
   inspection: 'Inspection',
@@ -58,4 +63,5 @@ module.exports = {
   EDGE_KINDS,
   INSPECTION_KINDS,
   DEFAULT_LABELS,
+  SINGLE_PER_FLOW_TYPES,
 };

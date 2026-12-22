@@ -3,7 +3,13 @@ import {
   sumTaxedLineTotal,
   sumUntaxedLineTotal,
 } from './invoiceReviewIssues';
-import { applyFuelUntaxed, isFuelDocument } from './invoiceFuelLine';
+import {
+  applyFuelUntaxed,
+  hasPrintedTax,
+  isFuelDocument,
+  isGstTaxKind,
+  isTaxOptionalDocument,
+} from './invoiceFuelLine';
 
 const TAX_KINDS = new Set(['CGST', 'SGST', 'IGST', 'UTGST']);
 const COMMON_RATES = [0.1, 0.25, 1, 1.5, 2.5, 3, 5, 6, 7.5, 9, 12, 14, 18, 28];
@@ -156,6 +162,7 @@ function removeRoundOffLines(lines, header) {
 
 function inferRates(taxes) {
   return taxes.map((tax) => {
+    if (!isGstTaxKind(tax?.kind)) return tax;
     const rate = Number(tax?.rate);
     if (Number.isFinite(rate) && rate > 0) return tax;
     const base = Number(tax?.base);
@@ -171,7 +178,9 @@ function inferRates(taxes) {
   });
 }
 
+/** Named bill taxes (e.g. "Electricity Tax") are a printed amount, not base × rate. */
 function withBase(tax, base) {
+  if (!isGstTaxKind(tax?.kind)) return tax;
   const rate = Number(tax?.rate);
   const next = { ...tax, base: money(base) };
   if (!(Number(base) > 0) || !Number.isFinite(rate) || rate <= 0) return next;
@@ -182,12 +191,15 @@ function withBase(tax, base) {
 function alignTaxes(taxes, base, header, untaxed) {
   const baseNum = Number(base);
   const canUseBase = Number.isFinite(baseNum) && baseNum > 0;
-  const asIs = taxes.map((tax) => (canUseBase ? { ...tax, base: money(baseNum) } : { ...tax }));
+  const asIs = taxes.map((tax) =>
+    canUseBase && isGstTaxKind(tax?.kind) ? { ...tax, base: money(baseNum) } : { ...tax }
+  );
   if (!canUseBase) return asIs;
   const recalced = taxes.map((tax) => withBase(tax, baseNum));
   const scanned = scannedTotal(header);
   if (scanned == null) {
     return taxes.map((tax) => {
+      if (!isGstTaxKind(tax?.kind)) return tax;
       const amount = Number(tax?.amount);
       if (!Number.isFinite(amount) || Math.abs(amount) < 0.005) return withBase(tax, baseNum);
       return { ...tax, base: money(baseNum) };
@@ -461,11 +473,17 @@ function balanceSplitPair(taxes, base) {
 }
 
 function chooseTaxStructure(taxes, base, header, untaxed, { editing, taxContext }) {
+  let rows = Array.isArray(taxes) ? taxes : [];
+  if (!editing && taxContext?.taxOptional) {
+    // Thermal slips / electricity bills: keep only the tax the bill printed, never invent GST.
+    if (!hasPrintedTax(rows)) return [];
+    rows = dedupeKinds(inferRates(rows), base, header, untaxed);
+    return resolveIgstMix(rows, base, header, untaxed);
+  }
   if (!editing && (money(base) <= 0.05 || taxContext?.fuelDocument || taxContext?.outsideGst)) {
     // Fuel / all-untaxed slips: do not invent or keep GST rows.
     return [];
   }
-  let rows = Array.isArray(taxes) ? taxes : [];
   if (!editing) rows = inferRates(rows);
   rows = dedupeKinds(rows, base, header, untaxed);
   if (editing) return rows;
@@ -655,12 +673,16 @@ export function repairInvoiceDraft({
 
   let nextHeader = { ...sourceHeader };
   let nextLines = editing ? sourceLines : fillEmptyLineTotals(sourceLines);
+  const printedTax = hasPrintedTax(sourceTaxes);
   if (!editing) {
-    nextLines = applyFuelUntaxed(nextLines, taxContext.documentType);
+    nextLines = applyFuelUntaxed(nextLines, taxContext.documentType, sourceTaxes);
   }
   const fuelDocument = isFuelDocument(nextLines, taxContext.documentType);
-  if (fuelDocument) {
+  if (fuelDocument && !printedTax) {
     taxContext = { ...taxContext, fuelDocument: true, outsideGst: true };
+  }
+  if (isTaxOptionalDocument(taxContext.documentType) || fuelDocument) {
+    taxContext = { ...taxContext, taxOptional: true };
   }
   if (!editing) {
     nextLines = removeTaxLabelLines(nextLines, sourceTaxes);

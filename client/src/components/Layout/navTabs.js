@@ -25,6 +25,7 @@ import {
   ShoppingCart,
   Image,
   TrendingUp,
+  Monitor,
 } from 'lucide-react';
 import api from '../../api/client';
 import { useAuth } from '../../auth/authContext';
@@ -49,6 +50,7 @@ export const NAV_SECTIONS = [
       { to: '/production/horizon-planner', label: 'Horizon Planner', icon: Factory },
       { to: '/production/campaigns', label: 'Campaigns', icon: Layers },
       { to: '/production/today', label: 'My Today', icon: UserCheck, managerOnly: true },
+      { to: '/production/kiosk', label: 'Lot Card Kiosk', icon: Monitor, kioskStaffOnly: true },
       { to: '/production', label: 'Production', icon: Factory, end: true },
       { to: '/production/shop-floor', label: 'Shop Floor', icon: Building2 },
       { to: '/production/work-centers', label: 'WC Board', icon: LayoutGrid },
@@ -98,10 +100,18 @@ const FLOOR_SECTIONS = [
     label: 'Shop floor',
     items: [
       { to: '/production/today', label: 'My Today', icon: UserCheck },
+      { to: '/production/kiosk', label: 'Lot Card Kiosk', icon: Monitor },
       { to: '/leave-requests', label: 'Leave Request', icon: CalendarOff },
     ],
   },
 ];
+
+const NON_KIOSK_LEVELS = new Set(['ADMIN', 'ACCOUNTING', 'FINANCE', 'QC']);
+
+/** Lot card kiosk is for workers, work center managers and managers — not office roles. */
+export function canUseKiosk(accessLevel) {
+  return Boolean(accessLevel) && !NON_KIOSK_LEVELS.has(accessLevel);
+}
 
 /** Work center managers (MANAGER access) stay on My Today; everyone else gets Home. */
 export function canUseHome(accessLevel) {
@@ -141,7 +151,7 @@ export function useNavTabs() {
   }, [floorOnly, restrictedOnly]);
 
   useEffect(() => {
-    if (floorOnly || restrictedOnly) {
+    if (restrictedOnly) {
       setManagesWorkCenter(false);
       return undefined;
     }
@@ -157,10 +167,15 @@ export function useNavTabs() {
     return () => {
       cancelled = true;
     };
-  }, [floorOnly, restrictedOnly]);
+  }, [restrictedOnly]);
 
   const sections = useMemo(() => {
-    if (floorOnly) return FLOOR_SECTIONS;
+    if (floorOnly) {
+      return FLOOR_SECTIONS.map((section) => ({
+        ...section,
+        items: section.items.filter((item) => !item.managerOnly || managesWorkCenter),
+      }));
+    }
     const isReviewer =
       user?.accessLevel === 'ADMIN' || user?.accessLevel === 'SUPERVISOR';
     return NAV_SECTIONS.map((section) => ({
@@ -168,6 +183,11 @@ export function useNavTabs() {
       items: section.items.filter((item) => {
         if (restrictedNavPaths && !restrictedNavPaths.has(item.to)) return false;
         if (item.managerOnly && !managesWorkCenter) return false;
+        if (item.managerOrAdminOnly && !managesWorkCenter && !admin) return false;
+        // Kiosk is shop-floor only: never for admins, accounting or QC.
+        if (item.kioskStaffOnly && (!managesWorkCenter || !canUseKiosk(user?.accessLevel))) {
+          return false;
+        }
         if (item.adminOrSupervisorOnly && !isReviewer) return false;
         if (item.adminOnly && !admin) return false;
         return true;

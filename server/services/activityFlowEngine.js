@@ -5,6 +5,7 @@ const {
   EDGE_KINDS,
   INSPECTION_KINDS,
   DEFAULT_LABELS,
+  SINGLE_PER_FLOW_TYPES,
 } = require('../config/activityFlowTypes');
 
 const supabase = getDb();
@@ -487,6 +488,14 @@ async function addNode(masterRecordId, payload, createdBy) {
   assertDraftVersion(version);
 
   const fields = validateNodeFields(payload, { partial: false });
+  if (
+    SINGLE_PER_FLOW_TYPES.has(fields.activity_type) &&
+    (version.nodes || []).some((n) => n.activity_type === fields.activity_type)
+  ) {
+    throw httpError(
+      `Only one ${DEFAULT_LABELS[fields.activity_type] || fields.activity_type} card is allowed per component`
+    );
+  }
   if (fields.sequence == null) {
     fields.sequence = await nextSequence(version.id);
   }
@@ -821,6 +830,19 @@ function parsePlanSteps(steps, { strict }) {
     }
     rows.push({ type, label, workCenterId, supplierId, lineNo });
   });
+
+  for (const type of SINGLE_PER_FLOW_TYPES) {
+    const matches = rows.filter((r) => r.type === type);
+    if (matches.length > 1) {
+      if (strict) {
+        throw httpError(`Only one ${DEFAULT_LABELS[type] || type} card is allowed per component`);
+      }
+      const keep = matches[0];
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i].type === type && rows[i] !== keep) rows.splice(i, 1);
+      }
+    }
+  }
 
   if (strict && rows[rows.length - 1].type !== 'dispatch') {
     throw httpError('The last line must be Dispatch');

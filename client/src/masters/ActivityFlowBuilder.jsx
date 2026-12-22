@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ReactFlow, Controls, MarkerType } from '@xyflow/react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactFlow, Controls, MarkerType, PanOnScrollMode } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
   ArrowDown,
@@ -26,8 +26,11 @@ import {
   ACTIVITY_TYPES,
   OUTSOURCE_TYPES,
   SCHEDULABLE_TYPES,
+  SINGLE_PER_FLOW_TYPES,
   getActivityTypeMeta,
 } from './activityFlowTypes';
+import { BomTable, useComponentBom } from './ActivityBomSection';
+import { isBomsMasterSlug } from './bomsMasterSlugs';
 import { formatDisplayDate } from '../utils/dateFormat';
 
 const nodeTypes = { activity: ActivityFlowNode };
@@ -103,7 +106,13 @@ function orderNodesByPath(nodes, edges) {
 function rowsFromNodes(nodes, edges) {
   const ordered = orderNodesByPath(nodes, edges).filter((n) => n.activity_type !== 'note');
   if (!ordered.length) {
-    return [emptyRow('machining'), emptyRow('inspection'), emptyRow('packing'), emptyRow('dispatch')];
+    return [
+      emptyRow('raw_material'),
+      emptyRow('machining'),
+      emptyRow('inspection'),
+      emptyRow('packing'),
+      emptyRow('dispatch'),
+    ];
   }
   return ordered.map((n) => {
     const mapped = LEGACY_TYPE_MAP[n.activity_type] || n.activity_type;
@@ -140,6 +149,8 @@ function formatDate(d) {
 }
 
 const STACK_GAP = 40;
+const BOM_CARD_ID = '__bom_card__';
+const BOM_CARD_MAX_ITEMS = 6;
 
 /** Rough rendered height; keep in sync with the .af-node sizes in index.css. */
 function estimateNodeHeight(n) {
@@ -147,8 +158,14 @@ function estimateNodeHeight(n) {
   if (meta.shape === 'diamond') return 214;
   const label = n.label || meta.label;
   const showType = label.trim().toLowerCase() !== meta.label.toLowerCase();
-  const detail = n.activity_type === 'outsource' ? n.supplier_name : n.work_center_code;
-  return 64 + (showType ? 28 : 0) + (detail ? 28 : 0);
+  const detail =
+    n.activity_type === 'raw_material'
+      ? true
+      : n.activity_type === 'outsource'
+        ? n.supplier_name
+        : n.work_center_code;
+  const bomRows = (n.bom_items?.length || 0) + (n.bom_more ? 1 : 0);
+  return 64 + (showType ? 28 : 0) + (detail ? 28 : 0) + (bomRows ? 22 + bomRows * 24 : 0);
 }
 
 /** Single-column flows are restacked by height so saved spacing never leaves big gaps. */
@@ -382,7 +399,7 @@ function SupplierLeadDaysInput({ supplierId, disabled, onSaved }) {
   );
 }
 
-function PlanTable({ rows, setRows, saving }) {
+function PlanTable({ rows, setRows, saving, bomPanel = null }) {
   function updateRow(key, patch) {
     setRows((list) => list.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
@@ -440,7 +457,8 @@ function PlanTable({ rows, setRows, saving }) {
             const needsWc = SCHEDULABLE_TYPES.has(row.activity_type);
             const isOutsource = OUTSOURCE_TYPES.has(row.activity_type);
             return (
-              <tr key={row.key}>
+              <Fragment key={row.key}>
+              <tr className={row.activity_type === 'raw_material' && bomPanel ? 'af-plan-row-bom' : undefined}>
                 <td className="af-plan-col-no">
                   <span
                     className="af-plan-dot"
@@ -456,11 +474,18 @@ function PlanTable({ rows, setRows, saving }) {
                     disabled={saving}
                   >
                     <option value="">Select type…</option>
-                    {TABLE_TYPES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
+                    {TABLE_TYPES.map((t) => {
+                      const taken =
+                        SINGLE_PER_FLOW_TYPES.has(t.value) &&
+                        row.activity_type !== t.value &&
+                        rows.some((r) => r.activity_type === t.value);
+                      return (
+                        <option key={t.value} value={t.value} disabled={taken}>
+                          {t.label}
+                          {taken ? ' (already added)' : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </td>
                 <td>
@@ -509,6 +534,8 @@ function PlanTable({ rows, setRows, saving }) {
                         </span>
                       )}
                     </div>
+                  ) : row.activity_type === 'raw_material' ? (
+                    <span className="af-plan-na">Bill of Materials below</span>
                   ) : (
                     <span className="af-plan-na">—</span>
                   )}
@@ -546,8 +573,25 @@ function PlanTable({ rows, setRows, saving }) {
                   </button>
                 </td>
               </tr>
+              {row.activity_type === 'raw_material' && bomPanel ? (
+                <tr className="af-plan-bom-row">
+                  <td />
+                  <td colSpan={4}>{bomPanel}</td>
+                </tr>
+              ) : null}
+              </Fragment>
             );
           })}
+          {bomPanel && !rows.some((r) => r.activity_type === 'raw_material') ? (
+            <tr>
+              <td />
+              <td colSpan={4}>
+                <span className="af-plan-hint">
+                  Add a Raw Materials line to edit the Bill of Materials here.
+                </span>
+              </td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
       <button
@@ -562,7 +606,7 @@ function PlanTable({ rows, setRows, saving }) {
   );
 }
 
-function NodeDetails({ node, stepNo, stepCount }) {
+function NodeDetails({ node, stepNo, stepCount, bomLines = [] }) {
   if (!node) {
     return (
       <div className="af-info-empty">
@@ -600,10 +644,7 @@ function NodeDetails({ node, stepNo, stepCount }) {
   return (
     <div className="af-info" style={{ '--af-node-accent': meta.color }}>
       <div className="af-info-head">
-        <span className="af-info-type">
-          <span className="af-info-dot" aria-hidden="true" />
-          {meta.label}
-        </span>
+        <span className="af-info-type">{meta.label}</span>
         {stepNo ? (
           <span className="af-info-step">
             Step {stepNo}
@@ -627,6 +668,25 @@ function NodeDetails({ node, stepNo, stepCount }) {
         </dl>
       ) : null}
 
+      {node.activity_type === 'raw_material' ? (
+        bomLines.length ? (
+          <dl className="af-info-facts af-info-bom">
+            {bomLines.map(({ node: line, depth }) => (
+              <div key={`${line.edge?.id || line.recordId}-${depth}`} className="af-info-fact">
+                <dt style={depth ? { paddingLeft: depth * 12 } : undefined}>{line.label}</dt>
+                <dd>
+                  {line.edge?.quantity ?? '—'} {line.edge?.uom || ''}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="af-info-notes">
+            No BOM lines yet. Click New plan and add them under the Raw Materials line.
+          </p>
+        )
+      ) : null}
+
       {node.notes ? <p className="af-info-notes">{node.notes}</p> : null}
     </div>
   );
@@ -634,6 +694,9 @@ function NodeDetails({ node, stepNo, stepCount }) {
 
 export default function ActivityFlowBuilder({ slug, recordId }) {
   const base = `/masters/${slug}/records/${recordId}/activity-flow`;
+
+  const bomEnabled = isBomsMasterSlug(slug);
+  const bom = useComponentBom(slug, recordId, bomEnabled);
 
   const [version, setVersion] = useState(null);
   const [apiNodes, setApiNodes] = useState([]);
@@ -750,16 +813,72 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
     loadHistory();
   }, [loadFlow, loadHistory]);
 
-  const flowNodes = useMemo(() => {
-    return toFlowNodes(apiNodes).map((n) => ({ ...n, selected: n.id === selectedNodeId }));
-  }, [apiNodes, selectedNodeId]);
-  const flowEdges = useMemo(() => toFlowEdges(apiEdges), [apiEdges]);
-
   const orderedIds = useMemo(
     () => orderNodesByPath(apiNodes, apiEdges).map((n) => n.id),
     [apiNodes, apiEdges]
   );
-  const selectedNode = apiNodes.find((n) => n.id === selectedNodeId) || null;
+
+  const bomCard = useMemo(() => {
+    const top = bom.lines.filter((l) => l.depth === 0);
+    const items = top.slice(0, BOM_CARD_MAX_ITEMS).map(({ node }) => ({
+      key: node.edge?.id || node.recordId,
+      label: node.label,
+      qty: `${node.edge?.quantity ?? '—'} ${node.edge?.uom || ''}`.trim(),
+    }));
+    return {
+      detail_text: top.length ? `${top.length} BOM line${top.length === 1 ? '' : 's'}` : 'No BOM lines yet',
+      bom_items: items,
+      bom_more: Math.max(0, top.length - items.length),
+    };
+  }, [bom.lines]);
+
+  // Every component flow shows the BOM card; older flows without one get it drawn at the top.
+  const { displayNodes, displayEdges } = useMemo(() => {
+    const nodes = apiNodes.map((n) => (n.activity_type === 'raw_material' ? { ...n, ...bomCard } : n));
+    const hasCard = apiNodes.some((n) => n.activity_type === 'raw_material');
+    if (!bomEnabled || hasCard || !orderedIds.length) {
+      return { displayNodes: nodes, displayEdges: apiEdges };
+    }
+    const top = Math.min(...apiNodes.map((n) => Number(n.position_y) || 0));
+    return {
+      displayNodes: [
+        {
+          id: BOM_CARD_ID,
+          activity_type: 'raw_material',
+          label: 'Raw Materials',
+          sequence: 0,
+          position_x: Number(apiNodes[0]?.position_x) || 0,
+          position_y: top - 320,
+          ...bomCard,
+        },
+        ...nodes,
+      ],
+      displayEdges: [
+        ...apiEdges,
+        { id: `${BOM_CARD_ID}-edge`, from_node_id: BOM_CARD_ID, to_node_id: orderedIds[0], edge_kind: 'default' },
+      ],
+    };
+  }, [apiNodes, apiEdges, bomCard, bomEnabled, orderedIds]);
+
+  const flowNodes = useMemo(
+    () => toFlowNodes(displayNodes).map((n) => ({ ...n, selected: n.id === selectedNodeId })),
+    [displayNodes, selectedNodeId]
+  );
+  const flowEdges = useMemo(() => toFlowEdges(displayEdges), [displayEdges]);
+
+  // Wheel scrolls vertically only; the column stays centred and can't be scrolled far past either end.
+  const translateExtent = useMemo(() => {
+    const bottom = flowNodes.reduce(
+      (max, n) => Math.max(max, n.position.y + estimateNodeHeight(n.data)),
+      0
+    );
+    return [
+      [-4000, -80],
+      [4000, Math.max(bottom + 120, 2000)],
+    ];
+  }, [flowNodes]);
+
+  const selectedNode = displayNodes.find((n) => n.id === selectedNodeId) || null;
   const selectedStepNo = selectedNode ? orderedIds.indexOf(selectedNode.id) + 1 : null;
 
   async function startNewPlan() {
@@ -829,7 +948,7 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
       setDraftState(null);
       applyPayload(data, { forceDiagram: true });
       setViewingOld(false);
-      setMessage(data.message || 'Activity flow generated');
+      setMessage(data.message || 'Activity work flow generated');
       await loadHistory();
     } catch (err) {
       setError(err.response?.data?.error || 'Unable to generate activity flow');
@@ -868,7 +987,7 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
     <div className="af-builder">
       <div className="af-toolbar">
         <div className="af-toolbar-left">
-          <h2 className="af-title">Flow Chart</h2>
+          <h2 className="af-title">Activity Work Flow</h2>
           {version ? (
             <FlowStatusBadge status={version.status} revision={version.revision} />
           ) : (
@@ -998,16 +1117,21 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
           )}
         </section>
       ) : isTable ? (
-        <PlanTable rows={rows} setRows={editRows} saving={saving} />
+        <PlanTable
+          rows={rows}
+          setRows={editRows}
+          saving={saving}
+          bomPanel={bomEnabled ? <BomTable bom={bom} recordId={recordId} embedded /> : null}
+        />
       ) : (
         <div className="af-workspace">
-          <div ref={canvasWrapRef} className="af-canvas-wrap is-hand">
+          <div ref={canvasWrapRef} className="af-canvas-wrap">
             {!apiNodes.length ? (
               <div className="af-canvas-empty">
                 <EmptyState
                   icon={Workflow}
                   title="No activities yet"
-                  description="Click New plan to list the activities and generate the flow chart."
+                  description="Click New plan to list the activities and generate the activity work flow."
                   actionLabel="New plan"
                   onAction={startNewPlan}
                 />
@@ -1026,20 +1150,23 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
               }}
               minZoom={0.3}
               maxZoom={1.5}
+              translateExtent={translateExtent}
               nodesDraggable={false}
               nodesConnectable={false}
               elementsSelectable
-              panOnDrag
-              panOnScroll={false}
+              panOnDrag={false}
+              panOnScroll
+              panOnScrollMode={PanOnScrollMode.Vertical}
               zoomOnScroll={false}
+              zoomOnPinch={false}
               zoomOnDoubleClick={false}
-              preventScrolling={false}
+              preventScrolling
               deleteKeyCode={null}
               selectionKeyCode={null}
               multiSelectionKeyCode={null}
               proOptions={{ hideAttribution: true }}
             >
-              <Controls position="top-right" showInteractive={false} />
+              <Controls position="top-right" showInteractive={false} showFitView={false} />
             </ReactFlow>
           </div>
 
@@ -1048,10 +1175,12 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
               node={selectedNode}
               stepNo={selectedStepNo}
               stepCount={apiNodes.length}
+              bomLines={bom.lines}
             />
           </aside>
         </div>
       )}
+
     </div>
   );
 }

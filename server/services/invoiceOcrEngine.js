@@ -5,7 +5,15 @@ const { uploadFile } = require('../lib/storage');
 const { findExistingSupplier, supplierPayloadFromOcrDoc } = require('./girnSupplierEngine');
 const { finalizeOcrReview } = require('./invoiceReviewEngine');
 const { applyOcrMemory } = require('./supplierOcrMemoryEngine');
-const { isFuelDocument, isFuelLineDescription } = require('./invoiceFuelLine');
+const {
+  isFuelDocument,
+  isFuelLineDescription,
+  isGstTaxKind,
+  normalizeTaxKind,
+  isTaxOptionalDocument,
+  keepsNamedTaxKinds,
+  hasPrintedTax,
+} = require('./invoiceFuelLine');
 
 const supabase = getDb();
 
@@ -199,7 +207,8 @@ function sizeTokenFromKey(key) {
 
 function normalizeLineItems(ocrResult) {
   const lines = Array.isArray(ocrResult?.line_items) ? ocrResult.line_items : [];
-  const fuelDoc = isFuelDocument(ocrResult);
+  // A fuel slip that prints its own tax rows is billed as taxable.
+  const fuelDoc = isFuelDocument(ocrResult) && !hasPrintedTax(ocrResult?.tax_lines);
   const mapped = lines.map((item) => {
     const description = normalizeDiaDescription(String(item?.description || '').trim());
     return {
@@ -211,7 +220,8 @@ function normalizeLineItems(ocrResult) {
       discount: toNumberOrNull(item?.discount) ?? 0,
       total: toNumberOrNull(item?.total),
       round_off: toNumberOrNull(item?.round_off) ?? 0,
-      taxable: fuelDoc || isFuelLineDescription(description) ? false : true,
+      taxable:
+        fuelDoc || (isFuelLineDescription(description) && !isFuelDocument(ocrResult)) ? false : true,
     };
   });
 
@@ -273,12 +283,16 @@ function normalizeLineItems(ocrResult) {
 }
 
 function normalizeTaxItems(ocrResult) {
-  if (isFuelDocument(ocrResult)) return [];
+  const documentType = ocrResult?.document_type;
+  const taxOptional = isTaxOptionalDocument(documentType) || isFuelDocument(ocrResult);
+  // Electricity "Electricity Tax", slip "VAT"/"Cess": keep the printed name.
+  const namedKinds = keepsNamedTaxKinds(documentType) || taxOptional;
   const lines = Array.isArray(ocrResult?.tax_lines) ? ocrResult.tax_lines : [];
   const mapped = lines
     .map((item) => {
-      const rawKind = String(item?.kind || '').toUpperCase();
-      const kind = ['CGST', 'SGST', 'IGST', 'UTGST'].includes(rawKind) ? rawKind : null;
+      let kind = null;
+      if (isGstTaxKind(item?.kind)) kind = String(item.kind).trim().toUpperCase();
+      else if (namedKinds) kind = normalizeTaxKind(item?.kind, 'Tax');
       return {
         kind,
         rate: toNumberOrNull(item?.rate),
@@ -288,6 +302,7 @@ function normalizeTaxItems(ocrResult) {
     })
     .filter((item) => item.amount || item.rate);
 
+  if (namedKinds) return mapped;
   if (mapped.length) {
     // Fill missing kinds when OCR omitted them (rate/pairing heuristics)
     const missing = mapped.filter((t) => !t.kind);
@@ -316,6 +331,8 @@ function normalizeTaxItems(ocrResult) {
     }
     return mapped;
   }
+  // Thermal slips / electricity bills: no printed tax means no tax.
+  if (taxOptional) return [];
 
   const taxAmount = toNumberOrNull(ocrResult?.totals?.tax_amount);
   const baseAmount = toNumberOrNull(ocrResult?.totals?.base_amount);

@@ -173,6 +173,7 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
       expectedGrandTotal,
       totalsBalanced,
       ocrWarnings: reviewData.review?.ocr_warnings || inv.ocr_warnings || [],
+      documentType: inv.document_type || inv.raw_ocr_response?.document_type || '',
     });
     // Missing supplier / invoice # are "needs attention" (amber), not red errors.
     const softIds = new Set(['supplier', 'invoice_number']);

@@ -4,7 +4,7 @@ const {
   SCHEDULABLE_TYPES,
   PATH_GATE_TYPES,
 } = require('../config/activityFlowTypes');
-const { generateComponentLotNumber } = require('./componentLotEngine');
+const { generateProductionLotNumber } = require('./componentLotEngine');
 const { todayDateString } = require('./blanketPosEngine');
 const {
   loadFlowGraph,
@@ -457,7 +457,7 @@ async function mintLotFromScheduleCard(card, { quantity, scrapQty = 0, sourceNod
   const sourceNode = sourceNodeId || card.current_activity_flow_node_id || null;
   const next = await resolveNextTravelerNode(card.activity_flow_version_id, sourceNode);
 
-  const lotNumber = await generateComponentLotNumber(card.master_record_id);
+  const lotNumber = await generateProductionLotNumber();
   const { data: lot, error } = await supabase
     .from('production_lots')
     .insert({
@@ -530,7 +530,7 @@ async function mintLotFromCommitment(campaign, commitment, { quantity, scrapQty 
 
   const sourceNode = campaign.activity_flow_node_id || null;
   const next = await resolveNextTravelerNode(campaign.activity_flow_version_id, sourceNode);
-  const lotNumber = await generateComponentLotNumber(campaign.master_record_id);
+  const lotNumber = await generateProductionLotNumber();
   const workDate = commitment?.work_date || todayDateString();
 
   const { data: lot, error } = await supabase
@@ -586,6 +586,27 @@ async function mintLotFromCommitment(campaign, commitment, { quantity, scrapQty 
     from_work_center_id: campaign.work_center_id || null,
     from_employee_id: actorEmployeeId || null,
   };
+}
+
+/**
+ * Kiosk first operation: the worker's entry on the card's first op mints a lot
+ * for exactly the good qty entered (no waiting for the day goal).
+ */
+async function startLotFromFirstOp({ productionCardId, employeeId, goodQty, scrapQty = 0 } = {}) {
+  if (!isValidUUID(productionCardId)) throw httpError('Invalid production card');
+  if (!(toNumber(goodQty) > 0)) throw httpError('Enter the good quantity for the new lot');
+  const { reportProgress } = require('./productionCardEngine');
+  const card = await reportProgress(
+    productionCardId,
+    { good_qty: toNumber(goodQty), scrap_qty: toNumber(scrapQty) },
+    employeeId,
+    { isManager: true, mintEachEntry: true }
+  );
+  const lot = card?.lot || card?.advance?.lot || null;
+  if (!lot) {
+    throw httpError('No lot was created — this card is not on its first operation', 409);
+  }
+  return { card, lot };
 }
 
 async function advanceLotAfterOp(lotId, completedNodeId, snapshot = {}) {
@@ -1254,8 +1275,7 @@ async function splitLotRetainExtra(lotId, shipQty) {
     throw httpError('Ship quantity cannot exceed lot quantity', 409);
   }
 
-  const { generateComponentLotNumber: nextLotNumber } = require('./componentLotEngine');
-  const retainLotNumber = await nextLotNumber(lot.master_record_id);
+  const retainLotNumber = await generateProductionLotNumber();
   const now = new Date().toISOString();
 
   const { data: shipLot, error: upErr } = await supabase
@@ -1815,6 +1835,8 @@ async function listLotOpCompletions(lotId) {
 module.exports = {
   mintLotFromScheduleCard,
   mintLotFromCommitment,
+  startLotFromFirstOp,
+  completedNodeIdsForLot,
   advanceLotAfterOp,
   assignLotToNode,
   resolveNextTravelerNode,

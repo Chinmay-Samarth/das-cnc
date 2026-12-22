@@ -8,7 +8,8 @@ function ActivityFlowNode({ data, selected }) {
   const label = data.label || meta.label;
   const showType = label.trim().toLowerCase() !== meta.label.toLowerCase();
   const detail =
-    data.activity_type === 'outsource' ? data.supplier_name : data.work_center_code;
+    data.detail_text ??
+    (data.activity_type === 'outsource' ? data.supplier_name : data.work_center_code);
 
   return (
     <div
@@ -21,6 +22,17 @@ function ActivityFlowNode({ data, selected }) {
         {showType ? <span className="af-node-type">{meta.label}</span> : null}
         <div className="af-node-label">{label}</div>
         {detail ? <div className="af-node-meta">{detail}</div> : null}
+        {data.bom_items?.length ? (
+          <ul className="af-node-bom">
+            {data.bom_items.map((item) => (
+              <li key={item.key}>
+                <span className="af-node-bom-name">{item.label}</span>
+                <span className="af-node-bom-qty">{item.qty}</span>
+              </li>
+            ))}
+            {data.bom_more ? <li className="af-node-bom-more">+{data.bom_more} more</li> : null}
+          </ul>
+        ) : null}
       </div>
       <Handle type="source" position={Position.Bottom} className="af-handle" isConnectable={false} />
     </div>

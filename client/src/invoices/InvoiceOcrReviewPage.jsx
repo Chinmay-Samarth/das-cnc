@@ -15,7 +15,12 @@ import { getCategoryConfig } from '../girn/girnCategoryConfig';
 import InvoiceRecheckLineTable from './InvoiceRecheckLineTable';
 import InvoiceRecheckTaxTable, { recalcTax, taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
 import { repairInvoiceDraft } from './invoiceReviewAutofix';
-import { isFuelLineDescription } from './invoiceFuelLine';
+import {
+  isFuelLineDescription,
+  isTaxOptionalDocument,
+  keepsNamedTaxKinds,
+  normalizeTaxKind,
+} from './invoiceFuelLine';
 import {
   buildInvoiceReviewIssues,
   sumTaxedLineTotal,
@@ -584,6 +589,9 @@ export default function InvoiceOcrReviewPage() {
   }, [expectedGrandTotal, header.total_amount]);
 
   const effectiveCreditDays = supplierCreditDays ?? DEFAULT_CREDIT_DAYS;
+  const documentType =
+    invoice?.document_type || invoice?.raw_ocr_response?.document_type || '';
+  const namedTaxKinds = keepsNamedTaxKinds(documentType);
 
   const reviewIssues = useMemo(
     () =>
@@ -598,6 +606,7 @@ export default function InvoiceOcrReviewPage() {
         expectedGrandTotal,
         totalsBalanced,
         ocrWarnings: warnings,
+        documentType,
       }),
     [
       supplierId,
@@ -610,6 +619,7 @@ export default function InvoiceOcrReviewPage() {
       expectedGrandTotal,
       totalsBalanced,
       warnings,
+      documentType,
     ]
   );
 
@@ -1014,7 +1024,7 @@ export default function InvoiceOcrReviewPage() {
       if (field === 'rate') {
         next[idx] = recalcTax(updated);
       } else if (field === 'kind') {
-        next[idx] = { ...updated, kind: String(value || 'CGST').toUpperCase() };
+        next[idx] = { ...updated, kind: normalizeTaxKind(value, namedTaxKinds ? '' : 'CGST') };
       } else {
         next[idx] = updated;
       }
@@ -1036,12 +1046,14 @@ export default function InvoiceOcrReviewPage() {
     setTaxes((prev) => {
       const next = [
         ...prev,
-        recalcTax({
-          kind: prev.some((t) => t.kind === 'CGST') ? 'SGST' : 'CGST',
-          rate: 9,
-          base: Number.isFinite(base) ? base : '',
-          amount: '',
-        }),
+        namedTaxKinds
+          ? { kind: 'Tax', rate: '', base: '', amount: '' }
+          : recalcTax({
+              kind: prev.some((t) => t.kind === 'CGST') ? 'SGST' : 'CGST',
+              rate: 9,
+              base: Number.isFinite(base) ? base : '',
+              amount: '',
+            }),
       ];
       setHeader((h) => syncHeaderTotal(h, next));
       return next;
@@ -1066,7 +1078,7 @@ export default function InvoiceOcrReviewPage() {
     try {
       const normalizedTaxes = taxes
         .map((t) => ({
-          kind: String(t.kind || '').toUpperCase(),
+          kind: normalizeTaxKind(t.kind, ''),
           rate: Number(t.rate),
           base: t.base === '' || t.base == null ? null : Number(t.base),
           amount: t.amount === '' || t.amount == null ? null : Number(t.amount),
@@ -1678,6 +1690,8 @@ export default function InvoiceOcrReviewPage() {
               onChange={handleTaxChange}
               onRemove={handleRemoveTax}
               onAdd={handleAddTax}
+              namedKinds={namedTaxKinds}
+              taxOptional={isTaxOptionalDocument(documentType)}
               rowIssues={Object.fromEntries(
                 Object.entries(reviewIssues.taxRowIssues).filter(
                   ([, issue]) => issue?.severity === 'error'

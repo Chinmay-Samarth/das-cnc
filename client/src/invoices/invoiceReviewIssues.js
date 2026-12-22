@@ -1,3 +1,5 @@
+import { isGstTaxKind, isTaxOptionalDocument } from './invoiceFuelLine';
+
 /** Common GST rates used in India (percent). */
 const COMMON_GST_RATES = new Set([0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 9, 12, 14, 18, 28]);
 
@@ -53,6 +55,7 @@ function sumUntaxedLineTotal(lines) {
 /** Shared GST base when every tax row agrees within 5 paise. */
 function sharedTaxBase(taxes) {
   const bases = (Array.isArray(taxes) ? taxes : [])
+    .filter((tax) => isGstTaxKind(tax?.kind))
     .map((tax) => Number(tax?.base))
     .filter((value) => Number.isFinite(value));
   if (!bases.length) return null;
@@ -210,6 +213,7 @@ export function buildInvoiceReviewIssues({
   expectedGrandTotal,
   totalsBalanced,
   ocrWarnings = [],
+  documentType = '',
 }) {
   const issues = [];
   const taxRowIssues = {}; // idx -> { kind?, rate?, base?, amount?, severity }
@@ -317,7 +321,9 @@ export function buildInvoiceReviewIssues({
         ? headerTax
         : summedTax;
   const outsideGst = isOutsideGstInvoice(lines);
-  if (!(Number.isFinite(effectiveTax) && effectiveTax > 0.005) && !outsideGst) {
+  // Thermal slips and electricity bills only carry tax when it is printed.
+  const taxOptional = isTaxOptionalDocument(documentType);
+  if (!(Number.isFinite(effectiveTax) && effectiveTax > 0.005) && !outsideGst && !taxOptional) {
     push({
       id: 'tax_zero',
       severity: 'error',
@@ -394,6 +400,22 @@ export function buildInvoiceReviewIssues({
   taxes.forEach((tax, idx) => {
     const kind = taxKind(tax);
     if (!kind) return;
+    // Named bill taxes (e.g. "Electricity Tax") have only an amount — no GST rate/base.
+    if (!isGstTaxKind(kind)) {
+      const printed = Number(tax.amount);
+      if (!(Number.isFinite(printed) && Math.abs(printed) > 0.005)) {
+        taxRowIssues[idx] = { ...(taxRowIssues[idx] || {}), amount: true, severity: 'error' };
+        push({
+          id: `tax_amount_${idx}`,
+          severity: 'error',
+          target: 'tax',
+          title: `${String(tax.kind).trim()} amount missing`,
+          message: 'Enter the tax amount printed on the bill, or delete this tax line.',
+          rowIndex: idx,
+        });
+      }
+      return;
+    }
     const rate = Number(tax.rate);
     const amount = Number(tax.amount);
     const base = Number(tax.base);
@@ -417,6 +439,7 @@ export function buildInvoiceReviewIssues({
   const headerBase = Number(header?.base_amount);
   taxes.forEach((tax, idx) => {
     const kind = taxKind(tax);
+    if (kind && !isGstTaxKind(kind)) return;
     const rate = Number(tax.rate);
     const base = Number(tax.base);
     const amount = Number(tax.amount);

@@ -41,6 +41,10 @@ function issueToken(employee) {
   );
 }
 
+// Temporarily off: users on the default welcome*1* password are not forced to change it.
+// Set back to true to re-enable the forced change.
+const ENFORCE_DEFAULT_PASSWORD_CHANGE = false;
+
 function employeePublicPayload(employee) {
   return {
     id: employee.id,
@@ -49,7 +53,7 @@ function employeePublicPayload(employee) {
     job_description: employee.job_description,
     access_level: computeAccessLevel(employee.job_description),
     is_active: employee.is_active !== false,
-    must_change_password: Boolean(employee.must_change_password),
+    must_change_password: ENFORCE_DEFAULT_PASSWORD_CHANGE && Boolean(employee.must_change_password),
     department: employee.departments?.name || employee.department || null,
     shift_name: employee.shifts?.name || employee.shift_name || null,
   };
@@ -107,7 +111,7 @@ router.post('/login', authSensitiveLimiter, async (req, res) => {
 
     // Still on the default welcome password → must change before using the app.
     let mustChange = Boolean(employee.must_change_password);
-    if (isDefaultEmployeePassword(password)) {
+    if (ENFORCE_DEFAULT_PASSWORD_CHANGE && isDefaultEmployeePassword(password)) {
       mustChange = true;
       if (!employee.must_change_password) {
         await supabase

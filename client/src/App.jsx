@@ -44,6 +44,8 @@ import BlanketPoDetailsPage from './blanketPos/BlanketPoDetailsPage';
 import DeliverySchedulesPage from './blanketPos/DeliverySchedulesPage';
 import HorizonPlannerPage from './production/HorizonPlannerPage';
 import MyTodayPage from './production/MyTodayPage';
+import LotCardKioskPage from './production/LotCardKioskPage';
+import LotCardKioskLauncherPage from './production/LotCardKioskLauncherPage';
 import CampaignReviewPage from './production/CampaignReviewPage';
 import NotificationsPage from './notifications/NotificationsPage';
 import ProductionBoardPage from './production/ProductionBoardPage';
@@ -216,6 +218,8 @@ export default function App() {
         </Route>
 
         <Route element={<RequireAuth />}>
+          {/* Bare full-screen kiosk (no app menu); access is checked per work center by the API. */}
+          <Route path="/production/kiosk/:wcId" element={<LotCardKioskPage />} />
           <Route
             element={
               <MastersNavProvider>
@@ -303,6 +307,7 @@ export default function App() {
 
             {/* Shop-floor only: My Today + Leave (MANAGER / OPERATOR). */}
             <Route path="/production/today" element={<MyTodayPage />} />
+            <Route path="/production/kiosk" element={<LotCardKioskLauncherPage />} />
             <Route path="/leave-requests" element={<LeaveRequestPage />} />
             <Route path="/account/settings" element={<AccountSettingsPage />} />
             <Route path="/production/wc-command/:id" element={<WCCommandRedirect />} />

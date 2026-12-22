@@ -1,8 +1,10 @@
 /**
  * `shape` drives the node outline on the flow canvas:
- * oval (operation / packing), arrow (outsource / dispatch), diamond (inspections), card (default).
+ * oval (operation / packing), arrow (outsource / dispatch), diamond (inspections),
+ * rect (raw materials / BOM), card (default).
  */
 export const ACTIVITY_TYPES = [
+  { value: 'raw_material', label: 'Raw Materials', color: '#b45309', shape: 'rect' },
   { value: 'machining', label: 'Operation', color: '#2563eb', shape: 'oval' },
   { value: 'inward_inspection', label: 'Inward Inspection', color: '#9333ea', shape: 'diamond' },
   { value: 'inspection', label: 'Inspection', color: '#7c3aed', shape: 'diamond' },
@@ -50,3 +52,6 @@ export const SCHEDULABLE_TYPES = new Set([
 export const OUTSOURCE_TYPES = new Set(['outsource']);
 
 export const TERMINAL_DISPATCH_TYPES = new Set(['dispatch']);
+
+/** Only one card of these types per component flow */
+export const SINGLE_PER_FLOW_TYPES = new Set(['raw_material']);

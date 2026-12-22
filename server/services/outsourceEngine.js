@@ -1,6 +1,6 @@
 const { getDb } = require('../lib/db');
 const { nextDocumentNumber } = require('./blanketPosEngine');
-const { generateComponentLotNumber } = require('./componentLotEngine');
+const { generateProductionLotNumber } = require('./componentLotEngine');
 
 const supabase = getDb();
 
@@ -361,7 +361,7 @@ async function sendOutsource(payload, actorEmployeeId, opts = {}) {
   if (merge) {
     if (lots.length < 2) throw httpError('Merge requires at least two lots');
     const sumQty = lots.reduce((s, l) => s + toNumber(l.quantity), 0);
-    const lotNumber = await generateComponentLotNumber(lots[0].master_record_id);
+    const lotNumber = await generateProductionLotNumber();
     // Preserve create-site from a source mint node — never treat outsource as Op1.
     const createSiteNodeId =
       lots.map((l) => l.activity_flow_node_id).find((id) => id && id !== node.id) ||

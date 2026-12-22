@@ -2,7 +2,7 @@ const { getDb } = require('../lib/db');
 const { getCategoryConfig, categoryFromMasterSlug } = require('../config/girnCategoryConfig');
 const { classifyLineItems, inferItemCode } = require('./girnItemClassifier');
 const { lookupSupplierItemAlias, upsertSupplierItemAliases } = require('./invoiceAliasEngine');
-const { applyFuelUntaxed, isFuelInvoiceLine } = require('./invoiceFuelLine');
+const { applyFuelUntaxed, isFuelInvoiceLine, normalizeTaxKind } = require('./invoiceFuelLine');
 
 const supabase = getDb();
 
@@ -709,12 +709,11 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
   if (Array.isArray(body.tax_items)) {
     taxItems = body.tax_items
       .map((t) => {
-        const kind = String(t?.kind || '').toUpperCase();
         const rate = Number(t?.rate);
         const base = t?.base == null || t?.base === '' ? null : Number(t.base);
         const amount = t?.amount == null || t?.amount === '' ? null : Number(t.amount);
         return {
-          kind: ['CGST', 'SGST', 'IGST', 'UTGST'].includes(kind) ? kind : 'GST',
+          kind: normalizeTaxKind(t?.kind, 'GST'),
           rate: Number.isFinite(rate) ? rate : null,
           base: Number.isFinite(base) ? base : null,
           amount: Number.isFinite(amount) ? amount : null,

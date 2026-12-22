@@ -98,6 +98,7 @@ app.use('/api/tool-instances', require('./routes/toolInstances'));
 app.use('/api/delivery-schedules', require('./routes/deliverySchedules'));
 app.use('/api/production', require('./routes/production'));
 app.use('/api/campaigns', require('./routes/campaigns'));
+app.use('/api/kiosk', require('./routes/kiosk'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/leave-requests', require('./routes/leaveRequests'));
 app.use('/api/payroll', require('./routes/payroll'));

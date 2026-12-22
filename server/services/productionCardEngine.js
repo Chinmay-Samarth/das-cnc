@@ -767,8 +767,14 @@ function formatMintedLotPayload(mintedLot) {
 /**
  * Manager posts progress on a campaign daily card.
  * Stay-open until goal; on goal met → mint LOT → set lot_minted_at (unlocks efficiency UI).
+ * `mintEachEntry` (kiosk): every first-op entry mints its own lot for the good qty entered.
  */
-async function reportProgress(cardId, payload, actorEmployeeId, { isManager = false } = {}) {
+async function reportProgress(
+  cardId,
+  payload,
+  actorEmployeeId,
+  { isManager = false, mintEachEntry = false } = {}
+) {
   let card = await getCardById(cardId);
 
   if (card.campaign_id) {
@@ -872,18 +878,29 @@ async function reportProgress(cardId, payload, actorEmployeeId, { isManager = fa
 
   let mintedLot = null;
 
-  // Campaign cards: mint only when goal is met (production handoff first, then efficiency).
-  // Legacy schedule cards: mint incremental good on first op.
-  if (!card.campaign_id && isFirstOp && goodDelta > 0 && card.activity_flow_version_id) {
+  // Campaign cards: mint only when goal is met (production handoff first, then efficiency),
+  // unless the kiosk asks for a lot per entry. Legacy schedule cards: mint incremental good on first op.
+  if (
+    (!card.campaign_id || mintEachEntry) &&
+    isFirstOp &&
+    goodDelta > 0 &&
+    card.activity_flow_version_id
+  ) {
     mintedLot = await mintLotFromScheduleCard(
       { ...card, ...qtyUpdated, activity_flow_version_id: card.activity_flow_version_id },
       {
         quantity: goodDelta,
-        scrapQty: 0,
+        scrapQty: mintEachEntry ? scrapDelta : 0,
         sourceNodeId,
         actorEmployeeId: actorEmployeeId || card.assigned_employee_id,
       }
     );
+    if (mintEachEntry && !card.lot_minted_at) {
+      await supabase
+        .from('production_cards')
+        .update({ lot_minted_at: new Date().toISOString() })
+        .eq('id', cardId);
+    }
   }
 
   if (goalMet) {

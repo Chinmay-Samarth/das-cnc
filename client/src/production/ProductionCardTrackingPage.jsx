@@ -371,7 +371,7 @@ export default function ProductionCardTrackingPage() {
 
       <section className="pc-track-panel">
         <div className="pc-track-panel-head">
-          <h2>Activity flow</h2>
+          <h2>Activity work flow</h2>
           <p className="muted">
             Operator name on each done/running step. Hover for qty and work center. Ready for
             Dispatch only after all route ops, at the AF dispatch node.

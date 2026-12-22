@@ -223,6 +223,21 @@ async function uploadFile(file, masterSlug) {
  
   return { url, name: file.originalname, size: file.size }
 }
+
+const RECORD_IMAGE_FIELD = 'record_image'
+
+async function recordImageUpdate(files, body, masterSlug) {
+  const file = files.find((f) => f.fieldname === RECORD_IMAGE_FIELD)
+  if (file) {
+    if (!String(file.mimetype || '').startsWith('image/')) {
+      throw { status: 400, message: 'Record image must be an image file' }
+    }
+    const uploaded = await uploadFile(file, `${masterSlug}/record-images`)
+    return { image_url: uploaded.url }
+  }
+  if (body.remove_image) return { image_url: null }
+  return {}
+}
  
 // Error handler wrapper
 function wrap(fn) {
@@ -442,7 +457,7 @@ router.get('/:slug/records/:id', wrap(async (req, res) => {
   // ── Dynamic ────────────────────────────────────────────────────────────────
   const { data: record, error: recErr } = await supabase
     .from('master_records')
-    .select('id, master_id, created_at, updated_at')
+    .select('id, master_id, image_url, created_at, updated_at')
     .eq('id', id)
     .eq('master_id', master.id)
     .single()
@@ -551,11 +566,12 @@ router.post('/:slug/records', upload.any(), wrap(async (req, res) => {
     }
   }
   const sourceTypeByMasterId = await relatedMasterSourceTypes(Object.values(fieldMap))
+  const imageUpdate = await recordImageUpdate(files, body, master.slug)
  
   // Create master record
   const { data: record, error: recErr } = await supabase
     .from('master_records')
-    .insert({ master_id: master.id })
+    .insert({ master_id: master.id, ...imageUpdate })
     .select()
     .single()
  
@@ -837,11 +853,14 @@ for (const [fieldId, { field, urls }] of Object.entries(filesByField)) {
     }
   }
 
+  const imageUpdate = await recordImageUpdate(files, body, master.slug)
+
   // Update timestamp last
-  await supabase
+  const { error: touchErr } = await supabase
     .from('master_records')
-    .update({ updated_at: new Date().toISOString() })
+    .update({ updated_at: new Date().toISOString(), ...imageUpdate })
     .eq('id', id)
+  if (touchErr) throw { status: 500, message: touchErr.message }
 
   return res.status(200).json({ id })
 }))
@@ -926,7 +945,7 @@ router.get('/:slug/record', async(req,res)=>{
 
   const { data: records, count, error } = await supabase
     .from('master_records')
-    .select('id, created_at', { count: 'exact' })
+    .select('id, image_url, created_at', { count: 'exact' })
     .eq('master_id', master.id)
     .order('created_at', { ascending: false })
 
@@ -973,6 +992,7 @@ router.get('/:slug/record', async(req,res)=>{
 
   const result = records.map(record => ({
     id: record.id,
+    image_url: record.image_url || null,
     created_at: record.created_at,
     values: valuesMap[record.id] || {}
   }))

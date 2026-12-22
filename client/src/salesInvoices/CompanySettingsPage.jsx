@@ -22,12 +22,57 @@ const FIELDS = [
   ['invoice_prefix', 'Invoice prefix', true],
 ];
 
+function lotNumberPreview({ prefix, next_value: nextValue }) {
+  const n = Number(nextValue);
+  const digits = Number.isInteger(n) && n >= 1 && n <= 999 ? String(n).padStart(3, '0') : '001';
+  return `${prefix || 'AB'}${digits}`;
+}
+
 export default function CompanySettingsPage() {
   const navigate = useNavigate();
   const [form, setForm] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [lotSeries, setLotSeries] = useState({ prefix: '', next_value: '' });
+  const [lotSaving, setLotSaving] = useState(false);
+  const [lotError, setLotError] = useState(null);
+
+  useEffect(() => {
+    let mounted = true;
+    api
+      .get('/kiosk/lot-number-series')
+      .then(({ data }) => {
+        if (!mounted) return;
+        const s = data.series || {};
+        setLotSeries({ prefix: s.prefix || '', next_value: String(s.next_value ?? '') });
+      })
+      .catch((err) => {
+        if (mounted) setLotError(err.response?.data?.error || 'Unable to load lot card numbering');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  async function handleSaveLotSeries(e) {
+    e.preventDefault();
+    setLotSaving(true);
+    setLotError(null);
+    try {
+      const { data } = await api.patch('/kiosk/lot-number-series', {
+        prefix: lotSeries.prefix,
+        next_value: Number(lotSeries.next_value),
+      });
+      const s = data.series || {};
+      setLotSeries({ prefix: s.prefix, next_value: String(s.next_value) });
+      await appAlert(`Next lot card number: ${lotNumberPreview(s)}`);
+    } catch (err) {
+      setLotError(err.response?.data?.error || 'Save failed');
+    } finally {
+      setLotSaving(false);
+    }
+  }
 
   useEffect(() => {
     let mounted = true;
@@ -104,6 +149,53 @@ export default function CompanySettingsPage() {
           />
         </form>
       )}
+
+      <form onSubmit={handleSaveLotSeries} style={{ marginTop: 28 }}>
+        <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>Lot card numbers</h2>
+        <p className="muted" style={{ margin: '0 0 12px' }}>
+          Lot card numbers are 2 letters or digits followed by 3 digits. The next new lot gets{' '}
+          <strong>{lotNumberPreview(lotSeries)}</strong>. After 999 the prefix moves on by one (e.g.
+          AB999 → AC001). Set it just above the last number used on the old lot card app.
+        </p>
+        {lotError ? <p className="error-message">{lotError}</p> : null}
+        <div className="form-page-grid">
+          <label>
+            Prefix<span className="required-mark"> *</span>
+            <input
+              value={lotSeries.prefix}
+              onChange={(e) =>
+                setLotSeries((s) => ({
+                  ...s,
+                  prefix: e.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 2),
+                }))
+              }
+              placeholder="AB"
+              minLength={2}
+              maxLength={2}
+              required
+              disabled={lotSaving}
+            />
+          </label>
+          <label>
+            Next number<span className="required-mark"> *</span>
+            <input
+              type="number"
+              min="1"
+              max="999"
+              step="1"
+              value={lotSeries.next_value}
+              onChange={(e) => setLotSeries((s) => ({ ...s, next_value: e.target.value }))}
+              required
+              disabled={lotSaving}
+            />
+          </label>
+        </div>
+        <FormActions
+          saving={lotSaving}
+          onCancel={() => navigate('/sales-invoices')}
+          saveLabel={lotSaving ? 'Saving…' : 'Save lot numbering'}
+        />
+      </form>
     </FormPage>
   );
 }
