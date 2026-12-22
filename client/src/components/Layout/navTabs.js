@@ -5,7 +5,6 @@ import {
   Truck,
   UserCheck,
   Factory,
-  LayoutGrid,
   Users,
   CalendarCheck,
   CalendarOff,
@@ -53,7 +52,6 @@ export const NAV_SECTIONS = [
       { to: '/production/kiosk', label: 'Lot Card Kiosk', icon: Monitor, kioskStaffOnly: true },
       { to: '/production', label: 'Production', icon: Factory, end: true },
       { to: '/production/shop-floor', label: 'Shop Floor', icon: Building2 },
-      { to: '/production/work-centers', label: 'WC Board', icon: LayoutGrid },
       { to: '/production/outsource', label: 'Outsourcing', icon: Send },
       { to: '/production/dispatch', label: 'Ready for Dispatch', icon: PackageCheck },
       {

@@ -65,6 +65,8 @@ async function checkRowCounts(cloud, local) {
   const relations = await localRelations();
   let drift = 0;
   for (const table of relations) {
+    // Local-only bookkeeping written by apply-migrations.ps1; Supabase never had it
+    if (table === 'schema_migrations') continue;
     const [a, b] = await Promise.all([countRows(cloud, table), countRows(local, table)]);
     if (a.error || b.error) {
       fail(`${table}: ${a.error ? `supabase: ${a.error}` : ''} ${b.error ? `local: ${b.error}` : ''}`.trim());

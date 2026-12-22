@@ -107,7 +107,7 @@ export default function FactoryDashboardPage() {
     },
     heatmap: {
       title: 'Work-center load',
-      to: '/production/work-centers',
+      to: '/production/shop-floor',
       body: <WcLoadPanel workCenters={data?.work_centers} />,
     },
     delivery: {

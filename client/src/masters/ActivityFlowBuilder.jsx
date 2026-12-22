@@ -13,6 +13,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import api from '../api/client';
+import FormSearchSelect from '../components/shared/FormSearchSelect';
 import { appConfirm } from '../components/dialog';
 import {
   AlertBanner,
@@ -220,132 +221,66 @@ function toFlowEdges(apiEdges) {
   }));
 }
 
-function useOutsideClose(ref, setOpen) {
-  useEffect(() => {
-    function onDoc(e) {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
-    }
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [ref, setOpen]);
-}
-
 function WorkCenterSelect({ value, label, onChange, disabled }) {
-  const [options, setOptions] = useState([]);
-  const [search, setSearch] = useState('');
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef(null);
-  useOutsideClose(wrapRef, setOpen);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const t = setTimeout(() => {
-      api
-        .get('/work-centers/lookup', { params: { search: search.trim() } })
-        .then(({ data }) => setOptions(data.results || []))
-        .catch(() => setOptions([]));
-    }, 200);
-    return () => clearTimeout(t);
-  }, [open, search]);
+  const fetchOptions = useCallback(async (term) => {
+    const { data } = await api.get('/work-centers/lookup', { params: { search: term } });
+    return (data.results || []).map((o) => ({ value: o.id, label: o.label }));
+  }, []);
 
   return (
-    <div ref={wrapRef} className="af-select">
-      <button
-        type="button"
-        className={`af-select-btn${value ? '' : ' is-placeholder'}`}
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {label || (value ? 'Selected work center' : 'Select work center…')}
-      </button>
-      {open && !disabled ? (
-        <div className="af-dropdown">
-          <input
-            type="search"
-            autoFocus
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search…"
-          />
-          {options.map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              onClick={() => {
-                onChange({ id: o.id, label: o.label });
-                setOpen(false);
-              }}
-            >
-              {o.label}
-            </button>
-          ))}
-          {!options.length ? <p className="af-dropdown-empty">No results</p> : null}
-        </div>
-      ) : null}
-    </div>
+    <FormSearchSelect
+      value={value || ''}
+      selectedLabel={label || ''}
+      fetchOptions={fetchOptions}
+      placeholder="Select work center"
+      disabled={disabled}
+      clearable={false}
+      onChange={(id, option) => {
+        if (id) onChange({ id, label: option?.label || '' });
+      }}
+    />
   );
+}
+
+function supplierLeadText(s) {
+  return s.lead_time_days != null && s.lead_time_days !== '' ? `${s.lead_time_days}d lead` : 'No lead days';
 }
 
 function SupplierSelect({ value, label, onChange, disabled }) {
   const [options, setOptions] = useState([]);
-  const [search, setSearch] = useState('');
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef(null);
-  useOutsideClose(wrapRef, setOpen);
+  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
+  const loadOptions = useCallback((open) => {
+    if (!open || options.length) return;
+    setLoading(true);
     api
       .get('/suppliers')
       .then(({ data }) => setOptions(data.suppliers || []))
-      .catch(() => setOptions([]));
-  }, [open]);
+      .catch(() => setOptions([]))
+      .finally(() => setLoading(false));
+  }, [options.length]);
 
-  const q = search.trim().toLowerCase();
-  const filtered = q
-    ? options.filter((s) => String(s.name || '').toLowerCase().includes(q))
-    : options;
+  const selectOptions = useMemo(
+    () => options.map((s) => ({ value: s.id, label: s.name, title: s.name, subtitle: supplierLeadText(s), supplier: s })),
+    [options]
+  );
 
   return (
-    <div ref={wrapRef} className="af-select">
-      <button
-        type="button"
-        className={`af-select-btn${value ? '' : ' is-placeholder'}`}
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {label || (value ? 'Selected supplier' : 'Select supplier…')}
-      </button>
-      {open && !disabled ? (
-        <div className="af-dropdown">
-          <input
-            type="search"
-            autoFocus
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search…"
-          />
-          {filtered.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => {
-                onChange({ id: s.id, label: s.name, lead_time_days: s.lead_time_days ?? null });
-                setOpen(false);
-              }}
-            >
-              {s.name}
-              {s.lead_time_days != null && s.lead_time_days !== '' ? (
-                <span className="af-dropdown-hint"> · {s.lead_time_days}d lead</span>
-              ) : (
-                <span className="af-dropdown-hint is-warn"> · no lead days</span>
-              )}
-            </button>
-          ))}
-          {!filtered.length ? <p className="af-dropdown-empty">No results</p> : null}
-        </div>
-      ) : null}
-    </div>
+    <FormSearchSelect
+      value={value || ''}
+      selectedLabel={label || ''}
+      options={selectOptions}
+      loading={loading}
+      onOpenChange={loadOptions}
+      placeholder="Select supplier"
+      disabled={disabled}
+      clearable={false}
+      searchable
+      onChange={(_id, option) => {
+        const s = option?.supplier;
+        if (s) onChange({ id: s.id, label: s.name, lead_time_days: s.lead_time_days ?? null });
+      }}
+    />
   );
 }
 

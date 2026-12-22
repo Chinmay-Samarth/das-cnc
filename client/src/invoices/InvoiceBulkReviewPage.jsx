@@ -19,6 +19,7 @@ import {
   formatMoneyInr,
 } from './invoiceBulkConfirm';
 import { repairInvoiceDraft } from './invoiceReviewAutofix';
+import { isFuelDocument, isTaxOptionalDocument } from './invoiceFuelLine';
 import { taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
 import {
   buildInvoiceReviewIssues,
@@ -1113,7 +1114,12 @@ export default function InvoiceBulkReviewPage() {
       const taxTotal = round2(
         repaired.taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
       );
-      if (!(taxTotal > 0.005)) {
+      const documentType = inv.document_type || inv.raw_ocr_response?.document_type || '';
+      const taxMayBeZero =
+        isTaxOptionalDocument(documentType) ||
+        isFuelDocument(repaired.lines, documentType) ||
+        (repaired.lines.length > 0 && repaired.lines.every((line) => line?.taxable === false));
+      if (!(taxTotal > 0.005) && !taxMayBeZero) {
         return {
           ok: false,
           error: 'Tax cannot be 0 — open Review and enter tax before confirming',

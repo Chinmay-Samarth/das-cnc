@@ -2,7 +2,13 @@ const { getDb } = require('../lib/db');
 const { getCategoryConfig, categoryFromMasterSlug } = require('../config/girnCategoryConfig');
 const { classifyLineItems, inferItemCode } = require('./girnItemClassifier');
 const { lookupSupplierItemAlias, upsertSupplierItemAliases } = require('./invoiceAliasEngine');
-const { applyFuelUntaxed, isFuelInvoiceLine, normalizeTaxKind } = require('./invoiceFuelLine');
+const {
+  applyFuelUntaxed,
+  isFuelInvoiceLine,
+  isTaxOptionalDocument,
+  normalizeTaxKind,
+} = require('./invoiceFuelLine');
+const { invoiceDocumentType, isJournalDocumentType } = require('./tallyJournalVoucher');
 
 const supabase = getDb();
 
@@ -145,6 +151,14 @@ function untaxedLineTotal(lines) {
       return sum + lineAmount(line);
     }, 0)
   );
+}
+
+/** Fuel slips, thermal receipts and electricity bills may legitimately carry no tax. */
+function taxMayBeZero(invoice, lines) {
+  const documentType = invoice?.document_type || invoice?.raw_ocr_response?.document_type || '';
+  if (isTaxOptionalDocument(documentType)) return true;
+  const active = (Array.isArray(lines) ? lines : []).filter(isActiveLine);
+  return active.length > 0 && active.every((line) => line?.taxable === false);
 }
 
 function activeLineTotal(lines) {
@@ -755,7 +769,7 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
     untaxedAmount: untaxedLineTotal(normalizedLines),
   });
 
-  if (!(Number(reconciled.tax_amount) > 0.005)) {
+  if (!(Number(reconciled.tax_amount) > 0.005) && !taxMayBeZero(invoice, normalizedLines)) {
     const err = new Error('Tax amount cannot be 0. Enter tax before confirming.');
     err.status = 400;
     throw err;
@@ -806,6 +820,15 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
 
   const { error } = await supabase.from('invoices').update(updatePayload).eq('id', invoiceId);
   if (error) throw error;
+
+  if (supplierId && isJournalDocumentType(invoiceDocumentType(invoice))) {
+    const { error: tagErr } = await supabase
+      .from('suppliers')
+      .update({ tally_voucher_type: 'journal' })
+      .eq('id', supplierId)
+      .is('tally_voucher_type', null);
+    if (tagErr) console.error('Tag journal supplier failed:', tagErr.message);
+  }
 
   // Drop abandoned OCR drafts of the same supplier invoice so Purchase Invoices
   // does not keep showing a stale "Needs review" row after confirm.

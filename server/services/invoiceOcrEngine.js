@@ -414,6 +414,8 @@ async function getInvoice(invoiceId) {
         name,
         ledger_name,
         tally_expense_ledger_type,
+        tally_voucher_type,
+        tally_journal_ledger,
         billing_address,
         account_number,
         ifsc,

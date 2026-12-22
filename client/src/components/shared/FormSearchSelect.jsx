@@ -228,7 +228,7 @@ export default function FormSearchSelect({
     }
   }
 
-  const showSearch = !inlineSearch && (searchable || isSearchControlled || isAsync)
+  const useInline = inlineSearch || searchable || isSearchControlled || isAsync
   const showDropdown = open && !disabled
 
   function openInline() {
@@ -257,24 +257,6 @@ export default function FormSearchSelect({
       role="listbox"
       style={portal ? menuStyle || { visibility: 'hidden' } : undefined}
     >
-      {showSearch ? (
-        <div className="form-search-select-search">
-          <div className="global-search-inner">
-            <Search size={15} className="global-search-icon" aria-hidden="true" />
-            <input
-              autoFocus
-              type="search"
-              className="global-search-input"
-              placeholder="Search…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={handleKeyDown}
-              aria-label="Filter options"
-            />
-          </div>
-        </div>
-      ) : null}
-
       {isLoading ? (
         <p className="global-search-status">Loading…</p>
       ) : filteredOptions.length === 0 && !canCreate ? (
@@ -332,7 +314,7 @@ export default function FormSearchSelect({
     </div>
   ) : null
 
-  if (inlineSearch) {
+  if (useInline) {
     const inputValue = open ? query : displayLabel || query
     return (
       <div className={`form-search-select global-search-wrap ${className}`.trim()} ref={wrapRef}>

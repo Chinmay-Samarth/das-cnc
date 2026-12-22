@@ -655,9 +655,9 @@ export default function ReadyForDispatchPage() {
             <button
               type="button"
               className="mes-btn mes-btn-secondary"
-              onClick={() => navigate('/production/work-centers')}
+              onClick={() => navigate('/production/shop-floor')}
             >
-              WC Board
+              Shop Floor
             </button>
             <button type="button" className="mes-btn mes-btn-secondary" onClick={load} disabled={loading}>
               <RefreshCw size={16} />
@@ -675,8 +675,8 @@ export default function ReadyForDispatchPage() {
           icon={PackageCheck}
           title="Nothing ready"
           description="Lots appear here after packing (or a terminal dispatch node) completes."
-          actionLabel="Open WC Board"
-          onAction={() => navigate('/production/work-centers')}
+          actionLabel="Open Shop Floor"
+          onAction={() => navigate('/production/shop-floor')}
         />
       ) : (
         <div className="mes-task-queue">

@@ -5,6 +5,7 @@ const { getDb } = require('../lib/db');
 const { uploadFile } = require('../lib/storage');
 const path = require('path');
 const { isValidExpenseType } = require('../config/tallyLedgers');
+const { isValidVoucherType } = require('../services/tallyJournalVoucher');
 const { isAdminUser } = require('../utils/accessLevel');
 const { peelInvoiceNoise, compactNameKey, scoreNamePair } = require('../utils/compactName');
 
@@ -47,6 +48,16 @@ function normalizeExpenseType(value) {
   return { value: raw };
 }
 
+function normalizeVoucherType(value) {
+  if (value === undefined) return undefined;
+  const raw = cleanText(value);
+  if (raw == null || raw === 'auto') return { value: null };
+  if (!isValidVoucherType(raw)) {
+    return { error: 'tally_voucher_type must be purchase or journal' };
+  }
+  return { value: raw };
+}
+
 function parseBoolFlag(value) {
   return value === true || value === 'true' || value === '1' || value === 1;
 }
@@ -64,6 +75,8 @@ function toSupplier(s) {
     name: s.name,
     ledger_name: s.ledger_name || null,
     tally_expense_ledger_type: s.tally_expense_ledger_type || null,
+    tally_voucher_type: s.tally_voucher_type || null,
+    tally_journal_ledger: s.tally_journal_ledger || null,
     official_address: s.official_address,
     billing_address: s.billing_address,
     GSTIN: s.GSTIN,
@@ -247,6 +260,8 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             payment_details,
             lead_time_days,
             credit_period_days,
+            tally_voucher_type,
+            tally_journal_ledger,
         } = req.body
 
         if (!name || !GSTIN){
@@ -261,6 +276,10 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
         const expense = normalizeExpenseType(tally_expense_ledger_type);
         if (expense?.error) {
           return res.status(400).json({ error: expense.error });
+        }
+        const voucherType = normalizeVoucherType(tally_voucher_type);
+        if (voucherType?.error) {
+          return res.status(400).json({ error: voucherType.error });
         }
 
         const existingId = gstinNorm ? await findExistingSupplier({ GSTIN: gstinNorm, name }) : null;
@@ -291,6 +310,8 @@ router.post('/', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>{
             name: name,
             ledger_name: normalizedLedger,
             tally_expense_ledger_type: expense?.value ?? null,
+            tally_voucher_type: voucherType?.value ?? null,
+            tally_journal_ledger: cleanText(tally_journal_ledger),
             official_address: official_address,
             billing_address: billing_address || null,
             GSTIN: gstinNorm,
@@ -371,6 +392,8 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             payment_details,
             lead_time_days,
             credit_period_days,
+            tally_voucher_type,
+            tally_journal_ledger,
         } = req.body
 
         if (!name || !GSTIN){
@@ -385,6 +408,10 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
         const expense = normalizeExpenseType(tally_expense_ledger_type);
         if (expense?.error) {
           return res.status(400).json({ error: expense.error });
+        }
+        const voucherType = normalizeVoucherType(tally_voucher_type);
+        if (voucherType?.error) {
+          return res.status(400).json({ error: voucherType.error });
         }
 
         const { normalizeLedgerNameAgainstDb } = require('../services/tallyLedgerMatch');
@@ -415,6 +442,11 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             payment_details: payment_details || null,
             credit_period_days: credit_period_days != null && credit_period_days !== '' ? Number(credit_period_days) : null,
             updated_at: new Date().toISOString(),
+        }
+
+        if (voucherType !== undefined) updatePayload.tally_voucher_type = voucherType.value
+        if (tally_journal_ledger !== undefined) {
+            updatePayload.tally_journal_ledger = cleanText(tally_journal_ledger)
         }
 
         if (lead_time_days !== undefined) {

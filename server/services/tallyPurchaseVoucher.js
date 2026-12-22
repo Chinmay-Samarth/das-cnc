@@ -5,6 +5,11 @@ const {
   rateToPercent,
 } = require('../config/tallyLedgers');
 const { isTallyEnabled, tallyCompany, toTallyDate, postTallyXml } = require('./tallyClient');
+const {
+  buildJournalVoucherXml,
+  journalLedgerName,
+  resolveTallyVoucherKind,
+} = require('./tallyJournalVoucher');
 
 function round2(value) {
   return Math.round(Number(value) * 100) / 100;
@@ -294,17 +299,21 @@ async function syncPurchaseVoucherForInvoice(invoice, supplier) {
     };
   }
 
+  const kind = resolveTallyVoucherKind(invoice, supplier);
+  const label = kind === 'journal' ? 'Journal' : 'Purchase';
   try {
-    const expenseType = resolveExpenseType(invoice, supplier);
     const partyLedgerName = await resolvePartyLedgerNameForTally(supplier);
-    const xml = buildPurchaseVoucherXml({
-      invoice,
-      supplier,
-      expenseType,
-      partyLedgerName,
-    });
+    const xml =
+      kind === 'journal'
+        ? buildJournalVoucherXml({ invoice, supplier, partyLedgerName })
+        : buildPurchaseVoucherXml({
+            invoice,
+            supplier,
+            expenseType: resolveExpenseType(invoice, supplier),
+            partyLedgerName,
+          });
     await postTallyXml(xml);
-    console.log(`[tally] Purchase synced: ${invoice?.invoice_number || '—'}`);
+    console.log(`[tally] ${label} synced: ${invoice?.invoice_number || '—'}`);
     return {
       status: 'synced',
       error: null,
@@ -312,7 +321,7 @@ async function syncPurchaseVoucherForInvoice(invoice, supplier) {
       syncedAt: new Date().toISOString(),
     };
   } catch (err) {
-    console.error('[tally] Purchase sync failed:', err.message);
+    console.error(`[tally] ${label} sync failed:`, err.message);
     return {
       status: 'failed',
       error: err.message || 'Tally sync failed',
@@ -328,7 +337,11 @@ function assertReadyForTallySync(invoice, supplier) {
   if (!resolvePartyLedgerName(supplier)) {
     return 'Set ledger name on the supplier before recording payment (Tally sync is enabled)';
   }
-  if (!resolveExpenseType(invoice, supplier)) {
+  if (resolveTallyVoucherKind(invoice, supplier) === 'journal') {
+    if (!journalLedgerName(supplier)) {
+      return `Set the Journal expense ledger on ${supplier?.name || 'the supplier'} before syncing to Tally`;
+    }
+  } else if (!resolveExpenseType(invoice, supplier)) {
     return 'Set expense ledger type (Labour / Labour Service / Consumable / Raw Material / Spares and Tools) on the supplier before syncing';
   }
   if (!String(invoice?.invoice_number || '').trim()) {
@@ -344,5 +357,6 @@ module.exports = {
   resolvePartyLedgerName,
   resolvePartyLedgerNameForTally,
   assertReadyForTallySync,
+  resolveTallyVoucherKind,
   toTallyDate,
 };

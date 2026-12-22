@@ -13,7 +13,11 @@ function isUuid(value) {
 }
 
 function initSocket(httpServer) {
-  const corsOrigin = process.env.FRONTEND_URL || '*';
+  const origins = (process.env.FRONTEND_URL || '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const corsOrigin = origins.length ? origins : '*';
 
   const io = new Server(httpServer, {
     cors: {

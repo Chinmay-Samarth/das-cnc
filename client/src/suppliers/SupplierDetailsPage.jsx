@@ -24,6 +24,8 @@ const emptyFormData = {
   name: '',
   ledger_name: '',
   tally_expense_ledger_type: '',
+  tally_voucher_type: '',
+  tally_journal_ledger: '',
   official_address: '',
   billing_address: '',
   GSTIN: '',
@@ -110,6 +112,8 @@ export default function SupplierDetailsPage() {
             name: match.name || '',
             ledger_name: match.ledger_name || '',
             tally_expense_ledger_type: match.tally_expense_ledger_type || '',
+            tally_voucher_type: match.tally_voucher_type || '',
+            tally_journal_ledger: match.tally_journal_ledger || '',
             official_address: match.official_address || '',
             billing_address: match.billing_address || '',
             GSTIN: match.GSTIN || '',
@@ -384,6 +388,8 @@ export default function SupplierDetailsPage() {
           name: updated.name || '',
           ledger_name: updated.ledger_name || '',
           tally_expense_ledger_type: updated.tally_expense_ledger_type || '',
+          tally_voucher_type: updated.tally_voucher_type || '',
+          tally_journal_ledger: updated.tally_journal_ledger || '',
           official_address: updated.official_address || '',
           billing_address: updated.billing_address || '',
           GSTIN: updated.GSTIN || '',
@@ -553,6 +559,22 @@ export default function SupplierDetailsPage() {
                                     : supplier.tally_expense_ledger_type
                         }
                       />
+                      <DetailItem
+                        label="Tally voucher"
+                        value={
+                          supplier.tally_voucher_type === 'journal'
+                            ? 'Journal (expense)'
+                            : supplier.tally_voucher_type === 'purchase'
+                              ? 'Purchase (vendor)'
+                              : 'Auto'
+                        }
+                      />
+                      {supplier.tally_voucher_type === 'journal' ? (
+                        <DetailItem
+                          label="Journal expense ledger"
+                          value={supplier.tally_journal_ledger || 'Not set'}
+                        />
+                      ) : null}
                       <DetailItem label="GSTIN" value={supplier.GSTIN} />
                       <DetailItem label="PAN" value={supplier.PAN_no} />
                       <DetailItem
@@ -842,6 +864,36 @@ export default function SupplierDetailsPage() {
                 <option value="spares_and_tools">Spares and Tools</option>
               </select>
             </label>
+
+            <label htmlFor="tally_voucher_type">
+              Tally voucher
+              <select
+                id="tally_voucher_type"
+                name="tally_voucher_type"
+                value={formData.tally_voucher_type}
+                onChange={handleChange}
+                disabled={submitting}
+              >
+                <option value="">Auto (electricity &amp; thermal bills → Journal)</option>
+                <option value="purchase">Purchase (vendor)</option>
+                <option value="journal">Journal (expense)</option>
+              </select>
+            </label>
+
+            {formData.tally_voucher_type === 'journal' ? (
+              <label htmlFor="tally_journal_ledger">
+                Journal expense ledger
+                <input
+                  id="tally_journal_ledger"
+                  type="text"
+                  name="tally_journal_ledger"
+                  value={formData.tally_journal_ledger}
+                  onChange={handleChange}
+                  placeholder="Exact Tally ledger, e.g. Electricity Charges"
+                  disabled={submitting}
+                />
+              </label>
+            ) : null}
 
             <label htmlFor="GSTIN">
               GSTIN <span style={{ color: '#b91c1c' }}>*</span>

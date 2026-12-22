@@ -37,7 +37,7 @@ try {
 $env:DB_MODE = 'local'
 $env:PORT = "$ApiPort"
 $env:HOST = '127.0.0.1'
-$env:FRONTEND_URL = "http://localhost:$WebPort"
+$env:FRONTEND_URL = "http://localhost:$WebPort,http://127.0.0.1:$WebPort"
 $env:TALLY_ENABLED = 'false'
 $env:INVOICE_IMPORT_ENABLED = 'false'
 

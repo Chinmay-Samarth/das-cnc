@@ -50,7 +50,6 @@ import CampaignReviewPage from './production/CampaignReviewPage';
 import NotificationsPage from './notifications/NotificationsPage';
 import ProductionBoardPage from './production/ProductionBoardPage';
 import ShopFloorPage from './production/ShopFloorPage';
-import WorkCenterBoardPage from './production/WorkCenterBoardPage';
 import ProductionCardTrackingPage from './production/ProductionCardTrackingPage';
 import ReadyForDispatchPage from './production/ReadyForDispatchPage';
 import OutsourcingPage from './production/OutsourcingPage';
@@ -294,7 +293,7 @@ export default function App() {
               <Route path="/production/horizon-planner" element={<HorizonPlannerPage />} />
               <Route path="/production/campaigns" element={<CampaignReviewPage />} />
               <Route path="/production/shop-floor" element={<ShopFloorPage />} />
-              <Route path="/production/work-centers" element={<WorkCenterBoardPage />} />
+              <Route path="/production/work-centers" element={<Navigate to="/production/shop-floor" replace />} />
               <Route path="/production/dispatch" element={<ReadyForDispatchPage />} />
               <Route path="/approvals" element={<ApprovalsPage />} />
               <Route path="/dispatch-approvals" element={<DispatchApprovalsRedirect />} />

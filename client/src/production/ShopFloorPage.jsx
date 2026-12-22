@@ -7,6 +7,7 @@ import {
   Pencil,
   Radio,
   RefreshCw,
+  UserPlus,
   UserRound,
 } from 'lucide-react';
 import api from '../api/client';
@@ -14,6 +15,16 @@ import { PageHeader, ProgressBar, EmptyState, StatusBadge } from '../components/
 import { useProductionRealtime, useSocket } from '../socket/socketContext';
 import { appAlert } from '../components/dialog';
 import { formatDisplayDate } from '../utils/dateFormat';
+import WorkCenterPanel from './shopFloor/WorkCenterPanel';
+
+function plantToday() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
 
 const FLOOR_ORDER = ['2', '1', 'G', 'B']; // rail top → bottom (building)
 const FLOOR_INDEX = { B: 0, G: 1, 1: 2, 2: 3 }; // for slide direction (low → high)
@@ -36,6 +47,7 @@ function WorkCenterTile({
   editMode,
   onDragStart,
   dragging,
+  onOpen,
 }) {
   const running = tile.running || [];
   const isRunning = running.length > 0;
@@ -44,10 +56,24 @@ function WorkCenterTile({
     <article
       className={`sf-tile${isRunning ? ' is-running' : ' is-idle'}${
         dragging ? ' is-dragging' : ''
-      }${editMode ? ' is-editable' : ''}`}
+      }${editMode ? ' is-editable' : ' is-openable'}`}
       style={{ left: `${tile.pos_x}%`, top: `${tile.pos_y}%` }}
       data-wc-id={tile.id}
       onPointerDown={editMode ? (e) => onDragStart(e, tile) : undefined}
+      onClick={editMode ? undefined : () => onOpen(tile)}
+      onKeyDown={
+        editMode
+          ? undefined
+          : (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpen(tile);
+              }
+            }
+      }
+      role={editMode ? undefined : 'button'}
+      tabIndex={editMode ? undefined : 0}
+      title={editMode ? undefined : 'Open queue, operators and tracking'}
     >
       <header className="sf-tile-head">
         {editMode ? <GripVertical size={14} className="sf-tile-grip" aria-hidden /> : null}
@@ -117,6 +143,7 @@ function FloorCanvas({
   nowMs,
   onDragStart,
   draggingId,
+  onOpen,
 }) {
   return (
     <div
@@ -142,6 +169,7 @@ function FloorCanvas({
             editMode={editMode}
             onDragStart={onDragStart}
             dragging={draggingId === tile.id}
+            onOpen={onOpen}
           />
         ))
       )}
@@ -159,6 +187,8 @@ export default function ShopFloorPage() {
   const [editMode, setEditMode] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
   const [draggingId, setDraggingId] = useState(null);
+  const [openTile, setOpenTile] = useState(null);
+  const [assignBusy, setAssignBusy] = useState(false);
   const dragRef = useRef(null);
   const canvasHostRef = useRef(null);
 
@@ -300,6 +330,24 @@ export default function ShopFloorPage() {
     };
   }, [draggingId, load]);
 
+  const workDate = state?.work_date || plantToday();
+
+  async function handleFillUnassigned() {
+    setAssignBusy(true);
+    try {
+      await api.post('/production/assign-unassigned', { date: workDate });
+      await load({ silent: true });
+    } catch (err) {
+      await appAlert({
+        title: 'Could not fill unassigned',
+        message: err.response?.data?.error || err.message || 'Request failed',
+        tone: 'danger',
+      });
+    } finally {
+      setAssignBusy(false);
+    }
+  }
+
   const runningCount = useMemo(() => {
     let n = 0;
     for (const f of state?.floors || []) {
@@ -345,9 +393,25 @@ export default function ShopFloorPage() {
               <RefreshCw size={15} />
               Refresh
             </button>
+            <button
+              type="button"
+              className="mes-btn mes-btn-primary"
+              onClick={handleFillUnassigned}
+              disabled={assignBusy}
+              title="Assign every unassigned job card to an operator"
+            >
+              <UserPlus size={15} />
+              {assignBusy ? 'Working…' : 'Fill unassigned'}
+            </button>
           </>
         }
       />
+
+      {!editMode ? (
+        <p className="sf-edit-hint">
+          Click a work center to see its queue, change operators, or open job card tracking.
+        </p>
+      ) : null}
 
       {error ? <p className="error-message">{error}</p> : null}
 
@@ -372,6 +436,7 @@ export default function ShopFloorPage() {
                 nowMs={nowMs}
                 onDragStart={onDragStart}
                 draggingId={draggingId}
+                onOpen={setOpenTile}
               />
             ))
           )}
@@ -414,10 +479,15 @@ export default function ShopFloorPage() {
           </header>
           <div className="sf-unplaced-list">
             {state.unplaced.map((tile) => (
-              <div key={tile.id} className="sf-unplaced-chip">
+              <button
+                key={tile.id}
+                type="button"
+                className="sf-unplaced-chip"
+                onClick={() => setOpenTile(tile)}
+              >
                 <strong>{tile.name}</strong>
                 <span>{tile.machine_count} machines</span>
-              </div>
+              </button>
             ))}
           </div>
         </section>
@@ -429,6 +499,15 @@ export default function ShopFloorPage() {
           description="Activate a work center and assign machines with a Location to see them on the floor."
           actionLabel="Work centers"
           actionHref="/work-centers"
+        />
+      ) : null}
+
+      {openTile ? (
+        <WorkCenterPanel
+          key={openTile.id}
+          workCenter={openTile}
+          date={workDate}
+          onClose={() => setOpenTile(null)}
         />
       ) : null}
     </main>

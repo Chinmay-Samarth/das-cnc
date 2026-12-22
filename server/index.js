@@ -50,7 +50,11 @@ app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(express.json({ limit: '1mb' }));
 
-const frontendOrigin = process.env.FRONTEND_URL || null;
+const frontendOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((s) => s.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+const frontendOrigin = frontendOrigins.length ? frontendOrigins : null;
 app.use(
   cors({
     origin: frontendOrigin || true,

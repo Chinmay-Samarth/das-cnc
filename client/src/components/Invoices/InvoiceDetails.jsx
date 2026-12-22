@@ -259,6 +259,14 @@ export default function InvoiceDetails() {
     invoice.status === 'cancelled' ||
     invoice.review_status === 'superseded';
   const canSyncPurchaseTally = !isReviewDraft && invoice.tally_sync_status !== 'synced';
+  const documentType = String(
+    invoice.document_type || invoice.raw_ocr_response?.document_type || ''
+  ).toLowerCase();
+  const isJournalBill =
+    supplier.tally_voucher_type === 'journal' ||
+    (!supplier.tally_voucher_type &&
+      (documentType.startsWith('thermal') || documentType === 'electricity_bill'));
+  const bookingVoucher = isJournalBill ? 'Journal' : 'Purchase';
   const canSyncPaymentTally =
     invoice.status === 'paid' && invoice.tally_payment_sync_status !== 'synced';
   const totalGst = taxLines.reduce((sum, tax) => sum + taxLineAmount(tax, invoice.base_amount), 0);
@@ -289,7 +297,9 @@ export default function InvoiceDetails() {
           : data.invoice?.tally_payment_sync_error;
       if (statusKey === 'synced') {
         setActionMessage(
-          kind === 'purchase' ? 'Purchase voucher synced to Tally' : 'Payment voucher synced to Tally'
+          kind === 'purchase'
+            ? `${bookingVoucher} voucher synced to Tally`
+            : 'Payment voucher synced to Tally'
         );
       } else if (statusKey === 'skipped') {
         await appAlert(errKey || 'Tally sync skipped');
@@ -485,7 +495,7 @@ export default function InvoiceDetails() {
               disabled={syncingTally || !tallyEnabled}
               title={
                 tallyEnabled
-                  ? 'Post purchase voucher to Tally'
+                  ? `Post ${bookingVoucher.toLowerCase()} voucher to Tally`
                   : 'Tally sync is disabled on the server (TALLY_ENABLED)'
               }
               onClick={() => handleRetryTallySync('purchase')}
@@ -614,7 +624,9 @@ export default function InvoiceDetails() {
               <div style={styles.summaryLine}>
                 <span style={styles.summaryLabel}>Supplier type</span>
                 <span style={styles.summaryValue}>
-                  {supplier.tally_expense_ledger_type === 'labour'
+                  {isJournalBill
+                    ? `Journal · ${supplier.tally_journal_ledger || 'expense ledger not set'}`
+                    : supplier.tally_expense_ledger_type === 'labour'
                     ? 'Labour'
                     : supplier.tally_expense_ledger_type === 'labour_service'
                       ? 'Labour Service'
@@ -672,7 +684,7 @@ export default function InvoiceDetails() {
                 <span style={styles.summaryValue}>{invoice.payment_bank_ledger || '—'}</span>
               </div>
               <div style={styles.summaryLine}>
-                <span style={styles.summaryLabel}>Purchase Tally</span>
+                <span style={styles.summaryLabel}>{bookingVoucher} Tally</span>
                 <span style={styles.summaryValue}>
                   {invoice.tally_sync_status
                     ? String(invoice.tally_sync_status).toUpperCase()
@@ -694,7 +706,7 @@ export default function InvoiceDetails() {
                     disabled={syncingTally || !tallyEnabled}
                     title={
                       tallyEnabled
-                        ? 'Post purchase voucher to Tally'
+                        ? `Post ${bookingVoucher.toLowerCase()} voucher to Tally`
                         : 'Tally sync is disabled on the server (TALLY_ENABLED)'
                     }
                     onClick={() => handleRetryTallySync('purchase')}
@@ -710,7 +722,7 @@ export default function InvoiceDetails() {
               ) : null}
               {invoice.tally_sync_error ? (
                 <div style={styles.summaryLine}>
-                  <span style={styles.summaryLabel}>Purchase error</span>
+                  <span style={styles.summaryLabel}>{bookingVoucher} error</span>
                   <span style={{ ...styles.summaryValue, color: '#b91c1c' }}>
                     {invoice.tally_sync_error}
                   </span>
