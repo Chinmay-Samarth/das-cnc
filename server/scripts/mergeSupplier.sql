@@ -5,7 +5,8 @@
 --   3. the duplicate is deleted
 --   4. empty fields on the kept supplier (GSTIN, bank, address, ...) are filled from it
 --
--- Names match case-insensitively, ignoring leading/trailing spaces.
+-- keep / merge accept a supplier id or a name. Names try an exact (case-sensitive)
+-- match first, then case-insensitive; leading/trailing spaces are ignored.
 -- Without -v apply=1 it only reports what it would do and rolls back.
 --
 --   psql -h 127.0.0.1 -U dascnc_owner -d dascnc -v keep="AGN ELECTRO COATS" -v merge="AGN ELECTROCOATS Invoice No" -f scripts/mergeSupplier.sql
