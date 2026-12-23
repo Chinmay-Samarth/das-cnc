@@ -1800,6 +1800,50 @@ async function lotCardLine(lot, nodeId) {
   };
 }
 
+/** Every printed lot-card row: operation per stop plus the latest completion on it. */
+async function lotCardLines(lot) {
+  const stops = (await listLotCardStops(lot)).slice(0, LOT_CARD_ROWS);
+  if (!stops.length) return [];
+
+  const { data: comps, error } = await supabase
+    .from('production_lot_op_completions')
+    .select('completed_at, employee_id, good_qty, activity_flow_node_id')
+    .eq('production_lot_id', lot.id)
+    .in('activity_flow_node_id', stops.map((s) => s.id))
+    .order('completed_at', { ascending: false });
+  if (error) throw error;
+
+  const latestByNode = {};
+  for (const c of comps || []) {
+    if (!latestByNode[c.activity_flow_node_id]) latestByNode[c.activity_flow_node_id] = c;
+  }
+
+  const employeeIds = [
+    ...new Set(Object.values(latestByNode).map((c) => c.employee_id).filter((v) => v && isValidUUID(v))),
+  ];
+  const nameById = {};
+  if (employeeIds.length) {
+    const { data: emps, error: empErr } = await supabase
+      .from('employees')
+      .select('id, full_name')
+      .in('id', employeeIds);
+    if (empErr) throw empErr;
+    for (const e of emps || []) nameById[e.id] = e.full_name || '';
+  }
+
+  return stops.map((stop, rowIndex) => {
+    const c = latestByNode[stop.id];
+    return {
+      row_index: rowIndex,
+      node_id: stop.id,
+      operation: String(stop.label || '').trim(),
+      date: c?.completed_at || null,
+      operator: c?.employee_id ? nameById[c.employee_id] || '' : '',
+      quantity: c ? c.good_qty : null,
+    };
+  });
+}
+
 async function listLotOpCompletions(lotId) {
   if (!isValidUUID(lotId)) throw httpError('Invalid lot id');
   const { data, error } = await supabase
@@ -1832,6 +1876,7 @@ module.exports = {
   reassignLot,
   listLotOpCompletions,
   lotCardLine,
+  lotCardLines,
   listLotCardStops,
   recordLotOpCompletion,
   healFalseReadyForDispatch,

@@ -38,6 +38,7 @@ const {
   listReadyForDispatch,
   listLotOpCompletions,
   lotCardLine,
+  lotCardLines,
   mergeLotsForDispatch,
   pinLotDeliverySchedule,
 } = require('../services/lotTravelerEngine');
@@ -575,13 +576,17 @@ router.get(
   wrap(async (req, res) => {
     const lot = await getLotById(req.params.id);
     const completions = await listLotOpCompletions(req.params.id);
-    const { card_line, row_count, card_operations } = await lotCardLine(lot, req.query.node_id);
+    const [{ card_line, row_count, card_operations }, cardLines] = await Promise.all([
+      lotCardLine(lot, req.query.node_id),
+      lotCardLines(lot),
+    ]);
     return res.json({
       lot,
       completions,
       card_line,
       row_count,
       card_operations: card_operations || [],
+      card_lines: cardLines,
     });
   })
 );

@@ -80,7 +80,31 @@ export function LotCardSheet({
   quantity,
   operations = [],
   onlyRowIndex = null,
+  lines = null,
 }) {
+  if (Array.isArray(lines)) {
+    return (
+      <LotCardSheetBody
+        lotNumber={lotNumber}
+        componentName={componentName}
+        girnNumber={girnNumber}
+        machineNumber={machineNumber}
+        rows={Array.from({ length: LOT_CARD_ROWS }, (_, index) => {
+          const line = lines[index] || {};
+          const opName = String(line.operation || operations[index] || '').trim();
+          return {
+            key: `row-${index}`,
+            inkMetrics: false,
+            date: line.date || '',
+            operator: line.operator || '',
+            operation: opName,
+            quantity: line.quantity ?? '',
+          };
+        })}
+      />
+    );
+  }
+
   const lineOnly = onlyRowIndex != null && onlyRowIndex !== '';
   const inkIndex = lineOnly ? Number(onlyRowIndex) : 0;
   const opLabels = Array.from({ length: LOT_CARD_ROWS }, (_, index) => {
@@ -103,6 +127,19 @@ export function LotCardSheet({
     };
   });
 
+  return (
+    <LotCardSheetBody
+      lotNumber={lotNumber}
+      componentName={componentName}
+      girnNumber={girnNumber}
+      machineNumber={machineNumber}
+      rows={rows}
+      lineOnly={lineOnly}
+    />
+  );
+}
+
+function LotCardSheetBody({ lotNumber, componentName, girnNumber, machineNumber, rows, lineOnly = false }) {
   return (
     <article className={`shop-card lot-card${lineOnly ? ' lot-card-line-only' : ''}`}>
       <header className="lot-card-head lot-card-guide">

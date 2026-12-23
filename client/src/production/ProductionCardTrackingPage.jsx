@@ -16,6 +16,7 @@ import {
 } from '../components/mes';
 import { formatDisplayDateTime } from '../utils/dateFormat';
 import ProductionCardFlowChart from './ProductionCardFlowChart';
+import ProductionLotCardPreview from './ProductionLotCardPreview';
 import DateInput from '../components/mes/DateInput';
 
 export default function ProductionCardTrackingPage() {
@@ -363,22 +364,24 @@ export default function ProductionCardTrackingPage() {
         />
       </div>
 
-      <div className="pc-track-legend" aria-label="Route status legend">
-        <span className="pc-track-legend-item is-done">Done</span>
-        <span className="pc-track-legend-item is-running">Running</span>
-        <span className="pc-track-legend-item is-pending">Pending</span>
-        <span className="pc-track-legend-item is-info">Helper / info</span>
-      </div>
-
       <section className="pc-track-panel">
         <div className="pc-track-panel-head">
           <h2>Activity work flow</h2>
           <p className="muted">
-            Operator name on each done/running step. Hover for qty and work center. Ready for
-            Dispatch only after all route ops, at the AF dispatch node.
+            Select a step to see who ran it. Ready for Dispatch only after all route ops, at the
+            dispatch step.
           </p>
         </div>
-        <ProductionCardFlowChart flow={detail?.flow} tracking={detail?.tracking} />
+        <div className="pc-track-panel-body">
+          <ProductionCardFlowChart flow={detail?.flow} tracking={detail?.tracking}>
+            <ProductionLotCardPreview
+              card={card}
+              lots={detail?.lots}
+              pointer={detail?.tracking_pointer}
+              refreshKey={detail}
+            />
+          </ProductionCardFlowChart>
+        </div>
       </section>
 
       <section className="pc-track-panel" style={{ marginTop: 20 }}>

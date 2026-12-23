@@ -11,9 +11,11 @@ function ActivityFlowNode({ data, selected }) {
     data.detail_text ??
     (data.activity_type === 'outsource' ? data.supplier_name : data.work_center_code);
 
+  const trackClass = data.track_status ? ` is-track-${data.track_status}` : '';
+
   return (
     <div
-      className={`af-node af-node--${meta.shape || 'card'}${selected ? ' is-selected' : ''}`}
+      className={`af-node af-node--${meta.shape || 'card'}${selected ? ' is-selected' : ''}${trackClass}`}
       style={{ '--af-node-accent': meta.color }}
       title={meta.label}
     >
@@ -32,6 +34,12 @@ function ActivityFlowNode({ data, selected }) {
             ))}
             {data.bom_more ? <li className="af-node-bom-more">+{data.bom_more} more</li> : null}
           </ul>
+        ) : null}
+        {data.status_text ? (
+          <div className={`af-node-status is-${data.track_status || 'pending'}`}>
+            <span className="af-node-status-dot" aria-hidden="true" />
+            {data.status_text}
+          </div>
         ) : null}
       </div>
       <Handle type="source" position={Position.Bottom} className="af-handle" isConnectable={false} />

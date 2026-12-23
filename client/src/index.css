@@ -13277,6 +13277,193 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   color: #f8fafc;
 }
 
+/* Tracking status on the shared activity flow nodes */
+.af-node-status {
+  --af-status: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--af-status) 80%, #0f172a);
+  background: color-mix(in srgb, var(--af-status) 12%, #fff);
+  white-space: nowrap;
+}
+
+.af-node-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--af-status);
+  flex-shrink: 0;
+}
+
+.af-node-status.is-done {
+  --af-status: #16a34a;
+}
+
+.af-node-status.is-running {
+  --af-status: #2563eb;
+}
+
+.af-node-status.is-running .af-node-status-dot {
+  animation: af-status-pulse 1.6s ease-in-out infinite;
+}
+
+.af-node-status.is-pending {
+  --af-status: #d97706;
+}
+
+.af-node-status.is-passed,
+.af-node-status.is-ahead {
+  --af-status: #94a3b8;
+}
+
+@keyframes af-status-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(37, 99, 235, 0);
+  }
+}
+
+.af-canvas-wrap .af-node.is-track-running:not(.is-selected):not(.af-node--arrow):not(.af-node--diamond) {
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.af-canvas-wrap .af-node--arrow.is-track-running:not(.is-selected)::before,
+.af-canvas-wrap .af-node--diamond.is-track-running:not(.is-selected)::before {
+  background: #2563eb;
+}
+
+.af-canvas-wrap .af-node.is-track-pending .af-node-body,
+.af-canvas-wrap .af-node.is-track-ahead .af-node-body {
+  opacity: 0.78;
+}
+
+.pc-af-info-status {
+  justify-self: start;
+  margin-top: -4px;
+}
+
+.pc-track-panel-body {
+  padding: 4px 16px 16px;
+}
+
+.pc-af-workspace.has-side {
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 280px) auto;
+}
+
+.pc-lot-card-tile {
+  align-self: start;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e8edf3;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.pc-lot-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pc-lot-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+}
+
+.pc-lot-card-status {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: capitalize;
+  color: var(--text-secondary, #475569);
+  background: #f1f5f9;
+}
+
+.pc-lot-card-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pc-lot-card-chip {
+  padding: 4px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+  cursor: pointer;
+}
+
+.pc-lot-card-chip:hover:not(:disabled) {
+  background: #f8fafc !important;
+  color: var(--text-primary, #0f172a) !important;
+  border-color: #cbd5e1;
+}
+
+.pc-lot-card-chip.is-active,
+.pc-lot-card-chip.is-active:hover:not(:disabled) {
+  background: var(--brand-50, #eff6ff) !important;
+  border-color: var(--brand-300, #93c5fd);
+  color: var(--brand-700, #1d4ed8) !important;
+}
+
+.pc-lot-card-sheet {
+  display: grid;
+  justify-items: center;
+  padding: 10px;
+  border-radius: 12px;
+  background: #f1f5f9;
+}
+
+.pc-lot-card-sheet .shop-card {
+  zoom: 0.68;
+  margin-top: 0;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+}
+
+.pc-lot-card-sheet.is-blank .shop-card {
+  opacity: 0.85;
+}
+
+.pc-lot-card-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-tertiary, #94a3b8);
+}
+
+@media (max-width: 1280px) {
+  .pc-af-workspace.has-side {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .pc-af-workspace.has-side .af-canvas-wrap {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .pc-af-workspace.has-side {
+    grid-template-columns: 1fr;
+  }
+}
+
 .pc-card-link {
   background: none;
   border: none;
@@ -20707,4 +20894,52 @@ button.mrd-record-image:hover:not(:disabled) {
   border: 0 !important;
   opacity: 0;
   pointer-events: none;
+}
+
+/* ── Work center roster auto-save status ─────────────────────────────────── */
+.wc-autosave {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wc-autosave.is-saved {
+  color: #15803d;
+}
+
+.wc-autosave.is-saving {
+  color: var(--text-secondary, #64748b);
+}
+
+.wc-autosave.is-error {
+  color: #b91c1c;
+}
+
+.wc-autosave-spin {
+  animation: wc-autosave-spin 0.9s linear infinite;
+}
+
+@keyframes wc-autosave-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wc-autosave-retry {
+  margin: 0 0 0 2px;
+  padding: 2px 8px;
+  border: 1px solid #fecaca;
+  border-radius: 999px;
+  background: #fff !important;
+  color: #b91c1c !important;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wc-autosave-retry:hover:not(:disabled) {
+  background: #fef2f2 !important;
 }

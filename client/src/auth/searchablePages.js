@@ -144,6 +144,43 @@ export const SEARCHABLE_PAGES = [
     keywords: ['home', 'dashboard'],
   },
   {
+    id: 'page-work-centers',
+    title: 'Work Centers',
+    subtitle: 'Machines, operators and rosters',
+    path: '/work-centers',
+    keywords: ['work centers', 'work centre', 'wc', 'machines', 'roster', 'operators'],
+  },
+  {
+    id: 'page-purchase-orders',
+    title: 'Purchase Orders',
+    path: '/purchase-orders',
+    keywords: ['purchase orders', 'po', 'raw material order'],
+  },
+  {
+    id: 'page-shop-floor',
+    title: 'Shop Floor',
+    path: '/production/shop-floor',
+    keywords: ['shop floor', 'floor layout', 'work center board'],
+  },
+  {
+    id: 'page-horizon-planner',
+    title: 'Horizon Planner',
+    path: '/production/horizon-planner',
+    keywords: ['horizon', 'planner', 'planning', 'gantt'],
+  },
+  {
+    id: 'page-campaigns',
+    title: 'Campaigns',
+    path: '/production/campaigns',
+    keywords: ['campaigns', 'campaign review'],
+  },
+  {
+    id: 'page-notifications',
+    title: 'Notifications',
+    path: '/notifications',
+    keywords: ['notifications', 'alerts'],
+  },
+  {
     id: 'page-my-today',
     title: 'My Today',
     path: '/production/today',
@@ -151,13 +188,31 @@ export const SEARCHABLE_PAGES = [
   },
 ];
 
-export function searchPages(query, canAccessPath) {
+/**
+ * Static catalog merged with live pages (sidebar tabs, master pages), so any page
+ * added to the sidebar is searchable without touching this file.
+ */
+export function buildPageCatalog(extraPages = []) {
+  const byPath = new Map(SEARCHABLE_PAGES.map((page) => [page.path, { ...page }]));
+  for (const page of extraPages) {
+    if (!page?.path) continue;
+    const existing = byPath.get(page.path);
+    if (existing) {
+      existing.keywords = [...(existing.keywords || []), page.title, ...(page.keywords || [])];
+    } else {
+      byPath.set(page.path, { id: `page-${page.path}`, ...page });
+    }
+  }
+  return [...byPath.values()];
+}
+
+export function searchPages(query, canAccessPath, catalog = SEARCHABLE_PAGES) {
   const q = String(query || '')
     .trim()
     .toLowerCase();
   if (q.length < 2) return [];
 
-  return SEARCHABLE_PAGES.filter((page) => {
+  return catalog.filter((page) => {
     if (typeof canAccessPath === 'function' && !canAccessPath(page.path)) return false;
     const haystack = [page.title, page.subtitle, ...(page.keywords || [])]
       .filter(Boolean)

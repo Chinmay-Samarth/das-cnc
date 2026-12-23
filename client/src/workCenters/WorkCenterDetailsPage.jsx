@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
   Pencil,
   Trash2,
   Users,
@@ -8,7 +11,6 @@ import {
   Check,
   UserMinus,
   Star,
-  Save,
   Cog,
   MinusCircle,
 } from 'lucide-react';
@@ -20,7 +22,6 @@ import {
   EmptyState,
   FormActions,
   MetricCard,
-  StatusBadge,
   TruncatedText,
   SkeletonDetail,
   SlidingPillBar,
@@ -45,6 +46,93 @@ const emptyFormData = {
   efficiency: '100',
   is_active: 'true',
 };
+
+const AUTOSAVE_DELAY_MS = 600;
+
+/** Saves `key` (the current selection) shortly after it stops changing. */
+function useAutoSave({ dirty, saveKey, save }) {
+  const [status, setStatus] = useState('saved');
+  const [tick, setTick] = useState(0);
+  const savingRef = useRef(false);
+  const lastSavedKeyRef = useRef(null);
+  const failedKeyRef = useRef(null);
+
+  useEffect(() => {
+    if (!dirty || saveKey === lastSavedKeyRef.current) {
+      if (!savingRef.current) setStatus('saved');
+      return undefined;
+    }
+    if (saveKey === failedKeyRef.current) {
+      setStatus('error');
+      return undefined;
+    }
+    setStatus('pending');
+    const timer = setTimeout(async () => {
+      if (savingRef.current) return;
+      savingRef.current = true;
+      setStatus('saving');
+      try {
+        await save();
+        lastSavedKeyRef.current = saveKey;
+        failedKeyRef.current = null;
+      } catch {
+        failedKeyRef.current = saveKey;
+      } finally {
+        savingRef.current = false;
+        setTick((n) => n + 1);
+      }
+    }, AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [dirty, saveKey, save, tick]);
+
+  const latestRef = useRef({ dirty, saveKey, save });
+  latestRef.current = { dirty, saveKey, save };
+
+  useEffect(
+    () => () => {
+      const latest = latestRef.current;
+      if (latest.dirty && latest.saveKey !== lastSavedKeyRef.current && !savingRef.current) {
+        latest.save().catch(() => {});
+      }
+    },
+    []
+  );
+
+  const retry = useCallback(() => {
+    failedKeyRef.current = null;
+    setTick((n) => n + 1);
+  }, []);
+
+  return { status, retry };
+}
+
+function AutoSaveStatus({ status, onRetry, savedText }) {
+  if (status === 'error') {
+    return (
+      <span className="wc-autosave is-error">
+        <AlertCircle size={14} />
+        Couldn’t save
+        <button type="button" className="wc-autosave-retry" onClick={onRetry}>
+          Retry
+        </button>
+      </span>
+    );
+  }
+  if (status === 'saving' || status === 'pending') {
+    return (
+      <span className="wc-autosave is-saving">
+        <Loader2 size={14} className="wc-autosave-spin" />
+        Saving…
+      </span>
+    );
+  }
+  return (
+    <span className="wc-autosave is-saved">
+      <CheckCircle2 size={14} />
+      {savedText}
+    </span>
+  );
+}
 
 function DetailItem({ label, value }) {
   return (
@@ -73,13 +161,11 @@ export default function WorkCenterDetailsPage() {
   const [machineError, setMachineError] = useState(null);
   const [allMachines, setAllMachines] = useState([]);
   const [selectedMachineIds, setSelectedMachineIds] = useState([]);
-  const [savingMachines, setSavingMachines] = useState(false);
   const [machineSearch, setMachineSearch] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [operators, setOperators] = useState([]);
   const [allEmployees, setAllEmployees] = useState([]);
   const [selectedOperatorIds, setSelectedOperatorIds] = useState([]);
-  const [savingOperators, setSavingOperators] = useState(false);
   const [operatorError, setOperatorError] = useState(null);
   const [operatorSearch, setOperatorSearch] = useState('');
   const [selectedManagerId, setSelectedManagerId] = useState('');
@@ -293,8 +379,7 @@ export default function WorkCenterDetailsPage() {
     );
   };
 
-  const handleSaveMachines = async () => {
-    setSavingMachines(true);
+  const saveMachines = useCallback(async () => {
     setMachineError(null);
     try {
       const { data } = await api.put(`/work-centers/${id}/machines`, {
@@ -302,13 +387,11 @@ export default function WorkCenterDetailsPage() {
       });
       const saved = data.machines || [];
       setWorkCenter((wc) => (wc ? { ...wc, machines: saved, machine_count: saved.length } : wc));
-      setSelectedMachineIds(saved.map((m) => m.machine_record_id));
     } catch (err) {
       setMachineError(err.response?.data?.error || 'Unable to save machines.');
-    } finally {
-      setSavingMachines(false);
+      throw err;
     }
-  };
+  }, [id, selectedMachineIds]);
 
   const toggleOperator = (employeeId) => {
     setSelectedOperatorIds((ids) =>
@@ -316,21 +399,18 @@ export default function WorkCenterDetailsPage() {
     );
   };
 
-  const handleSaveOperators = async () => {
-    setSavingOperators(true);
+  const saveOperators = useCallback(async () => {
     setOperatorError(null);
     try {
       const { data } = await api.put(`/work-centers/${id}/operators`, {
         employee_ids: selectedOperatorIds,
       });
       setOperators(data.operators || []);
-      setSelectedOperatorIds((data.operators || []).map((o) => o.employee_id));
     } catch (err) {
       setOperatorError(err.response?.data?.error || 'Unable to save operators.');
-    } finally {
-      setSavingOperators(false);
+      throw err;
     }
-  };
+  }, [id, selectedOperatorIds]);
 
   const handleSaveManager = async () => {
     setSavingManager(true);
@@ -396,10 +476,11 @@ export default function WorkCenterDetailsPage() {
       });
   }, [allEmployees, operatorSearch, selectedOperatorIds]);
 
-  const resetOperators = () => {
-    setSelectedOperatorIds(operators.map((o) => o.employee_id));
-    setOperatorError(null);
-  };
+  const operatorSave = useAutoSave({
+    dirty: isDirty,
+    saveKey: selectedOperatorIds.join(','),
+    save: saveOperators,
+  });
 
   const savedMachineIdSet = useMemo(
     () => new Set(machines.map((m) => m.machine_record_id)),
@@ -434,10 +515,11 @@ export default function WorkCenterDetailsPage() {
       });
   }, [allMachines, machineSearch, selectedMachineIds]);
 
-  const resetMachines = () => {
-    setSelectedMachineIds(machines.map((m) => m.machine_record_id));
-    setMachineError(null);
-  };
+  const machineSave = useAutoSave({
+    dirty: machinesDirty,
+    saveKey: selectedMachineIds.join(','),
+    save: saveMachines,
+  });
 
   return (
     <main className="mes-shell employee-shell">
@@ -542,9 +624,9 @@ export default function WorkCenterDetailsPage() {
               <MetricCard
                 label="Linked"
                 value={selectedOperatorIds.length}
-                hint={isDirty ? 'Unsaved changes' : 'Saved roster'}
+                hint="Saved automatically"
                 icon={Users}
-                tone={isDirty ? 'amber' : 'info'}
+                tone="info"
               />
               <MetricCard
                 label="WC Manager"
@@ -580,9 +662,7 @@ export default function WorkCenterDetailsPage() {
                       Remove anyone who should no longer receive cards here.
                     </p> */}
                   </div>
-                  <StatusBadge status={isDirty ? 'pending' : 'assigned'}>
-                    {isDirty ? 'Unsaved' : 'Saved'}
-                  </StatusBadge>
+                  <AutoSaveStatus status={operatorSave.status} onRetry={operatorSave.retry} savedText="Saved" />
                 </div>
 
                 {!selectedMembers.length ? (
@@ -638,7 +718,6 @@ export default function WorkCenterDetailsPage() {
                           type="button"
                           className="mes-btn mes-btn-secondary"
                           style={{ padding: '8px 10px' }}
-                          disabled={savingOperators}
                           onClick={() => toggleOperator(m.employee_id)}
                           title="Remove from roster"
                           aria-label={`Remove ${m.full_name}`}
@@ -680,7 +759,6 @@ export default function WorkCenterDetailsPage() {
                       value={operatorSearch}
                       onChange={(e) => setOperatorSearch(e.target.value)}
                       placeholder="Name or employee code…"
-                      disabled={savingOperators}
                       style={{ paddingLeft: 36, width: '100%' }}
                     />
                   </div>
@@ -694,7 +772,6 @@ export default function WorkCenterDetailsPage() {
                         key={emp.id}
                         type="button"
                         className={`wc-ops-dir-row${selected ? ' is-selected' : ''}`}
-                        disabled={savingOperators}
                         onClick={() => toggleOperator(emp.id)}
                         aria-pressed={selected}
                       >
@@ -720,36 +797,6 @@ export default function WorkCenterDetailsPage() {
               </div>
             </div>
 
-            <div className="wc-ops-footer">
-              <div>
-                {isDirty ? (
-                  <span className="wc-ops-dirty">You have unsaved roster changes</span>
-                ) : (
-                  <span className="muted" style={{ fontSize: 13 }}>
-                    Roster matches what is saved
-                  </span>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="mes-btn mes-btn-secondary"
-                  disabled={savingOperators || !isDirty}
-                  onClick={resetOperators}
-                >
-                  Discard
-                </button>
-                <button
-                  type="button"
-                  className="mes-btn mes-btn-primary"
-                  disabled={savingOperators || !isDirty}
-                  onClick={handleSaveOperators}
-                >
-                  <Save size={15} />
-                  {savingOperators ? 'Saving…' : 'Save roster'}
-                </button>
-              </div>
-            </div>
           </>
         ) : tab === 'machines' ? (
           <>
@@ -764,9 +811,9 @@ export default function WorkCenterDetailsPage() {
               <MetricCard
                 label="Linked"
                 value={selectedMachineIds.length}
-                hint={machinesDirty ? 'Unsaved changes' : 'Saved machines'}
+                hint="Saved automatically"
                 icon={Cog}
-                tone={machinesDirty ? 'amber' : 'info'}
+                tone="info"
               />
             </div>
 
@@ -778,9 +825,7 @@ export default function WorkCenterDetailsPage() {
                   <div>
                     <h3>Assigned machines</h3>
                   </div>
-                  <StatusBadge status={machinesDirty ? 'pending' : 'assigned'}>
-                    {machinesDirty ? 'Unsaved' : 'Saved'}
-                  </StatusBadge>
+                  <AutoSaveStatus status={machineSave.status} onRetry={machineSave.retry} savedText="Saved" />
                 </div>
 
                 {!selectedMachineRows.length ? (
@@ -809,7 +854,6 @@ export default function WorkCenterDetailsPage() {
                           type="button"
                           className="mes-btn mes-btn-secondary"
                           style={{ padding: '8px 10px' }}
-                          disabled={savingMachines}
                           onClick={() => toggleMachine(m.machine_record_id)}
                           title="Remove from work center"
                           aria-label={`Remove ${m.label}`}
@@ -847,7 +891,6 @@ export default function WorkCenterDetailsPage() {
                       value={machineSearch}
                       onChange={(e) => setMachineSearch(e.target.value)}
                       placeholder="Machine name…"
-                      disabled={savingMachines}
                       style={{ paddingLeft: 36, width: '100%' }}
                     />
                   </div>
@@ -861,7 +904,6 @@ export default function WorkCenterDetailsPage() {
                         key={m.record_id}
                         type="button"
                         className={`wc-ops-dir-row${selected ? ' is-selected' : ''}`}
-                        disabled={savingMachines}
                         onClick={() => toggleMachine(m.record_id)}
                         aria-pressed={selected}
                       >
@@ -889,36 +931,6 @@ export default function WorkCenterDetailsPage() {
               </div>
             </div>
 
-            <div className="wc-ops-footer">
-              <div>
-                {machinesDirty ? (
-                  <span className="wc-ops-dirty">You have unsaved machine changes</span>
-                ) : (
-                  <span className="muted" style={{ fontSize: 13 }}>
-                    Machines match what is saved
-                  </span>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="mes-btn mes-btn-secondary"
-                  disabled={savingMachines || !machinesDirty}
-                  onClick={resetMachines}
-                >
-                  Discard
-                </button>
-                <button
-                  type="button"
-                  className="mes-btn mes-btn-primary"
-                  disabled={savingMachines || !machinesDirty}
-                  onClick={handleSaveMachines}
-                >
-                  <Save size={15} />
-                  {savingMachines ? 'Saving…' : 'Save machines'}
-                </button>
-              </div>
-            </div>
           </>
         ) : tab === 'details' ? (
           <>

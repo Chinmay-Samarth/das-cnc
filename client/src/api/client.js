@@ -18,8 +18,18 @@ function retryDelayMs(error, attempt) {
   return Math.min(1500 * 2 ** attempt, 8000);
 }
 
+export const DATA_CHANGED_EVENT = 'app:data-changed';
+
+const READ_METHODS = new Set(['get', 'head', 'options']);
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const method = String(response.config?.method || 'get').toLowerCase();
+    if (!READ_METHODS.has(method) && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT, { detail: { url: response.config?.url } }));
+    }
+    return response;
+  },
   async (error) => {
     const status = error.response?.status;
     const config = error.config;

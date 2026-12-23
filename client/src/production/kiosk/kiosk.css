@@ -149,8 +149,22 @@
   cursor: pointer;
 }
 
-.kiosk-back-btn:hover {
+.kiosk-back-btn:hover:not(:disabled) {
   background: var(--bg-hover);
+}
+
+/* The global button:hover rule paints buttons brand blue; kiosk buttons keep their own surface. */
+.kiosk-job-tile:hover:not(:disabled),
+.kiosk-launch-tile:hover:not(:disabled) {
+  background: var(--bg-surface);
+}
+
+.kiosk-sample-link:hover:not(:disabled) {
+  background: none;
+}
+
+.kiosk-sample-banner button:hover:not(:disabled) {
+  background: #fffbeb;
 }
 
 .kiosk-stepper {
@@ -401,6 +415,10 @@
 .kiosk-numpad-key:active:not(:disabled) {
   transform: scale(0.97);
   background: var(--bg-raised);
+}
+
+.kiosk-numpad-key.is-action:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
 
 .kiosk-numpad-key.is-action {

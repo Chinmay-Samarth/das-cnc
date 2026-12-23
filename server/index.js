@@ -77,6 +77,7 @@ const apiLimiter = rateLimit({
   message: { error: 'Too many requests. Slow down and try again.' },
 });
 app.use('/api', apiLimiter);
+app.use('/api', require('./services/searchCache').clearOnWrite);
 
 // Routes
 app.use('/api/auth', require('./login'));

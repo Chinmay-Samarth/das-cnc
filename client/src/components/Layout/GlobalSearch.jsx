@@ -1,13 +1,14 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, Search, X } from 'lucide-react';
-import api from '../../api/client';
+import api, { DATA_CHANGED_EVENT } from '../../api/client';
 import { useAuth } from '../../auth/authContext';
-import { searchPages } from '../../auth/searchablePages';
+import { buildPageCatalog, searchPages } from '../../auth/searchablePages';
+import { useNavTabs } from './navTabs';
 
 const MIN_CHARS = 2;
 const DEBOUNCE_MS = 180;
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 20_000;
 const CACHE_MAX = 80;
 
 /** Shared across mounts so navigating between pages keeps warm results. */
@@ -90,12 +91,45 @@ export default function GlobalSearch() {
 
   const trimmed = query.trim();
   const key = trimmed.toLowerCase();
+  const [dataVersion, setDataVersion] = useState(0);
+
+  const { sections, masterItems, showHome } = useNavTabs();
+  const pageCatalog = useMemo(
+    () =>
+      buildPageCatalog([
+        ...sections.flatMap((section) =>
+          section.items.map((item) => ({
+            title: item.label,
+            subtitle: section.label,
+            path: item.to,
+            keywords: [section.label],
+          }))
+        ),
+        ...masterItems.map((item) => ({
+          title: item.label,
+          subtitle: 'Master',
+          path: item.to,
+          keywords: ['master', `${item.label} master`],
+        })),
+      ]).filter((page) => showHome || page.path !== '/home'),
+    [sections, masterItems, showHome]
+  );
 
   // Page matches are local — show them on every keystroke without waiting.
   const pageHits = useMemo(
-    () => (trimmed.length >= MIN_CHARS ? searchPages(trimmed, canAccessPath) : []),
-    [trimmed, canAccessPath]
+    () => (trimmed.length >= MIN_CHARS ? searchPages(trimmed, canAccessPath, pageCatalog) : []),
+    [trimmed, canAccessPath, pageCatalog]
   );
+
+  // Anything saved anywhere in the app may be new or renamed — never serve stale results.
+  useEffect(() => {
+    function onDataChanged() {
+      entityCache.clear();
+      setDataVersion((v) => v + 1);
+    }
+    window.addEventListener(DATA_CHANGED_EVENT, onDataChanged);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, onDataChanged);
+  }, []);
 
   const results = useMemo(() => {
     const visible = entityResults.filter((r) => !r?.path || canAccessPath(r.path));
@@ -159,7 +193,7 @@ export default function GlobalSearch() {
     }
     const timer = setTimeout(() => fetchEntities(trimmed), DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [trimmed, key, open, fetchEntities]);
+  }, [trimmed, key, open, fetchEntities, dataVersion]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -258,7 +292,7 @@ export default function GlobalSearch() {
             ref={inputRef}
             type="text"
             className="global-search-input"
-            placeholder="Search pages, employees, suppliers, invoices…"
+            placeholder="Search anything: pages, work centers, POs, lots, invoices…"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
