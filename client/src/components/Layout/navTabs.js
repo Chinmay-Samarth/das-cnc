@@ -111,9 +111,15 @@ export function canUseKiosk(accessLevel) {
   return Boolean(accessLevel) && !NON_KIOSK_LEVELS.has(accessLevel);
 }
 
-/** Work center managers (MANAGER access) stay on My Today; everyone else gets Home. */
+const FLOOR_LEVELS = new Set(['MANAGER', 'OPERATOR']);
+
+/** Operators and work center managers land on My Today; everyone else gets Home. */
 export function canUseHome(accessLevel) {
-  return Boolean(accessLevel) && accessLevel !== 'MANAGER';
+  return Boolean(accessLevel) && !FLOOR_LEVELS.has(accessLevel);
+}
+
+export function landingPathFor(accessLevel) {
+  return canUseHome(accessLevel) ? '/home' : '/production/today';
 }
 
 /**

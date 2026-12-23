@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './authContext';
+import { landingPathFor } from '../components/Layout/navTabs';
 
 export default function LoginPage() {
   const { user, login, defaultHomePath } = useAuth();
@@ -38,7 +39,7 @@ export default function LoginPage() {
         navigate('/account/settings', { replace: true });
         return;
       }
-      const home = loggedIn.accessLevel === 'ADMIN' ? '/home' : '/production/today';
+      const home = landingPathFor(loggedIn.accessLevel);
       const dest =
         from && from !== '/auth/login' && !(home !== '/home' && from === '/home')
           ? from

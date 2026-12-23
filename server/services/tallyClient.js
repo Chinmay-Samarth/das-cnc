@@ -5,12 +5,18 @@ function isTallyEnabled() {
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
-/** Tally's HTTP server is IPv4-only, but Node resolves "localhost" to ::1 first. */
+/** TALLY_URL from .env, used as written. */
 function tallyUrl() {
   return String(process.env.TALLY_URL || 'http://127.0.0.1:9000')
     .trim()
-    .replace(/\/$/, '')
-    .replace(/^(https?:\/\/)localhost(?=[:/]|$)/i, '$1127.0.0.1');
+    .replace(/\/$/, '');
+}
+
+/** Tally's HTTP server is IPv4-only, but Node may resolve "localhost" to ::1 and get refused. */
+function ipv4Fallback(url) {
+  return /^(https?:\/\/)localhost(?=[:/]|$)/i.test(url)
+    ? url.replace(/^(https?:\/\/)localhost/i, '$1127.0.0.1')
+    : null;
 }
 
 function tallyCompany() {
@@ -54,15 +60,24 @@ async function postTallyXml(xml, { requireMutation = true } = {}) {
   const url = tallyUrl();
   const timeout = Number(process.env.TALLY_TIMEOUT_MS) || 30000;
 
-  let response;
-  try {
-    response = await axios.post(url, xml, {
+  const post = (target) =>
+    axios.post(target, xml, {
       headers: { 'Content-Type': 'text/xml;charset=utf-8' },
       timeout,
       responseType: 'text',
       transformResponse: [(data) => data],
       validateStatus: () => true,
     });
+
+  let response;
+  try {
+    try {
+      response = await post(url);
+    } catch (err) {
+      const fallback = err.code === 'ECONNREFUSED' ? ipv4Fallback(url) : null;
+      if (!fallback) throw err;
+      response = await post(fallback);
+    }
   } catch (err) {
     const message =
       err.code === 'ECONNREFUSED'

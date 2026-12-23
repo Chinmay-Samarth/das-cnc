@@ -158,11 +158,9 @@ export function AuthProvider({ children }) {
 
   function defaultHomePath() {
     if (!user) return '/auth/login'
-    // Work center managers land on My Today; everyone else gets Home.
-    if (user.accessLevel !== 'MANAGER') return '/home'
-    const roleHome = getRoleHomePath(user.accessLevel)
-    if (roleHome) return roleHome
-    return '/production/today'
+    // Operators and work center managers land on My Today; everyone else gets Home.
+    if (user.accessLevel !== 'MANAGER' && user.accessLevel !== 'OPERATOR') return '/home'
+    return getRoleHomePath(user.accessLevel) || '/production/today'
   }
 
   const value = useMemo(
