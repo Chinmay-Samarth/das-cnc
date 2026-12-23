@@ -72,7 +72,7 @@ async function findSupplierByGstin(gstin) {
  * Falls back to unique substring / regex match (OCR glue like "INVOICEno12321").
  * If several share the same compact key, prefer GSTIN-bearing / oldest row.
  */
-async function findSupplierByName(name) {
+async function findSupplierByName(name, { fuzzy = true } = {}) {
   if (!name) return null;
 
   const peeled = peelInvoiceNoise(name) || String(name).trim();
@@ -95,9 +95,10 @@ async function findSupplierByName(name) {
   const matches = rows.filter((row) => compactSupplierKey(row.name) === key);
   if (matches.length === 1) return matches[0].id;
   if (matches.length > 1) return pickCanonicalSupplier(matches).id;
+  if (!fuzzy) return null;
 
-  const fuzzy = resolveSupplierFromKnown(peeled, rows);
-  return fuzzy?.id ?? null;
+  const hit = resolveSupplierFromKnown(peeled, rows);
+  return hit?.id ?? null;
 }
 
 function pickCanonicalSupplier(rows = []) {

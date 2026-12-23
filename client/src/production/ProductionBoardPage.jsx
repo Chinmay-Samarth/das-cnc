@@ -14,6 +14,7 @@ import {
   SkeletonList,
 } from '../components/mes';
 import { formatDisplayDate } from '../utils/dateFormat';
+import DateInput from '../components/mes/DateInput';
 
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
@@ -166,8 +167,8 @@ export default function ProductionBoardPage() {
       <div className="mes-filters" style={{ marginBottom: 16 }}>
         <label>
           From
-          <input
-            type="date"
+          <DateInput
+           
             value={filters.from}
             onChange={(e) => handleFilterChange('from', e.target.value)}
           />
@@ -175,8 +176,8 @@ export default function ProductionBoardPage() {
         <label className="mes-filter-to-with-today">
           To
           <span className="mes-filter-date-row">
-            <input
-              type="date"
+            <DateInput
+             
               value={filters.to}
               onChange={(e) => handleFilterChange('to', e.target.value)}
             />

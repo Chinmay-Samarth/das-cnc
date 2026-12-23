@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarRange, Factory, Package, RefreshCw, Rows3, Target, Warehouse } from 'lucide-react';
+import {
+  CalendarRange,
+  ChevronDown,
+  Factory,
+  OctagonAlert,
+  RefreshCw,
+  SlidersHorizontal,
+  TriangleAlert,
+} from 'lucide-react';
 import api from '../api/client';
 import {
   PageHeader,
   EmptyState,
-  MetricCard,
   AlertBanner,
   StatusBadge,
   TruncatedText,
@@ -16,6 +23,8 @@ import FormSearchSelect from '../components/shared/FormSearchSelect';
 import { appAlert, appConfirm } from '../components/dialog';
 import { formatDisplayDate } from '../utils/dateFormat';
 import HorizonGantt from './HorizonGantt';
+import HorizonGoalList, { scheduleWithGoals } from './HorizonGoalList';
+import DateInput from '../components/mes/DateInput';
 
 function addMonths(dateStr, months) {
   const d = new Date(`${dateStr}T00:00:00.000Z`);
@@ -33,12 +42,6 @@ function clampHorizonMonths(n) {
   return Math.min(6, Math.max(4, Math.round(m)));
 }
 
-function clampHours(n) {
-  const h = Number(n);
-  if (h === 8 || h === 9 || h === 10) return h;
-  return 9;
-}
-
 function latestWaveForWc(waves, wcId) {
   const list = (waves || []).filter((w) => w.work_center_id === wcId);
   if (!list.length) return null;
@@ -48,18 +51,6 @@ function latestWaveForWc(waves, wcId) {
 function waveStatusLabel(status) {
   if (status === 'planning') return 'Ready to release';
   return status || '—';
-}
-
-function qty(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return '—';
-  return n.toLocaleString('en-IN', { maximumFractionDigits: 1 });
-}
-
-function rateLabel(campaign) {
-  if (campaign.template?.pcs_per_day) return `${campaign.template.pcs_per_day}/day`;
-  if (campaign.run_time_per_unit_minutes) return `${campaign.run_time_per_unit_minutes} min/pc`;
-  return '';
 }
 
 function partCover(campaign, horizonDays, riskIds) {
@@ -89,19 +80,20 @@ export default function HorizonPlannerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [workCenters, setWorkCenters] = useState([]);
   const [accessReady, setAccessReady] = useState(false);
-  const [view, setView] = useState('table');
+  const [view, setView] = useState('goals');
   const [form, setForm] = useState({
     work_center_id: '',
     horizon_start: todayStr(),
     horizon_end: addMonths(todayStr(), 5),
-    hours_per_day: 9,
   });
+  const [goals, setGoals] = useState({});
   const [preview, setPreview] = useState(null);
   const [waves, setWaves] = useState([]);
   const [loading, setLoading] = useState(false);
   const [releasing, setReleasing] = useState(false);
   const [error, setError] = useState(null);
   const [ackWarnings, setAckWarnings] = useState(false);
+  const [checksOpen, setChecksOpen] = useState(false);
 
   const selectWorkCenter = useCallback(
     (wcId, centers = workCenters) => {
@@ -114,7 +106,6 @@ export default function HorizonPlannerPage() {
         return {
           ...f,
           work_center_id: wc.id,
-          hours_per_day: clampHours(wc.hours_per_day ?? f.hours_per_day),
           horizon_start: start,
           horizon_end: addMonths(start, months),
         };
@@ -151,7 +142,6 @@ export default function HorizonPlannerPage() {
           setForm((f) => ({
             ...f,
             work_center_id: wc.id,
-            hours_per_day: clampHours(wc.hours_per_day ?? f.hours_per_day),
             horizon_start: f.work_center_id === wc.id ? f.horizon_start : start,
             horizon_end: f.work_center_id === wc.id ? f.horizon_end : addMonths(start, months),
           }));
@@ -164,7 +154,6 @@ export default function HorizonPlannerPage() {
             return {
               ...f,
               work_center_id: wc.id,
-              hours_per_day: clampHours(wc.hours_per_day ?? 9),
               horizon_start: start,
               horizon_end: addMonths(start, months),
             };
@@ -205,7 +194,7 @@ export default function HorizonPlannerPage() {
     setError(null);
     setAckWarnings(false);
     try {
-      const { data } = await api.post('/campaigns/waves/preview', form);
+      const { data } = await api.post('/campaigns/waves/preview', { ...form, daily_goals: goals });
       setPreview(data);
     } catch (err) {
       setError(err.response?.data?.error || 'Preview failed');
@@ -213,19 +202,32 @@ export default function HorizonPlannerPage() {
     } finally {
       setLoading(false);
     }
-  }, [form]);
+  }, [form, goals]);
+
+  useEffect(() => {
+    setGoals({});
+  }, [form.work_center_id]);
 
   useEffect(() => {
     if (!accessReady || !form.work_center_id) return undefined;
-    const t = setTimeout(runPreview, 400);
+    const t = setTimeout(runPreview, 500);
     return () => clearTimeout(t);
   }, [runPreview, accessReady, form.work_center_id]);
+
+  const setGoal = useCallback((masterRecordId, value) => {
+    const n = Math.floor(Number(value));
+    setGoals((g) => ({ ...g, [masterRecordId]: Number.isFinite(n) && n > 0 ? n : 1 }));
+  }, []);
 
   const selectedWc = workCenters.find((wc) => wc.id === form.work_center_id) || null;
   const campaigns = preview?.campaigns ?? NONE;
   const blockers = preview?.blockers ?? NONE;
   const warnings = preview?.warnings ?? NONE;
   const horizonDays = Number(preview?.horizon_working_days) || 0;
+  const goalRows = useMemo(
+    () => scheduleWithGoals(campaigns, goals, preview?.start_date || form.horizon_start),
+    [campaigns, goals, preview?.start_date, form.horizon_start]
+  );
 
   const riskIds = useMemo(() => {
     const ids = new Set();
@@ -240,55 +242,20 @@ export default function HorizonPlannerPage() {
   const metrics = useMemo(() => {
     let demand = 0;
     let coveredQty = 0;
-    let fg = 0;
-    let wip = 0;
-    let days = 0;
-    let shortest = null;
-    let covered = 0;
-    let tight = 0;
     let risk = 0;
 
     for (const campaign of campaigns) {
       const demandQty = Number(campaign.demand_qty) || 0;
-      const fgQty = Number(campaign.fg_stock) || 0;
-      const wipQty = Number(campaign.wip_stock) || 0;
+      const stockQty = (Number(campaign.fg_stock) || 0) + (Number(campaign.wip_stock) || 0);
       demand += demandQty;
-      coveredQty += Math.min(demandQty, fgQty + wipQty);
-      fg += fgQty;
-      wip += wipQty;
-      days += Number(campaign.production_days || campaign.capacity?.productionDays || 0);
-      const runOut = Number(campaign.run_out_days);
-      if (Number.isFinite(runOut) && (shortest == null || runOut < shortest)) shortest = runOut;
-      const state = partCover(campaign, horizonDays, riskIds);
-      if (state === 'covered') covered += 1;
-      else if (state === 'tight') tight += 1;
-      else risk += 1;
+      coveredQty += Math.min(demandQty, stockQty);
+      if (partCover(campaign, horizonDays, riskIds) === 'risk') risk += 1;
     }
-
-    const coveragePct = demand > 0 ? Math.round((coveredQty / demand) * 100) : campaigns.length ? 100 : null;
-    let coverageTone = 'neutral';
-    if (campaigns.length) {
-      if (risk > 0) coverageTone = 'danger';
-      else if (tight > 0 || (coveragePct != null && coveragePct < 100)) coverageTone = 'amber';
-      else coverageTone = 'success';
-    }
-
-    const loadTone = horizonDays > 0 && days > horizonDays ? 'amber' : 'neutral';
 
     return {
       campaigns: campaigns.length,
-      demand,
-      days,
-      fg,
-      wip,
-      stock: fg + wip,
-      shortest,
-      covered,
-      tight,
       risk,
-      coveragePct,
-      coverageTone,
-      loadTone,
+      coveragePct: demand > 0 ? Math.round((coveredQty / demand) * 100) : campaigns.length ? 100 : null,
       canRelease: !!(preview?.can_release ?? preview?.can_lock),
     };
   }, [campaigns, horizonDays, preview, riskIds]);
@@ -332,7 +299,7 @@ export default function HorizonPlannerPage() {
     } else {
       const ok = await appConfirm({
         title: 'Release to floor?',
-        message: `Create ${metrics.campaigns} demand-ranked campaigns and pin BOM/AF on covered schedules.`,
+        message: `Create ${metrics.campaigns} demand-ranked campaigns with the daily goals you set. Each working day becomes a daily commitment for this work center.`,
         confirmLabel: 'Release to floor',
       });
       if (!ok) return;
@@ -343,6 +310,7 @@ export default function HorizonPlannerPage() {
     try {
       const { data } = await api.post('/campaigns/waves/release', {
         ...form,
+        daily_goals: Object.fromEntries(goalRows.map((r) => [r.master_record_id, r.goal])),
         acknowledge_warnings: true,
       });
       await appAlert({
@@ -361,10 +329,25 @@ export default function HorizonPlannerPage() {
 
   const showLobby = accessReady && !form.work_center_id;
   const hasIssues = blockers.length > 0 || warnings.length > 0;
-  const periodHint = `${formatDisplayDate(form.horizon_start)} → ${formatDisplayDate(form.horizon_end)} · ${form.hours_per_day} h/day`;
   const subtitle = selectedWc
     ? [selectedWc.code, selectedWc.name].filter(Boolean).join(' — ')
     : '';
+  const checksSummary = [
+    blockers.length ? `${blockers.length} blocker${blockers.length === 1 ? '' : 's'}` : null,
+    warnings.length ? `${warnings.length} warning${warnings.length === 1 ? '' : 's'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const queueSummary = preview
+    ? [
+        horizonDays ? `${horizonDays} working days` : null,
+        `${metrics.campaigns} campaign${metrics.campaigns === 1 ? '' : 's'}`,
+        metrics.coveragePct != null ? `${metrics.coveragePct}% covered` : null,
+        metrics.risk ? `${metrics.risk} at risk` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : `${formatDisplayDate(form.horizon_start)} → ${formatDisplayDate(form.horizon_end)}`;
 
   return (
     <div className="mes-shell mes-shell-wide">
@@ -399,7 +382,7 @@ export default function HorizonPlannerPage() {
         }
       />
 
-      {error ? <p className="error-message">{error}</p> : null}
+      {error ? <AlertBanner tone="danger">{error}</AlertBanner> : null}
 
       {!accessReady ? (
         <SkeletonList embedded showHeader={false} showFilters={false} rows={4} cols={4} />
@@ -442,7 +425,6 @@ export default function HorizonPlannerPage() {
                     {wave?.horizon_start
                       ? ` · Wave ${wave.horizon_index}: ${formatDisplayDate(wave.horizon_start)} → ${formatDisplayDate(wave.horizon_end)}`
                       : ''}
-                    {wc.hours_per_day ? ` · ${wc.hours_per_day} h/day` : ''}
                   </p>
                 </button>
               );
@@ -469,188 +451,44 @@ export default function HorizonPlannerPage() {
               ) : null}
               <label>
                 Horizon start
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={form.horizon_start}
                   onChange={(e) => setForm((f) => ({ ...f, horizon_start: e.target.value }))}
                 />
               </label>
               <label>
                 Horizon end
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={form.horizon_end}
                   onChange={(e) => setForm((f) => ({ ...f, horizon_end: e.target.value }))}
                 />
               </label>
-              <label>
-                Hours / day
-                <select
-                  value={form.hours_per_day}
-                  onChange={(e) => setForm((f) => ({ ...f, hours_per_day: Number(e.target.value) }))}
-                >
-                  {[8, 9, 10].map((h) => (
-                    <option key={h} value={h}>
-                      {h} h
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
-            <SlidingPillBar className="mes-view-toggle" role="group" aria-label="View mode">
-              <button
-                type="button"
-                className={`mes-view-toggle-btn${view === 'table' ? ' is-active' : ''}`}
-                onClick={() => setView('table')}
-              >
-                <Rows3 size={16} />
-                Table
-              </button>
-              <button
-                type="button"
-                className={`mes-view-toggle-btn${view === 'gantt' ? ' is-active' : ''}`}
-                onClick={() => setView('gantt')}
-              >
-                <CalendarRange size={16} />
-                Gantt
-              </button>
-            </SlidingPillBar>
           </section>
 
-          {loading && !preview ? (
-            <SkeletonList embedded showHeader={false} showFilters={false} />
-          ) : null}
-
-          {preview ? (
-            <div className="mes-metric-grid">
-              <MetricCard
-                label="Horizon"
-                value={horizonDays ? `${horizonDays}d` : '—'}
-                hint={periodHint}
-                icon={CalendarRange}
-              />
-              <MetricCard
-                label="Coverage"
-                value={metrics.coveragePct == null ? '—' : `${metrics.coveragePct}%`}
-                hint={
-                  metrics.campaigns
-                    ? `${metrics.covered} covered · ${metrics.tight} tight · ${metrics.risk} at risk`
-                    : 'No demand in this window'
-                }
-                icon={Target}
-                tone={metrics.coverageTone}
-              />
-              <MetricCard
-                label="Stock"
-                value={qty(metrics.stock)}
-                hint={`FG ${qty(metrics.fg)} · WIP ${qty(metrics.wip)}${
-                  metrics.shortest != null ? ` · shortest run-out ${metrics.shortest.toFixed(1)}d` : ''
-                }`}
-                icon={Warehouse}
-              />
-              <MetricCard
-                label="Load"
-                value={`${qty(metrics.days)}d`}
-                hint={`${metrics.campaigns} campaign${metrics.campaigns === 1 ? '' : 's'} · ${horizonDays || '—'} working days`}
-                icon={Package}
-                tone={metrics.loadTone}
-              />
-            </div>
-          ) : null}
-
-          <div className={`hp-review${hasIssues ? '' : ' is-full'}`}>
-            <div className="hp-review-main">
-              {preview && view === 'table' ? (
-                <div className="mes-card hp-table-card">
-                  {campaigns.length === 0 ? (
-                    <EmptyState
-                      icon={Factory}
-                      title="No demand routable at this work center"
-                      description="Nothing in this window has a schedulable activity-flow node on this center. Check AF routing, generate delivery schedules from blanket POs, or widen the horizon dates."
-                    />
-                  ) : (
-                    <div className="data-table-wrap">
-                      <table className="app-table">
-                        <thead>
-                          <tr>
-                            <th className="col-sno">#</th>
-                            <th>Rank</th>
-                            <th>Component</th>
-                            <th>Cover</th>
-                            <th>Demand</th>
-                            <th>FG</th>
-                            <th>WIP</th>
-                            <th>Run-out</th>
-                            <th>Est. days</th>
-                            <th>Earliest due</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {campaigns.map((campaign, index) => {
-                            const rate = rateLabel(campaign);
-                            const runOut = Number(campaign.run_out_days);
-                            return (
-                              <tr
-                                key={campaign.master_record_id}
-                                className={campaign.demand_rank === 1 ? 'is-focus-row' : ''}
-                              >
-                                <td className="col-sno">{index + 1}</td>
-                                <td>
-                                  <strong>#{campaign.demand_rank}</strong>
-                                </td>
-                                <td>
-                                  <div className="hp-component">
-                                    <TruncatedText>
-                                      {campaign.component_label || campaign.master_record_id}
-                                    </TruncatedText>
-                                    {rate ? <span className="hp-component-rate">{rate}</span> : null}
-                                  </div>
-                                </td>
-                                <td>
-                                  <CoverBadge state={partCover(campaign, horizonDays, riskIds)} />
-                                </td>
-                                <td>{qty(campaign.demand_qty)}</td>
-                                <td>{qty(campaign.fg_stock)}</td>
-                                <td>{qty(campaign.wip_stock)}</td>
-                                <td>{Number.isFinite(runOut) ? `${runOut.toFixed(1)}d` : '—'}</td>
-                                <td>{campaign.production_days || campaign.capacity?.productionDays || '—'}</td>
-                                <td>{formatDisplayDate(campaign.earliest_due)}</td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              ) : null}
-
-              {preview && view === 'gantt' ? (
-                <div className="mes-card hp-gantt-card">
-                  <HorizonGantt
-                    campaigns={campaigns}
-                    horizonStart={form.horizon_start}
-                    starvationIds={[...riskIds]}
-                  />
-                </div>
-              ) : null}
-            </div>
-
-            {hasIssues ? (
-              <aside className="mes-card hp-warn-panel" aria-label="Release warnings">
-                <h2 className="hp-panel-title">Review before release</h2>
-                <div className="hp-warn-list">
-                  {blockers.map((blocker, index) => (
-                    <AlertBanner key={`b-${index}`} tone="danger" title="Cannot release">
-                      {blocker.reason}
-                    </AlertBanner>
-                  ))}
-                  {warnings.map((warning, index) => (
-                    <AlertBanner key={`w-${index}`} tone="amber" title={warningTitle(warning)}>
-                      {warning.reason}
-                    </AlertBanner>
-                  ))}
-                </div>
+          {hasIssues ? (
+            <section
+              className={`mes-card hp-checks${blockers.length ? ' is-blocked' : ''}`}
+              aria-label="Release checks"
+            >
+              <div className="hp-checks-head">
+                <button
+                  type="button"
+                  className="hp-checks-toggle"
+                  aria-expanded={checksOpen}
+                  onClick={() => setChecksOpen((open) => !open)}
+                >
+                  <span className="hp-checks-icon" aria-hidden="true">
+                    {blockers.length ? <OctagonAlert size={18} /> : <TriangleAlert size={18} />}
+                  </span>
+                  <span className="hp-checks-text">
+                    <strong>{blockers.length ? 'Release blocked' : 'Review before release'}</strong>
+                    <span>{checksSummary}</span>
+                  </span>
+                  <ChevronDown size={16} className={`hp-checks-chevron${checksOpen ? ' is-open' : ''}`} aria-hidden="true" />
+                </button>
                 {warnings.length && !blocked ? (
                   <label className="hp-ack">
                     <input
@@ -658,15 +496,100 @@ export default function HorizonPlannerPage() {
                       checked={ackWarnings}
                       onChange={(e) => setAckWarnings(e.target.checked)}
                     />
-                    I understand these warnings and still want to release
+                    Acknowledge &amp; allow release
                   </label>
                 ) : null}
-              </aside>
+              </div>
+              {checksOpen ? (
+                <ul className="hp-checks-list">
+                  {blockers.map((blocker, index) => (
+                    <li key={`b-${index}`} className="is-blocker">
+                      <span className="hp-checks-dot" aria-hidden="true" />
+                      <span>
+                        <strong>Cannot release</strong>
+                        {blocker.reason}
+                      </span>
+                    </li>
+                  ))}
+                  {warnings.map((warning, index) => (
+                    <li key={`w-${index}`}>
+                      <span className="hp-checks-dot" aria-hidden="true" />
+                      <span>
+                        <strong>{warningTitle(warning)}</strong>
+                        {warning.reason}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+          ) : null}
+
+          <section className="mes-card hp-queue" aria-label="Campaign queue">
+            <header className="hp-queue-head">
+              <div className="hp-queue-title">
+                <h2 className="hp-panel-title">Campaign queue</h2>
+                <p className="hp-queue-meta">{queueSummary}</p>
+              </div>
+              <SlidingPillBar className="mes-view-toggle" role="group" aria-label="View mode">
+                <button
+                  type="button"
+                  className={`mes-view-toggle-btn${view === 'goals' ? ' is-active' : ''}`}
+                  onClick={() => setView('goals')}
+                >
+                  <SlidersHorizontal size={16} />
+                  Daily goals
+                </button>
+                <button
+                  type="button"
+                  className={`mes-view-toggle-btn${view === 'gantt' ? ' is-active' : ''}`}
+                  onClick={() => setView('gantt')}
+                >
+                  <CalendarRange size={16} />
+                  Gantt
+                </button>
+              </SlidingPillBar>
+            </header>
+
+            {loading && !preview ? (
+              <div className="hp-queue-body">
+                <SkeletonList embedded showHeader={false} showFilters={false} />
+              </div>
             ) : null}
-          </div>
+
+            {preview && view === 'goals' ? (
+              <div className="hp-queue-body">
+                {campaigns.length === 0 ? (
+                  <EmptyState
+                    icon={Factory}
+                    title="No demand routable at this work center"
+                    description="Nothing in this window has a schedulable activity-flow node on this center. Check AF routing, generate delivery schedules from blanket POs, or widen the horizon dates."
+                  />
+                ) : (
+                  <HorizonGoalList
+                    rows={goalRows}
+                    horizonDays={horizonDays}
+                    horizonEnd={form.horizon_end}
+                    renderCover={(row) => <CoverBadge state={partCover(row, horizonDays, riskIds)} />}
+                    onGoal={setGoal}
+                  />
+                )}
+              </div>
+            ) : null}
+
+            {preview && view === 'gantt' ? (
+              <div className="hp-queue-body hp-gantt-body">
+                <HorizonGantt
+                  campaigns={goalRows}
+                  horizonStart={form.horizon_start}
+                  starvationIds={[...riskIds]}
+                />
+              </div>
+            ) : null}
+          </section>
 
           {selectedWcWaves.length ? (
-            <section className="hp-waves" aria-label="Earlier horizon waves">
+            <section className="mes-card hp-waves" aria-label="Earlier horizon waves">
               <h2 className="hp-panel-title">Earlier waves</h2>
               <ul className="hp-wave-list">
                 {selectedWcWaves.slice(0, 12).map((wave) => (

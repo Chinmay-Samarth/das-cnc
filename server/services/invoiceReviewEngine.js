@@ -519,6 +519,93 @@ async function upsertAliases(supplierId, lines, actorId) {
 }
 
 /**
+ * User typed a supplier name (and optional GSTIN) on the review/edit screen and chose Create.
+ * Reuses a supplier only on an exact GSTIN or name match — never a fuzzy one — so the typed
+ * supplier is what gets selected. Drafts are linked right away; saved invoices link on Save.
+ */
+async function createTypedSupplierForInvoice(invoice, body) {
+  const {
+    findSupplierByGstin,
+    findSupplierByName,
+    supplierPayloadFromInvoice,
+    compactSupplierKey,
+    storeGstin,
+  } = require('./girnSupplierEngine');
+  const { createSupplierFromInvoice } = require('./supplierEngine');
+
+  const name = String(body.name || '').trim();
+  const gstin = storeGstin(body.GSTIN);
+  if (!name && !gstin) {
+    const err = new Error('Supplier name or GSTIN is required');
+    err.status = 400;
+    throw err;
+  }
+
+  let supplierId = (gstin && (await findSupplierByGstin(gstin))) || null;
+  if (!supplierId && name) supplierId = await findSupplierByName(name, { fuzzy: false });
+  const created = !supplierId;
+
+  if (!supplierId) {
+    // Scanned address / bank details belong to this supplier only when the typed name is the scanned one.
+    const scanned = supplierPayloadFromInvoice(invoice);
+    const sameAsScanned =
+      name && scanned.name && compactSupplierKey(scanned.name) === compactSupplierKey(name);
+    const rows = await createSupplierFromInvoice(
+      {
+        name,
+        GSTIN: gstin,
+        ...(sameAsScanned
+          ? {
+              state: scanned.state,
+              billing_address: scanned.billing_address,
+              account_number: scanned.account_number,
+              IFSC: scanned.ifsc,
+              email: scanned.email,
+            }
+          : {}),
+      },
+      { skipLookup: true }
+    );
+    supplierId = rows?.[0]?.id || null;
+  }
+  if (!supplierId) {
+    const err = new Error('Unable to create supplier');
+    err.status = 500;
+    throw err;
+  }
+
+  const { data: supplier, error: supErr } = await supabase
+    .from('suppliers')
+    .select('id, name, GSTIN, state, credit_period_days')
+    .eq('id', supplierId)
+    .maybeSingle();
+  if (supErr) throw supErr;
+
+  let linked = invoice;
+  const isDraft =
+    invoice.review_status === 'needs_review' ||
+    ['needs_review', 'extracting', 'saving', 'error', 'queued', 'uploading'].includes(
+      String(invoice.status || '')
+    );
+  if (isDraft) {
+    const { error: linkErr } = await supabase
+      .from('invoices')
+      .update({ supplier_id: supplierId })
+      .eq('id', invoice.id);
+    if (linkErr) throw linkErr;
+    linked = await getInvoice(invoice.id);
+  }
+
+  return {
+    invoice: linked,
+    supplier,
+    supplier_id: supplierId,
+    created,
+    supplier_ledger: { status: created ? 'created' : 'linked', created },
+  };
+}
+
+/**
  * Create (or link) a supplier from scanned OCR identity after the user confirms.
  */
 async function createSupplierForInvoice(invoiceId, body = {}) {
@@ -527,6 +614,10 @@ async function createSupplierForInvoice(invoiceId, body = {}) {
     const err = new Error('Invoice not found');
     err.status = 404;
     throw err;
+  }
+
+  if (body.explicit) {
+    return createTypedSupplierForInvoice(invoice, body);
   }
 
   if (invoice.supplier_id) {

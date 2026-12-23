@@ -145,6 +145,23 @@ async function findEmployeeByCode(code) {
   return null;
 }
 
+/** Workers linked to the work center (Operators tab), plus its manager. */
+async function isWorkCenterWorker(workCenterId, employeeId) {
+  const [{ data: member, error: mErr }, { data: wc, error: wErr }] = await Promise.all([
+    supabase
+      .from('employee_work_centers')
+      .select('id')
+      .eq('work_center_id', workCenterId)
+      .eq('employee_id', employeeId)
+      .limit(1)
+      .maybeSingle(),
+    supabase.from('work_centers').select('manager_employee_id').eq('id', workCenterId).maybeSingle(),
+  ]);
+  if (mErr) throw mErr;
+  if (wErr) throw wErr;
+  return !!member || wc?.manager_employee_id === employeeId;
+}
+
 async function identifyWorker(workCenterId, managerId, rawCode) {
   const lockKey = `${workCenterId}:${managerId}`;
   assertNotLocked(lockKey);
@@ -158,6 +175,13 @@ async function identifyWorker(workCenterId, managerId, rawCode) {
     throw httpError('Employee code not found', 404);
   }
   badCodeState.delete(lockKey);
+
+  if (!(await isWorkCenterWorker(workCenterId, employee.id))) {
+    throw httpError(
+      `${employee.full_name} is not a worker under this work center. Ask the manager to add them on the Operators tab.`,
+      403
+    );
+  }
 
   const { open, punchedOutToday } = await findOpenAttendance(employee.id);
   if (!open && REQUIRE_PUNCH_IN) {
@@ -298,7 +322,7 @@ async function loadKioskLot(workCenterId, rawLotNumber) {
   if (node) {
     const { data: op, error: oErr } = await supabase
       .from('production_op_cards')
-      .select('id, status, target_quantity, good_qty, scrap_qty, operator_employee_id, operator_started_at')
+      .select('id, status, target_quantity, good_qty, scrap_qty')
       .eq('production_lot_id', lot.id)
       .eq('activity_flow_node_id', node.id)
       .in('status', OPEN_OP_CARD_STATUSES)
@@ -331,12 +355,6 @@ async function loadKioskLot(workCenterId, rawLotNumber) {
     previousOp = { label: prevNode?.label || 'Previous operation', good_qty: toNumber(lastComp.good_qty) };
   }
 
-  // Operations are started in My Today with the worker's code; inspections are logged here directly.
-  const requiresStart = !!(node && opCard && !isInspectionType(node.activity_type));
-  const operator = opCard?.operator_employee_id
-    ? (await employeeNames([opCard.operator_employee_id]))[opCard.operator_employee_id] || null
-    : null;
-
   return {
     lot: {
       id: lot.id,
@@ -358,9 +376,6 @@ async function loadKioskLot(workCenterId, rawLotNumber) {
         }
       : null,
     op_card: opCard ? { id: opCard.id, status: opCard.status } : null,
-    requires_start: requiresStart,
-    operator: requiresStart ? operator : null,
-    operator_started_at: requiresStart && operator ? opCard.operator_started_at : null,
     target,
     done_good: doneGood,
     done_scrap: doneScrap,
@@ -447,65 +462,41 @@ async function listFirstOpJobs(workCenterId) {
   ]);
   const labelById = Object.fromEntries((lookups || []).map((l) => [l.record_id, l.label]));
   const nodeById = Object.fromEntries((nodes || []).map((n) => [n.id, n]));
-
-  const { data: sigs, error: sErr } = await supabase
-    .from('lot_card_signatures')
-    .select('id, production_card_id, employee_id, good_qty, scrap_qty, signed_at')
-    .in(
-      'production_card_id',
-      jobs.map((j) => j.card.id)
+  const { resolveComponentItemName } = require('./salesInvoiceEngine');
+  const names = Object.fromEntries(
+    await Promise.all(
+      recordIds.map(async (id) => [id, await resolveComponentItemName(id).catch(() => null)])
     )
-    .eq('entry_kind', 'first_op')
-    .is('voided_at', null)
-    .order('signed_at', { ascending: false });
-  if (sErr) throw sErr;
+  );
 
-  const operators = await employeeNames([
-    ...jobs.map((j) => j.card.operator_employee_id),
-    ...(sigs || []).map((s) => s.employee_id),
-  ]);
-  const entriesByCard = {};
-  for (const s of sigs || []) {
-    const who = operators[s.employee_id] || null;
-    (entriesByCard[s.production_card_id] ||= []).push({
-      id: s.id,
-      employee_name: who?.full_name || null,
-      employee_code: who?.employee_code || null,
-      good_qty: toNumber(s.good_qty),
-      scrap_qty: toNumber(s.scrap_qty),
-      signed_at: s.signed_at,
-    });
-  }
-
-  return jobs.map(({ card, nodeId }) => {
-    const goal = toNumber(card.target_quantity) + toNumber(card.overdue_quantity);
-    const good = toNumber(card.total_good_produced);
-    const node = nodeById[nodeId];
-    const operator = card.operator_employee_id ? operators[card.operator_employee_id] || null : null;
-    return {
-      entries: entriesByCard[card.id] || [],
-      scrap: toNumber(card.total_scrap_produced),
-      production_card_id: card.id,
-      status: card.status,
-      operator,
-      operator_started_at: operator ? card.operator_started_at : null,
-      card_number: card.card_number || null,
-      master_record_id: card.master_record_id,
-      component_label: labelById[card.master_record_id] || 'Component',
-      operation_node_id: nodeId,
-      operation_label: node?.label || 'First operation',
-      is_inspection: isInspectionType(node?.activity_type),
-      is_campaign: !!card.campaign_id,
-      ahead_of_plan: !!card.ahead_of_plan,
-      work_date: card.work_date,
-      goal,
-      good,
-      remaining: Math.max(0, goal - good),
-    };
-  });
+  return jobs
+    .map(({ card, nodeId }) => {
+      const goal = toNumber(card.target_quantity) + toNumber(card.overdue_quantity);
+      const good = toNumber(card.total_good_produced);
+      const node = nodeById[nodeId];
+      const componentNumber = labelById[card.master_record_id] || null;
+      return {
+        production_card_id: card.id,
+        status: card.status,
+        card_number: card.card_number || null,
+        master_record_id: card.master_record_id,
+        component_number: componentNumber,
+        component_name: names[card.master_record_id] || null,
+        component_label: names[card.master_record_id] || componentNumber || 'Component',
+        operation_node_id: nodeId,
+        operation_label: node?.label || 'First operation',
+        is_inspection: isInspectionType(node?.activity_type),
+        is_campaign: !!card.campaign_id,
+        work_date: card.work_date,
+        goal,
+        good,
+        remaining: Math.max(0, goal - good),
+      };
+    })
+    .filter((job) => job.remaining > QTY_EPSILON);
 }
 
-/** First-operation cards make lots only through My Today (start with code) and the kiosk. */
+/** First-operation cards make lots only at the kiosk, by the worker who did the job. */
 async function assertNotKioskJob(cardId) {
   const { data: card, error } = await supabase
     .from('production_cards')
@@ -520,39 +511,10 @@ async function assertNotKioskJob(cardId) {
     (firstNode && card.current_activity_flow_node_id === firstNode.id);
   if (onFirstOp) {
     throw httpError(
-      "Start this job in My Today with the worker's employee code, then end it at the lot card kiosk.",
+      'Workers enter this daily commitment at the lot card kiosk with their punching code; that prints the lot card.',
       409
     );
   }
-}
-
-/**
- * My Today: a job card only starts once the worker doing it is named by employee code.
- * Restarting a running job hands it to a different worker.
- */
-async function startJobCard(workCenterId, cardId, rawCode, actorId) {
-  const code = String(rawCode || '').trim();
-  if (!code) throw httpError('Enter the employee code of the worker doing this job');
-
-  const jobs = await listFirstOpJobs(workCenterId);
-  const job = jobs.find((j) => j.production_card_id === cardId);
-  if (!job) throw httpError('This job card cannot be started at this work center right now.', 409);
-
-  const employee = await findEmployeeByCode(code);
-  if (!employee) throw httpError(`Employee code ${code} not found`, 404);
-
-  if (job.status === 'READY' || job.status === 'OVERDUE') {
-    const { startCard } = require('./productionCardEngine');
-    await startCard(cardId, actorId, { isManager: true, lean: true });
-  }
-
-  const { error } = await supabase
-    .from('production_cards')
-    .update({ operator_employee_id: employee.id, operator_started_at: new Date().toISOString() })
-    .eq('id', cardId);
-  if (error) throw error;
-
-  return (await listFirstOpJobs(workCenterId)).find((j) => j.production_card_id === cardId) || null;
 }
 
 const BLOCKED_LOT_STATUSES = new Set(Object.keys(LOT_BLOCKERS));
@@ -566,9 +528,7 @@ async function listIncomingJobs(workCenterId) {
       !isInspectionType(op.current_node_type) &&
       !BLOCKED_LOT_STATUSES.has(op.lot_status)
   );
-  const operators = await employeeNames(ops.map((op) => op.operator_employee_id));
   return ops.map((op) => {
-    const operator = op.operator_employee_id ? operators[op.operator_employee_id] || null : null;
     const target = toNumber(op.target_quantity);
     const done = toNumber(op.good_qty) + toNumber(op.scrap_qty);
     return {
@@ -582,34 +542,8 @@ async function listIncomingJobs(workCenterId) {
       target,
       good: toNumber(op.good_qty),
       remaining: Math.max(0, target - done),
-      operator,
-      operator_started_at: operator ? op.operator_started_at : null,
     };
   });
-}
-
-async function startOpJob(workCenterId, opCardId, rawCode, actorId) {
-  const code = String(rawCode || '').trim();
-  if (!code) throw httpError('Enter the employee code of the worker doing this job');
-
-  const job = (await listIncomingJobs(workCenterId)).find((j) => j.op_card_id === opCardId);
-  if (!job) throw httpError('This lot operation cannot be started at this work center right now.', 409);
-
-  const employee = await findEmployeeByCode(code);
-  if (!employee) throw httpError(`Employee code ${code} not found`, 404);
-
-  if (job.status === 'READY') {
-    const { startOpCard } = require('./productionOpCardEngine');
-    await startOpCard(opCardId, actorId, { isManager: true });
-  }
-
-  const { error } = await supabase
-    .from('production_op_cards')
-    .update({ operator_employee_id: employee.id, operator_started_at: new Date().toISOString() })
-    .eq('id', opCardId);
-  if (error) throw error;
-
-  return (await listIncomingJobs(workCenterId)).find((j) => j.op_card_id === opCardId) || null;
 }
 
 /** Lot operations and inspections are recorded only at the kiosk. */
@@ -622,7 +556,7 @@ async function assertNotKioskOpCard(opCardId) {
   if (error) throw error;
   if (op?.production_lot_id) {
     throw httpError(
-      "Lot operations are started in My Today with the worker's employee code and ended at the lot card kiosk. Inspections are logged at the kiosk.",
+      'Lot operations and inspections are entered by the worker at the lot card kiosk with their punching code.',
       409
     );
   }
@@ -649,13 +583,11 @@ function entryHash(fields) {
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 
-/** Chains per lot; entries made before the lot exists chain per job card. */
 async function signEntry(fields) {
-  let prevQuery = supabase.from('lot_card_signatures').select('entry_hash');
-  prevQuery = fields.production_lot_id
-    ? prevQuery.eq('production_lot_id', fields.production_lot_id)
-    : prevQuery.eq('production_card_id', fields.production_card_id).is('production_lot_id', null);
-  const { data: prev, error: pErr } = await prevQuery
+  const { data: prev, error: pErr } = await supabase
+    .from('lot_card_signatures')
+    .select('entry_hash')
+    .eq('production_lot_id', fields.production_lot_id)
     .order('signed_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -722,31 +654,28 @@ async function ensureLotInProcess(lotId, nodeId) {
 async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, scrap) {
   const jobs = await listFirstOpJobs(workCenterId);
   const job = jobs.find((j) => j.production_card_id === body.production_card_id);
-  if (!job) throw httpError('This job cannot start a new lot at this work center right now.', 409);
-  if (!job.operator) {
-    throw httpError('This job card has not been started. The manager starts it in My Today with your employee code.', 409);
+  if (!job) throw httpError('This daily commitment is already met or not due here today.', 409);
+  if (good < 1) throw httpError('A new lot needs at least 1 good piece.');
+  if (good - job.remaining > QTY_EPSILON) {
+    throw httpError(`Only ${job.remaining} piece${job.remaining === 1 ? '' : 's'} are due today on this commitment.`, 409);
   }
-  if (job.operator.id !== worker.employeeId) {
-    throw httpError(
-      `This job was started by ${job.operator.full_name} (${job.operator.employee_code}). Only they can end it here.`,
-      403
-    );
-  }
-  // Daily job card rule: quantities stay on the card and the lot card is only made once the day's goal is met.
+
+  // Each worker entry becomes its own lot card; the daily card stays open until the goal is met.
   const { reportProgress } = require('./productionCardEngine');
   const card = await reportProgress(
     job.production_card_id,
     { good_qty: good, scrap_qty: scrap },
     worker.employeeId,
-    { isManager: true }
+    { isManager: true, mintEachEntry: true }
   );
   const lot = card?.lot || card?.advance?.lot || null;
+  if (!lot) throw httpError('No lot card was created — this job card is not on its first operation.', 409);
 
   const signature = await signEntry({
-    production_lot_id: lot?.id || null,
-    lot_number: lot?.lot_number || null,
+    production_lot_id: lot.id,
+    lot_number: lot.lot_number,
     entry_kind: 'first_op',
-    activity_flow_node_id: lot?.activity_flow_node_id || job.operation_node_id,
+    activity_flow_node_id: lot.activity_flow_node_id || job.operation_node_id,
     operation_label: job.operation_label,
     work_center_id: workCenterId,
     employee_id: worker.employeeId,
@@ -758,32 +687,7 @@ async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, s
     scrap_qty: scrap,
   });
 
-  // Ending at the kiosk ends the job session; the next session needs a fresh start in My Today.
-  const { error: endErr } = await supabase
-    .from('production_cards')
-    .update({ operator_employee_id: null, operator_started_at: null })
-    .eq('id', job.production_card_id)
-    .eq('operator_employee_id', worker.employeeId);
-  if (endErr) throw endErr;
-
   const goodSoFar = toNumber(card?.total_good_produced ?? job.good + good);
-  if (!lot) {
-    return {
-      new_lot: false,
-      job_progress: true,
-      completed_operation: false,
-      signature,
-      lot: null,
-      component_label: job.component_label,
-      operation_label: job.operation_label,
-      production_card_id: job.production_card_id,
-      goal: job.goal,
-      good_so_far: goodSoFar,
-      remaining_after: Math.max(0, job.goal - goodSoFar),
-      print: null,
-    };
-  }
-
   const print = await lotCardLine(lot, lot.activity_flow_node_id);
 
   return {
@@ -795,12 +699,14 @@ async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, s
       lot_number: lot.lot_number,
       quantity: toNumber(lot.quantity),
       component_label: job.component_label,
+      component_number: job.component_number,
       next_operation_label: lot.current_node_label || null,
     },
     operation_label: job.operation_label,
     production_card_id: job.production_card_id,
     goal: job.goal,
     good_so_far: goodSoFar,
+    due_left: Math.max(0, job.goal - goodSoFar),
     print: {
       card_operations: print.card_operations || [],
       card_line: print.card_line || null,
@@ -811,20 +717,6 @@ async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, s
 async function recordLotEntry(workCenterId, managerId, worker, body, good, scrap) {
   const info = await loadKioskLot(workCenterId, body.lot_number);
   if (!info.can_enter) throw httpError(info.blocker, 409);
-  if (info.requires_start) {
-    if (!info.operator) {
-      throw httpError(
-        `${info.operation.label} on lot ${info.lot.lot_number} has not been started. The manager starts it in My Today with your employee code.`,
-        409
-      );
-    }
-    if (info.operator.id !== worker.employeeId) {
-      throw httpError(
-        `This job was started by ${info.operator.full_name} (${info.operator.employee_code}). Only they can end it here.`,
-        403
-      );
-    }
-  }
 
   const entered = good + scrap;
   if (entered - info.remaining > QTY_EPSILON) {
@@ -897,15 +789,6 @@ async function recordLotEntry(workCenterId, managerId, worker, body, good, scrap
     good_qty: good,
     scrap_qty: scrap,
   });
-
-  if (info.requires_start) {
-    const { error: endErr } = await supabase
-      .from('production_op_cards')
-      .update({ operator_employee_id: null, operator_started_at: null })
-      .eq('id', info.op_card.id)
-      .eq('operator_employee_id', worker.employeeId);
-    if (endErr) throw endErr;
-  }
 
   let nextLabel = null;
   if (completed && advance?.lot?.current_activity_flow_node_id) {
@@ -1073,10 +956,8 @@ module.exports = {
   verifyWorkerToken,
   loadKioskLot,
   listFirstOpJobs,
-  startJobCard,
   assertNotKioskJob,
   listIncomingJobs,
-  startOpJob,
   assertNotKioskOpCard,
   recordEntry,
   voidEntry,

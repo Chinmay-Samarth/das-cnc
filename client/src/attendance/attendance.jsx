@@ -10,6 +10,7 @@ import StatTile from '../components/shared/StatTile';
 import { Download, ChevronLeft, ChevronRight, RefreshCw, UserX, List } from 'lucide-react';
 import { PageHeader, Skeleton, SkeletonList } from '../components/mes';
 import { getVisiblePages } from '../utils/listHelpers';
+import DateInput from '../components/mes/DateInput';
 
 function AttendancePageSkeleton() {
   return (
@@ -337,8 +338,8 @@ export default function AttendancePage() {
           <div className="btn-corner">
             <div className="date-controls">
               <button type="button" className="date-pickers" onClick={prevDay} aria-label="Previous day"><ChevronLeft size={16} /></button>
-              <input
-                type="date"
+              <DateInput
+               
                 value={selectedDate || ''}
                 onChange={(e) => handleDateChange(e.target.value)}
                 aria-label="Select date"

@@ -7,6 +7,7 @@ import { appAlert } from '../components/dialog';
 import MasterItemSelect from '../girn/MasterItemSelect';
 import { printPurchaseOrderPdf, downloadPurchaseOrderPdf, formatInr } from './downloadPurchaseOrderPdf';
 import { formatDisplayDate } from '../utils/dateFormat';
+import DateInput from '../components/mes/DateInput';
 
 const STEPS = [
   { id: 1, title: 'Demand review', hint: 'Select items and quantities' },
@@ -563,8 +564,8 @@ export default function CreatePurchaseOrderWizard() {
               </div>
               <div>
                 Expected delivery
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={expectedDelivery}
                   onChange={(e) => setExpectedDelivery(e.target.value)}
                   disabled={busy}

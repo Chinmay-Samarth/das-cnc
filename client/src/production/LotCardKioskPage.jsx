@@ -55,10 +55,6 @@ function cleanLotNumber(value) {
   return head + tail;
 }
 
-function hoursAgo(h) {
-  return new Date(Date.now() - h * 3600 * 1000).toISOString();
-}
-
 const SAMPLE_LOT_NUMBER = 'SA123';
 const SAMPLE_NEW_LOT_NUMBER = 'SA200';
 const SAMPLE_COMPONENT = 'Sample Flange 40 mm';
@@ -72,17 +68,14 @@ const SAMPLE_EMPLOYEE = {
 const SAMPLE_JOB = {
   production_card_id: 'sample-job',
   card_number: 'JOB-SAMPLE-01',
+  component_number: 'B004',
+  component_name: SAMPLE_COMPONENT,
   component_label: SAMPLE_COMPONENT,
   operation_label: SAMPLE_OPERATIONS[0],
   good: 120,
   goal: 300,
   remaining: 180,
   is_inspection: false,
-  operator: SAMPLE_EMPLOYEE,
-  entries: [
-    { id: 'sample-e2', employee_name: 'Ravi K', good_qty: 70, scrap_qty: 2, signed_at: hoursAgo(1) },
-    { id: 'sample-e1', employee_name: 'Sample Worker', good_qty: 50, scrap_qty: 0, signed_at: hoursAgo(3) },
-  ],
 };
 const SAMPLE_LOT_INFO = {
   can_enter: true,
@@ -109,35 +102,25 @@ function sampleEntryResult({ job, lotInfo, good, scrap }) {
   const signature = { id: 'sample-signature', good_qty: good, scrap_qty: scrap };
   if (job) {
     const goodSoFar = job.good + good;
-    if (goodSoFar < job.goal) {
-      return {
-        new_lot: false,
-        job_progress: true,
-        lot: null,
-        component_label: job.component_label,
-        employee: SAMPLE_EMPLOYEE,
-        operation_label: job.operation_label,
-        signature,
-        completed_operation: false,
-        goal: job.goal,
-        good_so_far: goodSoFar,
-        remaining_after: job.goal - goodSoFar,
-        print: null,
-      };
-    }
     return {
       new_lot: true,
-      lot: { lot_number: SAMPLE_NEW_LOT_NUMBER, component_label: job.component_label, next_operation_label: SAMPLE_OPERATIONS[1] },
+      lot: {
+        lot_number: SAMPLE_NEW_LOT_NUMBER,
+        quantity: good,
+        component_label: job.component_label,
+        component_number: job.component_number,
+        next_operation_label: SAMPLE_OPERATIONS[1],
+      },
       employee: SAMPLE_EMPLOYEE,
       operation_label: job.operation_label,
       signature,
       completed_operation: true,
       goal: job.goal,
       good_so_far: goodSoFar,
-      remaining_after: 0,
+      due_left: Math.max(0, job.goal - goodSoFar),
       print: {
         card_operations: SAMPLE_OPERATIONS,
-        card_line: { row_index: 0, date: today, operator: SAMPLE_EMPLOYEE.full_name, quantity: goodSoFar },
+        card_line: { row_index: 0, date: today, operator: SAMPLE_EMPLOYEE.full_name, quantity: good },
       },
     };
   }
@@ -222,8 +205,6 @@ export default function LotCardKioskPage() {
   const { wcId } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const endingCardId = searchParams.get('card');
-  const endingLot = cleanLotNumber(searchParams.get('lot') || '');
   const sampleFromMyToday = searchParams.get('sample') === '1';
   const { subscribe, connected, joinWorkCenterRoom, leaveWorkCenterRoom } = useSocket();
   const now = useClock();
@@ -306,8 +287,6 @@ export default function LotCardKioskPage() {
     };
   }, [connected, wcId, subscribe, joinWorkCenterRoom, leaveWorkCenterRoom, loadBoard, loadJobs]);
 
-  const endingJob = endingCardId ? jobs.find((j) => j.production_card_id === endingCardId) || null : null;
-
   const resetFlow = useCallback(() => {
     setStep('code');
     setCode('');
@@ -389,12 +368,11 @@ export default function LotCardKioskPage() {
     if (!code.trim() || busy) return;
     if (sampleFromMyToday) {
       if (code.trim() !== SAMPLE_EMPLOYEE.employee_code) {
-        setError(`Sample: enter code ${SAMPLE_EMPLOYEE.employee_code} (Sample Worker started this job in My Today).`);
+        setError(`Sample: enter punching code ${SAMPLE_EMPLOYEE.employee_code} (Sample Worker).`);
         setCode('');
         return;
       }
       startSample();
-      chooseJob(SAMPLE_JOB);
       return;
     }
     setBusy(true);
@@ -403,13 +381,7 @@ export default function LotCardKioskPage() {
       const { data } = await api.post(`${base}/identify`, { employee_code: code.trim() });
       setWorker({ ...data, expiresAt: Date.now() + (data.expires_in - 5) * 1000 });
       setStep('lot');
-      const list = await loadJobs();
-      const ending = endingCardId ? list.find((j) => j.production_card_id === endingCardId) : null;
-      if (ending) pickJob(ending, data.employee?.id);
-      else if (endingLot) {
-        setLotInput(endingLot);
-        await lookupLot(endingLot, data.employee?.id);
-      }
+      loadJobs();
     } catch (err) {
       setError(errorText(err, 'Could not check this code'));
       setCode('');
@@ -424,13 +396,13 @@ export default function LotCardKioskPage() {
     if (!raw || busy) return;
     setBusy(true);
     try {
-      await lookupLot(raw, worker?.employee?.id);
+      await lookupLot(raw);
     } finally {
       setBusy(false);
     }
   }
 
-  async function lookupLot(raw, employeeId) {
+  async function lookupLot(raw) {
     setError('');
     if (sample) {
       if (cleanLotNumber(raw) !== SAMPLE_LOT_NUMBER) {
@@ -451,18 +423,6 @@ export default function LotCardKioskPage() {
         setError(data.blocker || 'This lot cannot be entered here.');
         return;
       }
-      if (data.requires_start && !data.operator) {
-        setError(
-          `${data.operation?.label || 'This operation'} on lot ${data.lot.lot_number} has not been started. The manager starts it in My Today with your code.`
-        );
-        return;
-      }
-      if (data.requires_start && data.operator.id !== employeeId) {
-        setError(
-          `This job was started by ${data.operator.full_name} (${data.operator.employee_code}). Only they can end it.`
-        );
-        return;
-      }
       setLotInfo(data);
       setJob(null);
       setGood(data.must_enter_whole_lot ? String(data.remaining) : '');
@@ -472,23 +432,6 @@ export default function LotCardKioskPage() {
     } catch (err) {
       setError(errorText(err, 'Could not find this lot card'));
     }
-  }
-
-  function jobBlocker(selected, employeeId) {
-    if (!selected.operator) return 'This job has not been started. The manager starts it in My Today with your code.';
-    if (selected.operator.id !== employeeId) {
-      return `This job was started by ${selected.operator.full_name} (${selected.operator.employee_code}). Only they can end it.`;
-    }
-    return '';
-  }
-
-  function pickJob(selected, employeeId = worker?.employee?.id) {
-    const blocker = jobBlocker(selected, employeeId);
-    if (blocker) {
-      setError(blocker);
-      return;
-    }
-    chooseJob(selected);
   }
 
   function chooseJob(selected) {
@@ -504,11 +447,10 @@ export default function LotCardKioskPage() {
   const goodNum = Number(good || 0);
   const scrapNum = Number(scrap || 0);
   const entered = goodNum + scrapNum;
-  const maxQty = lotInfo ? lotInfo.remaining : null;
-  const overMax = maxQty != null && entered > maxQty;
+  const maxQty = lotInfo ? lotInfo.remaining : job ? job.remaining : null;
+  const overMax = maxQty != null && (lotInfo ? entered : goodNum) > maxQty;
   const wholeLotShort = lotInfo?.must_enter_whole_lot && entered > 0 && entered !== maxQty;
-  const canSign = !busy && entered > 0 && !overMax && !wholeLotShort;
-  const jobMeetsGoal = !!job && goodNum >= job.remaining;
+  const canSign = !busy && entered > 0 && !overMax && !wholeLotShort && (job ? goodNum >= 1 : true);
   const isInspection = job ? job.is_inspection : lotInfo?.operation?.is_inspection;
 
   async function handleSign(e) {
@@ -520,6 +462,7 @@ export default function LotCardKioskPage() {
       if (sampleFromMyToday) setSearchParams({}, { replace: true });
       setResult(data);
       setStep('signed');
+      if (data.new_lot) setPrintOpen(true);
       return;
     }
     setBusy(true);
@@ -531,12 +474,10 @@ export default function LotCardKioskPage() {
         ...(job ? { production_card_id: job.production_card_id } : { lot_number: lotInfo.lot.lot_number }),
       };
       const { data } = await api.post(`${base}/entries`, payload);
-      if ((job && endingCardId) || (lotInfo && endingLot === lotInfo.lot.lot_number)) {
-        setSearchParams({}, { replace: true });
-      }
       loadJobs();
       setResult(data);
       setStep('signed');
+      if (data.new_lot && data.print?.card_line && !data.print.card_line.overflow) setPrintOpen(true);
       loadBoard();
     } catch (err) {
       setError(errorText(err, 'Could not sign the lot card'));
@@ -614,9 +555,7 @@ export default function LotCardKioskPage() {
       ? `Enter the whole lot: good + rejected must equal ${maxQty}`
       : `Up to ${maxQty} piece${maxQty === 1 ? '' : 's'} (good + rejected)`
     : job
-      ? jobMeetsGoal
-        ? "This meets today's goal — the lot card is made when you sign"
-        : `${job.remaining} more good piece${job.remaining === 1 ? '' : 's'} to today's goal — then the lot card is made`
+      ? `Enter how many you made — up to ${job.remaining} due today. The lot card prints when you sign.`
       : '';
 
   if (fatal) {
@@ -702,17 +641,7 @@ export default function LotCardKioskPage() {
             <form className="kiosk-screen kiosk-screen-center" onSubmit={handleIdentify}>
               {sampleFromMyToday ? (
                 <p className="kiosk-ending">
-                  Ending job <strong>{SAMPLE_JOB.card_number}</strong> · {SAMPLE_JOB.operation_label} — Sample Worker,
-                  enter code {SAMPLE_EMPLOYEE.employee_code}
-                </p>
-              ) : endingJob ? (
-                <p className="kiosk-ending">
-                  Ending job <strong>{endingJob.component_label}</strong> · {endingJob.operation_label}
-                  {endingJob.operator ? ` — ${endingJob.operator.full_name}, enter your code` : ''}
-                </p>
-              ) : endingLot ? (
-                <p className="kiosk-ending">
-                  Ending job on lot <strong>{endingLot}</strong> — enter your code
+                  Sample: enter punching code <strong>{SAMPLE_EMPLOYEE.employee_code}</strong> (Sample Worker)
                 </p>
               ) : null}
               <h2 className="kiosk-title">Enter your punching code</h2>
@@ -779,17 +708,17 @@ export default function LotCardKioskPage() {
 
               <div className="kiosk-new-lots">
                 <p className="kiosk-panel-eyebrow">
-                  <Sparkles size={14} /> Today&apos;s job cards
+                  <Sparkles size={14} /> Start a new lot
                 </p>
                 {shownJobs.length ? (
                   <div className="kiosk-job-grid">
                     {shownJobs.map((j) => (
-                      <KioskJobTile key={j.production_card_id} job={j} onPick={pickJob} />
+                      <KioskJobTile key={j.production_card_id} job={j} onPick={chooseJob} />
                     ))}
                   </div>
                 ) : (
                   <p className="kiosk-hint">
-                    No unfinished daily job card is due at this work center. Enter an existing lot card number.
+                    No daily commitment is due at this work center today. Enter an existing lot card number.
                   </p>
                 )}
               </div>
@@ -837,7 +766,11 @@ export default function LotCardKioskPage() {
                   </label>
                 </div>
                 <p className={`kiosk-qty-helper${overMax || wholeLotShort ? ' is-invalid' : ''}`}>
-                  {overMax ? `Too many — only ${maxQty} left on this operation` : qtyHelper}
+                  {overMax
+                    ? job
+                      ? `Too many — only ${maxQty} due today`
+                      : `Too many — only ${maxQty} left on this operation`
+                    : qtyHelper}
                 </p>
                 <KioskNumPad
                   value={activeQty === 'good' ? good : scrap}
@@ -846,7 +779,7 @@ export default function LotCardKioskPage() {
                   disabled={busy}
                 />
                 <button type="submit" className="mes-btn mes-btn-primary kiosk-cta" disabled={!canSign}>
-                  {busy ? 'Signing…' : job && !jobMeetsGoal ? 'Sign job card' : 'Sign lot card'}
+                  {busy ? 'Signing…' : job ? 'Sign & print lot card' : 'Sign lot card'}
                 </button>
               </div>
             </form>
@@ -857,30 +790,12 @@ export default function LotCardKioskPage() {
               <span className="kiosk-signed-icon">
                 <CheckCircle2 size={72} strokeWidth={1.75} />
               </span>
-              <h2 className="kiosk-title">
-                {result.job_progress
-                  ? 'Recorded on the job card'
-                  : result.new_lot
-                    ? "Today's goal met — lot card created"
-                    : 'Lot card signed'}
-              </h2>
-              {result.job_progress ? (
-                <>
-                  <span className="kiosk-lot-pill is-large">
-                    {result.good_so_far} / {result.goal}
-                  </span>
-                  <p className="kiosk-sub">
-                    {result.component_label ? `${result.component_label}: ` : ''}the lot card is made when today&apos;s
-                    goal is met.
-                  </p>
-                </>
-              ) : (
-                <span className="kiosk-lot-pill is-large">{result.lot?.lot_number}</span>
-              )}
+              <h2 className="kiosk-title">{result.new_lot ? 'New lot card created' : 'Lot card signed'}</h2>
+              <span className="kiosk-lot-pill is-large">{result.lot?.lot_number}</span>
               {result.new_lot ? (
                 <p className="kiosk-sub">
-                  {result.good_so_far ? `${result.good_so_far} pieces on this lot. ` : ''}Write this number on the lot
-                  card, or print it now.
+                  {[result.lot?.component_label, result.lot?.component_number].filter(Boolean).join(' · ')}
+                  {result.goal ? ` — ${result.due_left} still due today` : ''}
                 </p>
               ) : null}
               <dl className="kiosk-signed-facts">
@@ -900,7 +815,7 @@ export default function LotCardKioskPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt>{result.completed_operation ? 'Next' : result.job_progress ? "Left for today's goal" : 'Left here'}</dt>
+                  <dt>{result.completed_operation ? 'Next' : 'Left here'}</dt>
                   <dd>
                     {result.completed_operation
                       ? result.lot?.next_operation_label || '—'
@@ -915,7 +830,7 @@ export default function LotCardKioskPage() {
                     {result.new_lot ? 'Print lot card' : 'Print this line'}
                   </button>
                 ) : null}
-                {!result.new_lot && !result.completed_operation && !result.job_progress ? (
+                {!result.new_lot && !result.completed_operation ? (
                   <button
                     type="button"
                     className="mes-btn mes-btn-secondary kiosk-cta"

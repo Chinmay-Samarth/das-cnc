@@ -7,6 +7,7 @@ import CustomerSelect from './CustomerSelect';
 import { WEEKDAYS, weekdayName } from './scheduleLabels';
 import { formatDisplayDate, parseDateListToISO } from '../utils/dateFormat';
 import { EmptyState, PageHeader, AlertBanner } from '../components/mes';
+import DateInput from '../components/mes/DateInput';
 
 const STEPS = [
   { id: 1, title: 'Customer', hint: 'Who is this contract for?' },
@@ -464,8 +465,8 @@ export default function AddBlanketPoPage() {
                     )}
                     <label>
                       First delivery / anchor (optional)
-                      <input
-                        type="date"
+                      <DateInput
+                       
                         value={anchorDate}
                         onChange={(e) => setAnchorDate(e.target.value)}
                         disabled={submitting}
@@ -513,7 +514,7 @@ export default function AddBlanketPoPage() {
                     rows={5}
                     value={customDatesText}
                     onChange={(e) => setCustomDatesText(e.target.value)}
-                    placeholder={'20-07-2026\n03-08-2026\n17-08-2026'}
+                    placeholder={'20/07/2026\n03/08/2026\n17/08/2026'}
                     disabled={submitting}
                     style={{ width: '100%', fontFamily: 'inherit' }}
                   />
@@ -541,8 +542,8 @@ export default function AddBlanketPoPage() {
             <div className="bpo-grid-2" style={{ marginTop: 20 }}>
               <label>
                 Horizon start
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={horizonStart}
                   onChange={(e) => {
                     setHorizonStart(e.target.value);
@@ -554,8 +555,8 @@ export default function AddBlanketPoPage() {
               </label>
               <label>
                 Horizon end
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={horizonEnd}
                   onChange={(e) => setHorizonEnd(e.target.value)}
                   disabled={submitting || !activateNow}

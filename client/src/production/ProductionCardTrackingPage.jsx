@@ -16,6 +16,7 @@ import {
 } from '../components/mes';
 import { formatDisplayDateTime } from '../utils/dateFormat';
 import ProductionCardFlowChart from './ProductionCardFlowChart';
+import DateInput from '../components/mes/DateInput';
 
 export default function ProductionCardTrackingPage() {
   const { id } = useParams();
@@ -283,8 +284,8 @@ export default function ProductionCardTrackingPage() {
             </label>
             <label>
               Work date
-              <input
-                type="date"
+              <DateInput
+               
                 value={splitForm.work_date}
                 onChange={(e) => setSplitForm((f) => ({ ...f, work_date: e.target.value }))}
                 required

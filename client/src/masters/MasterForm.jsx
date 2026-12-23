@@ -17,6 +17,7 @@ import api from '../api/client'   // your existing axios instance
 import { mediaUrl } from '../utils/mediaUrl'
 import { PageHeader, AlertBanner, SkeletonForm, SlidingPillBar, FilePicker } from '../components/mes'
 import FormSearchSelect from '../components/shared/FormSearchSelect'
+import DateInput from '../components/mes/DateInput';
 
 function RecordImageField({ file, existingUrl, onPick, onRemove, disabled }) {
   const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
@@ -350,9 +351,9 @@ function FieldInput({ field, value, onChange, disabled, existingFile, inputId })
       )
     case 'date':
       return (
-        <input
+        <DateInput
           id={inputId}
-          type="date"
+         
           value={value || ''}
           disabled={disabled}
           onChange={e => onChange(e.target.value)}

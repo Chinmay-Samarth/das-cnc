@@ -4,9 +4,7 @@ const {
   identifyWorker,
   loadKioskLot,
   listFirstOpJobs,
-  startJobCard,
   listIncomingJobs,
-  startOpJob,
   recordEntry,
   voidEntry,
   getKioskBoard,
@@ -66,7 +64,7 @@ async function requireKioskManager(req, res, next) {
   }
 }
 
-/** Viewing My Today job cards: the WC manager (or acting manager), or an admin. Starting is manager-only. */
+/** Viewing My Today daily commitments: the WC manager (or acting manager), or an admin. */
 async function requireWcManagerOrAdmin(req, res, next) {
   try {
     const { wcId } = req.params;
@@ -144,7 +142,7 @@ router.get(
   })
 );
 
-// GET /api/kiosk/:wcId/jobs  (My Today: first-op job cards + incoming lot operations, and who is on them)
+// GET /api/kiosk/:wcId/jobs  (My Today: daily commitments + incoming lot operations, view only)
 router.get(
   '/:wcId/jobs',
   requireWcManagerOrAdmin,
@@ -154,53 +152,6 @@ router.get(
       listIncomingJobs(req.params.wcId),
     ]);
     res.json({ jobs, incoming });
-  })
-);
-
-// POST /api/kiosk/:wcId/op-jobs/:opCardId/start  { employee_code }
-router.post(
-  '/:wcId/op-jobs/:opCardId/start',
-  requireKioskManager,
-  wrap(async (req, res) => {
-    if (!UUID_RE.test(req.params.opCardId)) {
-      return res.status(400).json({ error: 'Invalid operation card id' });
-    }
-    const job = await startOpJob(
-      req.params.wcId,
-      req.params.opCardId,
-      req.body?.employee_code,
-      req.user.sub
-    );
-    emitProductionUpdated({
-      action: 'op_job_started',
-      workCenterId: req.params.wcId,
-      employeeId: job?.operator?.id || null,
-    });
-    res.json({ job });
-  })
-);
-
-// POST /api/kiosk/:wcId/jobs/:cardId/start  { employee_code }
-router.post(
-  '/:wcId/jobs/:cardId/start',
-  requireKioskManager,
-  wrap(async (req, res) => {
-    if (!UUID_RE.test(req.params.cardId)) {
-      return res.status(400).json({ error: 'Invalid job card id' });
-    }
-    const job = await startJobCard(
-      req.params.wcId,
-      req.params.cardId,
-      req.body?.employee_code,
-      req.user.sub
-    );
-    emitProductionUpdated({
-      action: 'job_started',
-      workCenterId: req.params.wcId,
-      employeeId: job?.operator?.id || null,
-      cardId: req.params.cardId,
-    });
-    res.json({ job });
   })
 );
 

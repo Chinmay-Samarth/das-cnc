@@ -21,6 +21,7 @@ import {
   SkeletonList,
   SlidingPillBar,
 } from '../components/mes';
+import DateInput from '../components/mes/DateInput';
 
 const STATUS_OPTIONS = [
   { value: 'planned', label: 'Planned' },
@@ -383,11 +384,11 @@ export default function DeliverySchedulesPage() {
           <>
             <label>
               From
-              <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="date-bar" />
+              <DateInput value={from} onChange={(e) => setFrom(e.target.value)} className="date-bar" />
             </label>
             <label>
               To
-              <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="date-bar" />
+              <DateInput value={to} onChange={(e) => setTo(e.target.value)} className="date-bar" />
             </label>
           </>
         ) : null}

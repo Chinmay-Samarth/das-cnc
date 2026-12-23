@@ -9,6 +9,7 @@ const {
 } = require('./blanketPosEngine');
 const {
   estimateCampaignCapacity,
+  suggestDailyGoal,
   clampHoursPerDay,
   nextHorizonWindow,
   scheduleCommitmentDates,
@@ -368,16 +369,16 @@ async function previewHorizonWave(payload) {
 
   const campaignsRaw = [];
   const capacityBlockers = [];
+  const horizonWorkingDays = listWorkingDays(horizonStart, horizonEnd).length;
+  const chosenGoals = payload.daily_goals && typeof payload.daily_goals === 'object' ? payload.daily_goals : {};
 
   for (const row of demandRows) {
     const template = await findMatchingTemplate(workCenterId, row.master_record_id, row.activity_flow_node_id);
-    const capacity = estimateCampaignCapacity({
-      targetQuantity: row.demand_qty,
-      runTimePerUnitMinutes: row.run_time_per_unit_minutes,
-      setupTimeMinutes: row.setup_time_minutes,
-      hoursPerDay,
-      templatePcsPerDay: template?.pcs_per_day,
-    });
+    const suggested = suggestDailyGoal(row.demand_qty, horizonWorkingDays);
+    const chosen = Math.floor(toNumber(chosenGoals[row.master_record_id]));
+    const saved = Math.floor(toNumber(template?.pcs_per_day));
+    const dailyGoal = chosen > 0 ? chosen : saved > 0 ? saved : suggested;
+    const capacity = estimateCampaignCapacity({ targetQuantity: row.demand_qty, dailyGoal });
     if (capacity.error) {
       capacityBlockers.push({
         master_record_id: row.master_record_id,
@@ -389,6 +390,9 @@ async function previewHorizonWave(payload) {
       ...row,
       target_quantity: row.demand_qty,
       template: template ? { id: template.id, name: template.name, pcs_per_day: template.pcs_per_day } : null,
+      daily_goal: dailyGoal,
+      daily_goal_source: chosen > 0 ? 'set' : saved > 0 ? 'saved' : 'suggested',
+      suggested_daily_goal: suggested,
       capacity,
       production_days: capacity.productionDays || 0,
       earliest_due: row.earliest_due,
@@ -405,7 +409,7 @@ async function previewHorizonWave(payload) {
     horizon_end: horizonEnd,
     hours_per_day: hoursPerDay,
     start_date: startDate,
-    horizon_working_days: listWorkingDays(horizonStart, horizonEnd).length,
+    horizon_working_days: horizonWorkingDays,
     safety_buffer_days: SAFETY_BUFFER_DAYS,
     campaigns,
     blockers: capacityBlockers,
@@ -499,12 +503,12 @@ async function generateCampaignDailyCards(campaign, hoursPerDay, startDate) {
     campaign.master_record_id,
     campaign.activity_flow_node_id
   );
+  const fallbackGoal = toNumber(campaign.production_days) > 0
+    ? Math.ceil(toNumber(campaign.target_quantity) / toNumber(campaign.production_days))
+    : null;
   const capacity = estimateCampaignCapacity({
     targetQuantity: campaign.target_quantity,
-    runTimePerUnitMinutes: campaign.run_time_per_unit_minutes,
-    setupTimeMinutes: campaign.setup_time_minutes,
-    hoursPerDay,
-    templatePcsPerDay: template?.pcs_per_day,
+    dailyGoal: toNumber(template?.pcs_per_day) || fallbackGoal,
   });
   if (capacity.error) throw httpError(capacity.error);
 
@@ -566,6 +570,28 @@ async function generateCampaignDailyCards(campaign, hoursPerDay, startDate) {
 /** @deprecated Use generateCampaignDailyCards — commitments are frozen. */
 async function generateCampaignCommitments(campaign, hoursPerDay, startDate) {
   return generateCampaignDailyCards(campaign, hoursPerDay, startDate);
+}
+
+async function saveDailyGoalTemplate({ workCenterId, masterRecordId, nodeId, dailyGoal, label }) {
+  const goal = Math.floor(toNumber(dailyGoal));
+  if (!(goal > 0) || !masterRecordId) return;
+  let query = supabase
+    .from('commitment_templates')
+    .select('id')
+    .eq('is_active', true)
+    .eq('work_center_id', workCenterId)
+    .eq('master_record_id', masterRecordId);
+  query = nodeId ? query.eq('activity_flow_node_id', nodeId) : query.is('activity_flow_node_id', null);
+  const { data: existing, error } = await query.limit(1).maybeSingle();
+  if (error) throw error;
+  await saveCommitmentTemplate({
+    id: existing?.id,
+    work_center_id: workCenterId,
+    master_record_id: masterRecordId,
+    activity_flow_node_id: nodeId || null,
+    name: `Daily goal · ${label || 'component'}`,
+    pcs_per_day: goal,
+  });
 }
 
 async function lockHorizonWave(payload, actorId) {
@@ -677,6 +703,17 @@ async function lockHorizonWave(payload, actorId) {
     .insert(campaignRows)
     .select('*');
   if (cErr) throw cErr;
+
+  // The daily goal chosen in the planner drives every daily card of the campaign, now and when it activates later.
+  for (const c of preview.campaigns) {
+    await saveDailyGoalTemplate({
+      workCenterId,
+      masterRecordId: c.master_record_id,
+      nodeId: c.activity_flow_node_id || nodeId,
+      dailyGoal: c.daily_goal,
+      label: c.component_label,
+    });
+  }
 
   for (let i = 0; i < campaigns.length; i++) {
     const camp = campaigns[i];

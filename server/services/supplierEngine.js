@@ -12,7 +12,7 @@ function clean(value) {
  * Uses insert (not upsert) so missing unique keys do not fail the write.
  * Reuses an existing ledger row when the compact name already matches.
  */
-async function createSupplierFromInvoice(dataBody = {}) {
+async function createSupplierFromInvoice(dataBody = {}, { skipLookup = false } = {}) {
   const name = clean(dataBody.name);
   const { storeGstin } = require('./girnSupplierEngine');
   const gstin = storeGstin(dataBody.GSTIN || dataBody.gstin);
@@ -21,7 +21,7 @@ async function createSupplierFromInvoice(dataBody = {}) {
   }
 
   // Prefer existing supplier matched without spaces / case (avoids electrocoats vs Electro Coats).
-  try {
+  if (!skipLookup) try {
     const { findExistingSupplier, invalidateSupplierNameIndex } = require('./girnSupplierEngine');
     const existingId = await findExistingSupplier({ name, GSTIN: gstin });
     if (existingId) {

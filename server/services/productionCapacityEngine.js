@@ -33,86 +33,41 @@ function clampHoursPerDay(hours) {
 }
 
 /**
- * Estimate production hours and split target qty into daily pcs from AF standards.
+ * Split a campaign's target into daily commitments of `dailyGoal` pieces (last day takes the rest).
  */
-function estimateCampaignCapacity({
-  targetQuantity,
-  runTimePerUnitMinutes,
-  setupTimeMinutes = 0,
-  hoursPerDay = 9,
-  templatePcsPerDay = null,
-}) {
+function estimateCampaignCapacity({ targetQuantity, dailyGoal }) {
   const target = toNumber(targetQuantity);
-  const runMin = toNumber(runTimePerUnitMinutes);
-  const setupMin = toNumber(setupTimeMinutes);
-  const dayHours = clampHoursPerDay(hoursPerDay);
+  const perDay = Math.floor(toNumber(dailyGoal));
 
   if (!(target > 0)) {
     return { error: 'target_quantity must be > 0', totalHours: 0, productionDays: 0, dailyPlan: [] };
   }
-  if (!(runMin > 0)) {
-    return { error: 'run_time_per_unit_minutes is required', totalHours: 0, productionDays: 0, dailyPlan: [] };
+  if (!(perDay > 0)) {
+    return { error: 'Set a daily goal for this component', totalHours: 0, productionDays: 0, dailyPlan: [] };
   }
 
-  const setupHours = setupMin / 60;
-  const runHours = (target * runMin) / 60;
-  const totalHours = setupHours + runHours;
-  const productionDays = Math.max(1, Math.ceil(totalHours / dayHours));
-
-  const pcsPerFullDay = templatePcsPerDay
-    ? toNumber(templatePcsPerDay)
-    : Math.floor((dayHours * 60) / runMin);
-
-  if (!(pcsPerFullDay > 0)) {
-    return { error: 'Cannot derive pcs per day from run time', totalHours, productionDays: 0, dailyPlan: [] };
-  }
-
-  let remaining = target;
   const dailyPlan = [];
-
-  for (let i = 0; i < productionDays; i++) {
-    const isFirst = i === 0;
-    const isLast = i === productionDays - 1;
-    let dayHoursBudget = dayHours;
-
-    if (isFirst && setupHours > 0) {
-      dayHoursBudget = Math.max(0, dayHours - setupHours);
-    }
-
-    let dayQty;
-    if (isLast) {
-      dayQty = Math.round(remaining * 10000) / 10000;
-    } else if (isFirst && setupHours > 0) {
-      dayQty = Math.min(remaining, Math.floor((dayHoursBudget * 60) / runMin));
-    } else {
-      dayQty = Math.min(remaining, pcsPerFullDay);
-    }
-
-    if (!(dayQty > 0)) dayQty = Math.min(remaining, 0.0001);
-
-    dailyPlan.push({
-      day_index: i + 1,
-      committed_qty: dayQty,
-      hours_budget: isFirst ? dayHours : dayHours,
-    });
+  let remaining = target;
+  while (remaining > 0) {
+    const dayQty = Math.min(remaining, perDay);
+    dailyPlan.push({ day_index: dailyPlan.length + 1, committed_qty: dayQty });
     remaining = Math.round((remaining - dayQty) * 10000) / 10000;
-    if (remaining <= 0) break;
-  }
-
-  if (remaining > 0 && dailyPlan.length) {
-    dailyPlan[dailyPlan.length - 1].committed_qty =
-      Math.round((dailyPlan[dailyPlan.length - 1].committed_qty + remaining) * 10000) / 10000;
   }
 
   return {
     error: null,
-    totalHours: Math.round(totalHours * 100) / 100,
+    totalHours: 0,
     productionDays: dailyPlan.length,
-    pcsPerFullDay,
-    setupHours: Math.round(setupHours * 100) / 100,
-    runHours: Math.round(runHours * 100) / 100,
+    pcsPerFullDay: perDay,
     dailyPlan,
   };
+}
+
+/** Starting point for the daily goal slider: spread the demand evenly over the horizon's working days. */
+function suggestDailyGoal(targetQuantity, workingDays) {
+  const target = toNumber(targetQuantity);
+  if (!(target > 0)) return 1;
+  return Math.max(1, Math.ceil(target / Math.max(1, toNumber(workingDays))));
 }
 
 function addMonths(dateStr, months) {
@@ -154,6 +109,7 @@ module.exports = {
   toNumber,
   clampHoursPerDay,
   estimateCampaignCapacity,
+  suggestDailyGoal,
   addMonths,
   nextHorizonWindow,
   scheduleCommitmentDates,

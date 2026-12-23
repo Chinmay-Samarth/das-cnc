@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Printer } from 'lucide-react';
-import { AlertBanner, PageHeader } from '../components/mes';
+import { AlertBanner, DateInput, PageHeader } from '../components/mes';
 import { GirnTagSheet, LOT_CARD_ROWS, LotCardSheet, printShopCards } from '../components/mes/ShopCardPrint';
 import { formatDisplayDate } from '../utils/dateFormat';
 
@@ -38,7 +38,11 @@ function Field({ label, value, onChange, type = 'text' }) {
   return (
     <label>
       {label}
-      <input type={type} value={value} onChange={(event) => onChange(event.target.value)} />
+      {type === 'date' ? (
+        <DateInput value={value} onChange={(event) => onChange(event.target.value)} />
+      ) : (
+        <input type={type} value={value} onChange={(event) => onChange(event.target.value)} />
+      )}
     </label>
   );
 }

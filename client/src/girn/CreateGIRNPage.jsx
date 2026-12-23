@@ -15,6 +15,7 @@ import EmployeeSelect from './EmployeeSelect';
 import GIRNInvoiceUpload from './GIRNInvoiceUpload';
 import MasterItemSelect from './MasterItemSelect';
 import { CATEGORY_OPTIONS, getCategoryConfig } from './girnCategoryConfig';
+import DateInput from '../components/mes/DateInput';
 
 const STEPS = [
   { id: 1, title: 'Scan invoice', hint: 'Confirm receiver and upload' },
@@ -164,8 +165,8 @@ function ReceiptEssentials({
       <div className="girn-review-essential-grid">
         <label>
           Received date <ReqMark />
-          <input
-            type="date"
+          <DateInput
+           
             className="date-bar"
             name="received_date"
             value={header.received_date}

@@ -11,6 +11,7 @@ export { default as ListPage } from './ListPage';
 export { default as AlertBanner } from './AlertBanner';
 export { default as FormPage, FormActions } from './FormPage';
 export { default as FilePicker } from './FilePicker';
+export { default as DateInput } from './DateInput';
 export { Skeleton, SkeletonText, SkeletonCircle } from './Skeleton';
 export {
   SkeletonList,

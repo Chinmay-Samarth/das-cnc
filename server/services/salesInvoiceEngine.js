@@ -2250,4 +2250,5 @@ module.exports = {
   listOpenScheduleOptionsForLot,
   resolveScheduleRemainingForLots,
   buildPackageLabel,
+  resolveComponentItemName,
 };

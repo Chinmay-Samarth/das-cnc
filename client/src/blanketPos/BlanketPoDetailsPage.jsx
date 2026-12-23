@@ -30,6 +30,7 @@ import {
   SkeletonDetail,
   SlidingPillBar,
 } from '../components/mes';
+import DateInput from '../components/mes/DateInput';
 
 function formatMoney(n) {
   return `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
@@ -891,8 +892,8 @@ export default function BlanketPoDetailsPage() {
                           {Number(ruleForm.interval_weeks) > 1 ? (
                             <label>
                               Anchor / first date (optional)
-                              <input
-                                type="date"
+                              <DateInput
+                               
                                 value={ruleForm.anchor_date}
                                 onChange={(e) =>
                                   setRuleForm((f) => ({ ...f, anchor_date: e.target.value }))
@@ -1007,8 +1008,8 @@ export default function BlanketPoDetailsPage() {
                       </label>
                       <label>
                         Horizon start
-                        <input
-                          type="date"
+                        <DateInput
+                         
                           value={genForm.horizon_start}
                           onChange={(e) =>
                             setGenForm((f) => ({ ...f, horizon_start: e.target.value }))
@@ -1019,8 +1020,8 @@ export default function BlanketPoDetailsPage() {
                       </label>
                       <label>
                         Horizon end
-                        <input
-                          type="date"
+                        <DateInput
+                         
                           value={genForm.horizon_end}
                           onChange={(e) => setGenForm((f) => ({ ...f, horizon_end: e.target.value }))}
                           required
@@ -1078,8 +1079,8 @@ export default function BlanketPoDetailsPage() {
                       </label>
                       <label>
                         Due date
-                        <input
-                          type="date"
+                        <DateInput
+                         
                           value={oneOff.due_date}
                           onChange={(e) => setOneOff((f) => ({ ...f, due_date: e.target.value }))}
                           required

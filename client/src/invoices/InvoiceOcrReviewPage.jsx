@@ -34,6 +34,7 @@ import {
   useInvoiceUploadQueue,
 } from './InvoiceUploadQueueContext';
 import { formatDisplayDateTime } from '../utils/dateFormat';
+import DateInput from '../components/mes/DateInput';
 
 function applyDiscount(product, discount, scanned) {
   const disc = Number(discount);
@@ -970,35 +971,30 @@ export default function InvoiceOcrReviewPage() {
 
     try {
       const { data } = await api.post(`/invoices/${id}/create-supplier`, {
-        suggested_supplier: {
-          ...(suggestedSupplier || {}),
-          name: finalName,
-          GSTIN: gstin || undefined,
-        },
+        explicit: true,
+        name: finalName,
+        GSTIN: gstin || null,
       });
-      const createdId = data.supplier_id || data.invoice?.supplier_id || '';
-      const createdName =
-        data.invoice?.suppliers?.name || finalName;
-      setSupplierId(createdId);
-      setSupplierLabel(createdName);
+      const supplier = data.supplier || {};
+      const createdId = supplier.id || data.supplier_id || '';
+      if (!createdId) throw new Error('Supplier was not created');
+      handleSupplierChange({
+        id: createdId,
+        label: supplier.name || finalName,
+        credit_period_days: supplier.credit_period_days ?? null,
+      });
       setSuggestedSupplier((prev) => ({
         ...(prev || {}),
-        name: finalName,
-        GSTIN: gstin || prev?.GSTIN || null,
+        name: supplier.name || finalName,
+        GSTIN: supplier.GSTIN || gstin || null,
       }));
       setSupplierLedger(data.supplier_ledger || { status: 'created', created: true });
-      if (data.invoice) {
-        setInvoice((prev) => ({ ...(prev || {}), ...data.invoice }));
-      }
-      const credit = parseCreditDays(data.invoice?.suppliers?.credit_period_days);
-      if (credit != null) {
-        setSupplierCreditDays(credit);
-        setHeader((h) => {
-          const autoDue = defaultDueDate(h.invoice_date, credit);
-          if (!autoDue) return h;
-          return { ...h, due_date: autoDue };
-        });
-      }
+      setInvoice((prev) => ({
+        ...(prev || {}),
+        ...(data.invoice || {}),
+        supplier_id: createdId,
+        suppliers: supplier,
+      }));
     } catch (err) {
       await appAlert({
         title: 'Could not create supplier',
@@ -1541,8 +1537,8 @@ export default function InvoiceOcrReviewPage() {
                 data-review-target="invoice_date"
               >
                 <span className="field-label">Invoice date</span>
-                <input
-                  type="date"
+                <DateInput
+                 
                   className="date-bar"
                   value={header.invoice_date || ''}
                   onChange={(e) => handleHeaderField('invoice_date', e.target.value)}
@@ -1561,8 +1557,8 @@ export default function InvoiceOcrReviewPage() {
                 data-review-target="due_date"
               >
                 <span className="field-label">Due date</span>
-                <input
-                  type="date"
+                <DateInput
+                 
                   className="date-bar"
                   value={header.due_date || ''}
                   onChange={(e) => handleHeaderField('due_date', e.target.value)}

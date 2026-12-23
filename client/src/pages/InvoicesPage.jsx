@@ -35,6 +35,7 @@ import {
   statusLabel,
   statusTone,
 } from '../invoices/invoiceWorkspace';
+import DateInput from '../components/mes/DateInput';
 
 const fmt = (val) =>
   isNaN(Number(val)) || val == null
@@ -851,16 +852,16 @@ export default function InvoicesPage() {
           <div className="mes-filters mes-export-panel-fields">
             <label>
               From
-              <input
-                type="date"
+              <DateInput
+               
                 value={exportFrom}
                 onChange={(e) => setExportFrom(e.target.value)}
               />
             </label>
             <label>
               To
-              <input
-                type="date"
+              <DateInput
+               
                 value={exportTo}
                 onChange={(e) => setExportTo(e.target.value)}
               />

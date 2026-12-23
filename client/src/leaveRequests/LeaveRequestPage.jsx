@@ -7,6 +7,7 @@ import { useSocket } from '../socket/socketContext';
 import { PageHeader, EmptyState, StatusBadge, TruncatedText, SkeletonList, SlidingPillBar } from '../components/mes';
 import { appAlert, appConfirm } from '../components/dialog';
 import { formatDisplayDate, formatDisplayDateTime } from '../utils/dateFormat';
+import DateInput from '../components/mes/DateInput';
 
 function addDaysYmd(ymd, days) {
   const [y, m, d] = String(ymd)
@@ -120,8 +121,8 @@ function ApplicantLeaveView() {
         <div className="mes-filters" style={{ alignItems: 'center', justifyContent: 'center' }}>
           <label>
             Date of leave
-            <input
-              type="date"
+            <DateInput
+             
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               required
