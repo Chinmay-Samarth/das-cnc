@@ -20,8 +20,8 @@
 
 BEGIN;
 
-SELECT set_config('dascnc.keep', :'keep', true),
-       set_config('dascnc.merge', :'merge', true);
+SET LOCAL dascnc.keep = :'keep';
+SET LOCAL dascnc.merge = :'merge';
 
 DO $$
 DECLARE
