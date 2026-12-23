@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-if (-not $env:PGPASSWORD) {
+if (-not $env:PGPASSWORD -and -not $env:PGPASSFILE) {
   $secure = Read-Host "Password for $Owner" -AsSecureString
   $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
     [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))

@@ -56,6 +56,83 @@ function cleanLotNumber(value) {
   return head + tail;
 }
 
+const SAMPLE_LOT_NUMBER = 'SA123';
+const SAMPLE_NEW_LOT_NUMBER = 'SA200';
+const SAMPLE_COMPONENT = 'Sample Flange 40 mm';
+const SAMPLE_OPERATIONS = ['CNC Turning', 'Drilling', 'Deburring', 'Final Inspection', 'Packing'];
+const SAMPLE_EMPLOYEE = {
+  id: 'sample-worker',
+  full_name: 'Sample Worker',
+  employee_code: '000',
+  job_description: 'CNC Operator',
+};
+const SAMPLE_JOB = {
+  production_card_id: 'sample-job',
+  component_label: SAMPLE_COMPONENT,
+  operation_label: SAMPLE_OPERATIONS[0],
+  good: 120,
+  goal: 300,
+  remaining: 180,
+  is_inspection: false,
+  operator: SAMPLE_EMPLOYEE,
+};
+const SAMPLE_LOT_INFO = {
+  can_enter: true,
+  lot: { lot_number: SAMPLE_LOT_NUMBER, card_number: 'JOB-SAMPLE', component_label: SAMPLE_COMPONENT },
+  operation: { label: SAMPLE_OPERATIONS[1], is_inspection: false },
+  target: 50,
+  done_good: 10,
+  done_scrap: 0,
+  remaining: 40,
+  must_enter_whole_lot: false,
+  previous_op: { label: SAMPLE_OPERATIONS[0], good_qty: 50 },
+  timeline: SAMPLE_OPERATIONS.map((label, i) => ({
+    node_id: `sample-${i}`,
+    label,
+    done: i === 0,
+    current: i === 1,
+    entries: i === 0 ? [{ employee_name: SAMPLE_EMPLOYEE.full_name, good_qty: 50, scrap_qty: 0 }] : [],
+  })),
+};
+
+/** Builds the same response shape as POST /entries, without touching the server. */
+function sampleEntryResult({ job, lotInfo, good, scrap }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const signature = { id: 'sample-signature', good_qty: good, scrap_qty: scrap };
+  if (job) {
+    return {
+      new_lot: true,
+      lot: { lot_number: SAMPLE_NEW_LOT_NUMBER, component_label: job.component_label, next_operation_label: SAMPLE_OPERATIONS[1] },
+      employee: SAMPLE_EMPLOYEE,
+      operation_label: job.operation_label,
+      signature,
+      completed_operation: true,
+      remaining_after: 0,
+      print: {
+        card_operations: SAMPLE_OPERATIONS,
+        card_line: { row_index: 0, date: today, operator: SAMPLE_EMPLOYEE.full_name, quantity: good },
+      },
+    };
+  }
+  const remainingAfter = Math.max(0, lotInfo.remaining - good - scrap);
+  const completed = remainingAfter === 0;
+  return {
+    new_lot: false,
+    lot: { ...lotInfo.lot, next_operation_label: SAMPLE_OPERATIONS[2] },
+    employee: SAMPLE_EMPLOYEE,
+    operation_label: lotInfo.operation.label,
+    signature,
+    completed_operation: completed,
+    remaining_after: remainingAfter,
+    print: completed
+      ? {
+          card_operations: SAMPLE_OPERATIONS,
+          card_line: { row_index: 1, date: today, operator: SAMPLE_EMPLOYEE.full_name, quantity: good },
+        }
+      : { card_operations: SAMPLE_OPERATIONS, card_line: null },
+  };
+}
+
 function useClock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -144,6 +221,7 @@ export default function LotCardKioskPage() {
   const [printOpen, setPrintOpen] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(() => !!document.fullscreenElement);
+  const [sample, setSample] = useState(false);
 
   const lastActivityRef = useRef(Date.now());
   const codeRef = useRef(null);
@@ -217,7 +295,15 @@ export default function LotCardKioskPage() {
     setCountdown(0);
     setPrintOpen(false);
     setError('');
+    setSample(false);
   }, []);
+
+  function startSample() {
+    resetFlow();
+    setSample(true);
+    setWorker({ employee: SAMPLE_EMPLOYEE, worker_token: null, expiresAt: null });
+    setStep('lot');
+  }
 
   // Idle reset + worker token expiry.
   useEffect(() => {
@@ -321,6 +407,19 @@ export default function LotCardKioskPage() {
 
   async function lookupLot(raw, employeeId) {
     setError('');
+    if (sample) {
+      if (cleanLotNumber(raw) !== SAMPLE_LOT_NUMBER) {
+        setError(`Sample mode: try lot ${SAMPLE_LOT_NUMBER}, or tap the sample job to start a new lot.`);
+        return;
+      }
+      setLotInfo(SAMPLE_LOT_INFO);
+      setJob(null);
+      setGood('');
+      setScrap('');
+      setActiveQty('good');
+      setStep('qty');
+      return;
+    }
     try {
       const { data } = await api.get(`${base}/lots/${encodeURIComponent(raw)}`);
       if (!data.can_enter) {
@@ -390,8 +489,15 @@ export default function LotCardKioskPage() {
   async function handleSign(e) {
     e?.preventDefault();
     if (!canSign) return;
-    setBusy(true);
     setError('');
+    if (sample) {
+      const data = sampleEntryResult({ job, lotInfo, good: goodNum, scrap: scrapNum });
+      setResult(data);
+      setCountdown(data.new_lot ? NEW_LOT_COUNTDOWN_S : SIGNED_COUNTDOWN_S);
+      setStep('signed');
+      return;
+    }
+    setBusy(true);
     try {
       const payload = {
         worker_token: worker.worker_token,
@@ -419,6 +525,10 @@ export default function LotCardKioskPage() {
   async function handleUndo() {
     const sig = result?.signature;
     if (!sig?.id) return;
+    if (sample) {
+      resetFlow();
+      return;
+    }
     setUndoing(true);
     const ok = await appConfirm({
       title: 'Undo this entry?',
@@ -474,6 +584,7 @@ export default function LotCardKioskPage() {
   }, [result]);
 
   const wc = board?.work_center;
+  const shownJobs = sample ? [SAMPLE_JOB] : jobs;
   const qtyHelper = lotInfo
     ? lotInfo.must_enter_whole_lot
       ? `Enter the whole lot: good + rejected must equal ${maxQty}`
@@ -540,6 +651,15 @@ export default function LotCardKioskPage() {
             <KioskStepper current={STEP_INDEX[step]} />
           </div>
 
+          {sample ? (
+            <p className="kiosk-sample-banner">
+              <strong>Sample mode</strong> — practice only, nothing is saved.
+              <button type="button" onClick={resetFlow}>
+                End sample
+              </button>
+            </p>
+          ) : null}
+
           {error ? (
             <p className="kiosk-error" role="alert">
               {error}
@@ -575,6 +695,9 @@ export default function LotCardKioskPage() {
               <button type="submit" className="mes-btn mes-btn-primary kiosk-cta" disabled={!code.trim() || busy}>
                 {busy ? 'Checking…' : 'Continue'}
               </button>
+              <button type="button" className="kiosk-sample-link" onClick={startSample} disabled={busy}>
+                Try a sample entry (nothing is saved)
+              </button>
             </form>
           ) : null}
 
@@ -582,7 +705,11 @@ export default function LotCardKioskPage() {
             <div className="kiosk-screen kiosk-screen-lot">
               <form className="kiosk-lot-entry" onSubmit={handleLotLookup}>
                 <h2 className="kiosk-title">Lot card number</h2>
-                <p className="kiosk-sub">2 letters or digits, then 3 digits — e.g. AB123</p>
+                <p className="kiosk-sub">
+                  {sample
+                    ? `Sample: type ${SAMPLE_LOT_NUMBER} for an existing lot`
+                    : '2 letters or digits, then 3 digits — e.g. AB123'}
+                </p>
                 <input
                   ref={lotRef}
                   className="kiosk-input"
@@ -617,9 +744,9 @@ export default function LotCardKioskPage() {
                 <p className="kiosk-panel-eyebrow">
                   <Sparkles size={14} /> Start a new lot
                 </p>
-                {jobs.length ? (
+                {shownJobs.length ? (
                   <div className="kiosk-job-grid">
-                    {jobs.map((j) => (
+                    {shownJobs.map((j) => (
                       <button
                         key={j.production_card_id}
                         type="button"

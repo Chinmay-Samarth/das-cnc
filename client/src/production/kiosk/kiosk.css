@@ -230,6 +230,49 @@
   flex-shrink: 0;
 }
 
+.kiosk-sample-banner {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: clamp(6px, 1dvh, 10px) 14px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px dashed #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: var(--k-small);
+  flex-shrink: 0;
+}
+
+.kiosk-sample-banner button {
+  margin-left: auto;
+  border: 1px solid #f59e0b;
+  background: #fff;
+  color: #92400e;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kiosk-sample-link {
+  border: none;
+  background: none;
+  color: var(--text-muted, #64748b);
+  font: inherit;
+  font-size: var(--k-small);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.kiosk-sample-link:hover {
+  color: var(--brand-700, #1d4ed8);
+}
+
 /* Screens */
 .kiosk-screen {
   flex: 1;
