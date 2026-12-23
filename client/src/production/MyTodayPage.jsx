@@ -342,10 +342,128 @@ function JobSessionPanel({ job, startUrl, kioskPath, onStarted, navigate, canSta
       {!operator ? (
         <p className="muted" style={{ margin: '8px 0 0', fontSize: 13 }}>
           A job can’t start without the employee code of the worker doing it. They end it at the lot card
-          kiosk{job.lot_number ? ', which signs this operation on the lot card.' : ', which makes the new lot card.'}
+          kiosk{job.lot_number ? ', which signs this operation on the lot card.' : ", which records the quantity on this job card. The lot card is made once today's goal is met."}
         </p>
       ) : null}
     </div>
+  );
+}
+
+const SAMPLE_CODE = '000';
+
+/** Practice walkthrough: My Today job card → start with code → end at the kiosk (sample mode, nothing saved). */
+function SampleLotFlow({ kioskWcId, navigate, onClose }) {
+  const [code, setCode] = useState('');
+  const [started, setStarted] = useState(false);
+  const [error, setError] = useState('');
+
+  function handleStart(e) {
+    e.preventDefault();
+    if (code.trim() !== SAMPLE_CODE) {
+      setError(`In the sample, use employee code ${SAMPLE_CODE} (Sample Worker).`);
+      return;
+    }
+    setError('');
+    setStarted(true);
+  }
+
+  return (
+    <section className="mt-sample" aria-label="Sample walkthrough">
+      <div className="mt-sample-head">
+        <div>
+          <p className="mt-sample-eyebrow">Sample · nothing is saved</p>
+          <h3>How My Today feeds the lot card system</h3>
+        </div>
+        <button type="button" className="mes-btn mes-btn-secondary" onClick={onClose}>
+          Close sample
+        </button>
+      </div>
+      <ol className="mt-sample-steps">
+        <li className={started ? 'is-done' : 'is-current'}>
+          <b>1</b> Manager starts today&apos;s job card with the worker&apos;s employee code.
+        </li>
+        <li className={started ? 'is-current' : ''}>
+          <b>2</b> Worker ends the job at the kiosk and enters good / rejected — it is added to this job card.
+        </li>
+        <li>
+          <b>3</b> When today&apos;s goal is met, the lot card is created and printed, and moves to the next
+          operation.
+        </li>
+      </ol>
+
+      <EfficiencyHero efficiency={40} good={120} goal={300} opsCompletedToday={2} hasActive />
+
+      <MyTodayJobCard
+        cardNumber="JOB-SAMPLE-01"
+        componentLabel="Sample Flange 40 mm"
+        operationLabel="CNC Turning"
+        todayGoal={300}
+        goodSoFar={120}
+        isActive
+        actions={
+          <div className="mt-job-session">
+            {started ? (
+              <>
+                <p className="mt-job-session-who">
+                  <UserCheck size={16} />
+                  <span>
+                    <strong>Sample Worker</strong> ({SAMPLE_CODE}) is on this job
+                  </span>
+                </p>
+                <div className="mt-job-session-actions">
+                  <button
+                    type="button"
+                    className="mes-btn mes-btn-primary"
+                    disabled={!kioskWcId}
+                    onClick={() => navigate(`/production/kiosk/${kioskWcId}?sample=1`)}
+                  >
+                    <Monitor size={16} />
+                    End job at kiosk
+                  </button>
+                  <button
+                    type="button"
+                    className="mes-btn mes-btn-secondary"
+                    onClick={() => {
+                      setStarted(false);
+                      setCode('');
+                    }}
+                  >
+                    Change worker
+                  </button>
+                </div>
+                {!kioskWcId ? (
+                  <p className="muted" style={{ margin: '8px 0 0', fontSize: 13 }}>
+                    Select a work center above to open its kiosk.
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <form className="mt-job-session-form" onSubmit={handleStart}>
+                <label className="mt-qty-label">
+                  Worker’s employee code
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\s/g, '').slice(0, 12))}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder={`Try ${SAMPLE_CODE}`}
+                  />
+                </label>
+                <button type="submit" className="mes-btn mes-btn-primary" disabled={!code.trim()}>
+                  <Play size={16} />
+                  Start job
+                </button>
+              </form>
+            )}
+            {error ? (
+              <p className="error-message" style={{ margin: '8px 0 0' }}>
+                {error}
+              </p>
+            ) : null}
+          </div>
+        }
+      />
+    </section>
   );
 }
 
@@ -885,6 +1003,7 @@ function ManagerMyToday({ floorOnly, navigate }) {
   const [justCompletedCard, setJustCompletedCard] = useState(null);
   const [kioskJobs, setKioskJobs] = useState([]);
   const [incomingJobs, setIncomingJobs] = useState([]);
+  const [showSample, setShowSample] = useState(false);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     const wcId = searchParams.get('wc') || selectedWc;
@@ -1181,17 +1300,35 @@ function ManagerMyToday({ floorOnly, navigate }) {
         eyebrow="Manager"
         title="My Today"
         actions={
-          <button
-            type="button"
-            className="mes-btn mes-btn-secondary"
-            onClick={() => load()}
-            disabled={loading}
-          >
-            <RefreshCw size={16} />
-            Refresh
-          </button>
+          <>
+            <button
+              type="button"
+              className="mes-btn mes-btn-secondary"
+              onClick={() => setShowSample((v) => !v)}
+            >
+              <Monitor size={16} />
+              {showSample ? 'Hide sample' : 'Sample: lot card flow'}
+            </button>
+            <button
+              type="button"
+              className="mes-btn mes-btn-secondary"
+              onClick={() => load()}
+              disabled={loading}
+            >
+              <RefreshCw size={16} />
+              Refresh
+            </button>
+          </>
         }
       />
+
+      {showSample ? (
+        <SampleLotFlow
+          kioskWcId={selectedWc || managedWcs[0]?.id || ''}
+          navigate={navigate}
+          onClose={() => setShowSample(false)}
+        />
+      ) : null}
 
       <div className="mes-filters" style={{ marginBottom: 16 }}>
         <label className="prod-filter-wc">

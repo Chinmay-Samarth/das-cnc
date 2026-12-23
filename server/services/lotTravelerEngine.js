@@ -588,27 +588,6 @@ async function mintLotFromCommitment(campaign, commitment, { quantity, scrapQty 
   };
 }
 
-/**
- * Kiosk first operation: the worker's entry on the card's first op mints a lot
- * for exactly the good qty entered (no waiting for the day goal).
- */
-async function startLotFromFirstOp({ productionCardId, employeeId, goodQty, scrapQty = 0 } = {}) {
-  if (!isValidUUID(productionCardId)) throw httpError('Invalid production card');
-  if (!(toNumber(goodQty) > 0)) throw httpError('Enter the good quantity for the new lot');
-  const { reportProgress } = require('./productionCardEngine');
-  const card = await reportProgress(
-    productionCardId,
-    { good_qty: toNumber(goodQty), scrap_qty: toNumber(scrapQty) },
-    employeeId,
-    { isManager: true, mintEachEntry: true }
-  );
-  const lot = card?.lot || card?.advance?.lot || null;
-  if (!lot) {
-    throw httpError('No lot was created — this card is not on its first operation', 409);
-  }
-  return { card, lot };
-}
-
 async function advanceLotAfterOp(lotId, completedNodeId, snapshot = {}) {
   if (!isValidUUID(lotId)) throw httpError('Invalid lot id');
 
@@ -1835,7 +1814,6 @@ async function listLotOpCompletions(lotId) {
 module.exports = {
   mintLotFromScheduleCard,
   mintLotFromCommitment,
-  startLotFromFirstOp,
   completedNodeIdsForLot,
   advanceLotAfterOp,
   assignLotToNode,

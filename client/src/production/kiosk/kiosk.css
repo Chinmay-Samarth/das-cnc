@@ -494,6 +494,133 @@
   color: var(--success-600, #059669);
 }
 
+.kiosk-job-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kiosk-job-card-no {
+  font-family: var(--font-mono);
+  font-size: var(--k-small);
+  color: var(--text-secondary);
+  background: none;
+  padding: 0;
+}
+
+.kiosk-job-mood {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  font-size: var(--k-small);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.kiosk-job-mood i {
+  font-style: normal;
+  font-size: 1.25em;
+  line-height: 1;
+}
+
+.kiosk-job-mood.is-good {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.kiosk-job-mood.is-ok {
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.kiosk-job-mood.is-low {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.kiosk-job-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.kiosk-job-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle, #f1f5f9);
+  overflow: hidden;
+}
+
+.kiosk-job-progress-bar > div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand-500, #3b82f6);
+}
+
+.kiosk-job-progress small {
+  font-family: var(--font-mono);
+  font-size: var(--k-small);
+  color: var(--text-secondary);
+}
+
+.kiosk-job-entries {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px dashed var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kiosk-job-entries li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  font-size: var(--k-small);
+  color: var(--text-secondary);
+}
+
+.kiosk-job-entries b {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kiosk-job-entries em {
+  font-style: normal;
+  font-family: var(--font-mono);
+}
+
+.kiosk-job-entries time {
+  font-family: var(--font-mono);
+  color: var(--text-muted, #94a3b8);
+}
+
+.kiosk-job-entries .kiosk-job-entries-more {
+  display: block;
+  color: var(--text-muted, #94a3b8);
+}
+
+.kiosk-job-entries-empty {
+  margin: 2px 0 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-default);
+  font-size: var(--k-small);
+  color: var(--text-muted, #94a3b8);
+}
+
+.kiosk-lot-summary .kiosk-job-entries,
+.kiosk-lot-summary .kiosk-job-entries-empty {
+  max-width: 420px;
+}
+
 .kiosk-job-tile.is-idle {
   opacity: 0.6;
 }

@@ -6,6 +6,7 @@ const {
   createBlanket,
   updateBlanket,
   setBlanketStatus,
+  deleteBlanket,
   addLine,
   updateLine,
   deleteLine,
@@ -101,6 +102,14 @@ router.post(
   wrap(async (req, res) => {
     const blanket = await setBlanketStatus(req.params.id, 'cancelled');
     return res.json({ blanket_po: blanket });
+  })
+);
+
+router.delete(
+  '/:id',
+  wrap(async (req, res) => {
+    const result = await deleteBlanket(req.params.id);
+    return res.json(result);
   })
 );
 

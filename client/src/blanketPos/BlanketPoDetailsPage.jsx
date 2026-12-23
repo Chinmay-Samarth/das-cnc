@@ -209,6 +209,32 @@ export default function BlanketPoDetailsPage() {
     await runAction(() => api.post(`/blanket-pos/${id}/${action}`));
   }
 
+  async function handleDeleteBlanket() {
+    const label = blanket?.blanket_number || 'this blanket PO';
+    if (
+      !(await appConfirm({
+        title: 'Delete blanket PO',
+        message: `Delete ${label} with its lines, schedule rules and delivery schedules? This cannot be undone.`,
+        confirmLabel: 'Delete',
+        tone: 'danger',
+      }))
+    )
+      return;
+    setBusy(true);
+    try {
+      await api.delete(`/blanket-pos/${id}`);
+      navigate('/blanket-pos', { replace: true });
+    } catch (err) {
+      await appAlert({
+        title: 'Unable to delete blanket PO',
+        message: err.response?.data?.error || 'Please try again.',
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleAddLine(e) {
     e.preventDefault();
     await runAction(async () => {
@@ -454,6 +480,16 @@ export default function BlanketPoDetailsPage() {
                 onClick={() => handleStatus('close')}
               >
                 Close
+              </button>
+            ) : null}
+            {blanket?.status === 'closed' || blanket?.status === 'cancelled' ? (
+              <button
+                type="button"
+                className="cancel-button"
+                disabled={busy}
+                onClick={handleDeleteBlanket}
+              >
+                Delete
               </button>
             ) : null}
           </>

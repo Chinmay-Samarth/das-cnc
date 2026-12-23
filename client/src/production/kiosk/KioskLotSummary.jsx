@@ -1,4 +1,5 @@
 import { Check, ClipboardCheck, Cog, Sparkles } from 'lucide-react';
+import { KioskJobEntries, jobEfficiency } from './KioskJobTile';
 
 function Stat({ label, value, tone }) {
   return (
@@ -12,14 +13,20 @@ function Stat({ label, value, tone }) {
 /** Lot (or new-lot job) the worker is about to sign for. */
 export default function KioskLotSummary({ info, job }) {
   if (job) {
+    const { pct, mood } = jobEfficiency(job);
     return (
       <section className="kiosk-lot-summary">
         <div className="kiosk-lot-head">
           <span className="kiosk-lot-pill is-new">
             <Sparkles size={16} />
-            New lot
+            {job.card_number || 'Job card'}
           </span>
-          {job.ahead_of_plan ? <span className="kiosk-tag is-amber">Ahead of plan</span> : null}
+          <span className={`kiosk-job-mood ${mood.className}`} title={mood.label}>
+            <i role="img" aria-label={mood.label}>
+              {mood.emoji}
+            </i>
+            {pct}%
+          </span>
         </div>
         <h2 className="kiosk-lot-component">{job.component_label || 'Component'}</h2>
         <p className="kiosk-lot-op">
@@ -32,7 +39,8 @@ export default function KioskLotSummary({ info, job }) {
           <Stat label="Good so far" value={job.good} />
           <Stat label="Still to make" value={job.remaining} tone="brand" />
         </div>
-        <p className="kiosk-hint">A lot card number is created when you sign.</p>
+        <KioskJobEntries entries={job.entries} limit={4} />
+        <p className="kiosk-hint">The lot card number is created once today&apos;s goal is met.</p>
       </section>
     );
   }

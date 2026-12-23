@@ -4,7 +4,6 @@ const { getDb } = require('../lib/db');
 const { normalizeLotNumberInput, LOT_NUMBER_RE } = require('./componentLotEngine');
 const {
   getLotById,
-  startLotFromFirstOp,
   completeLotOp,
   completedNodeIdsForLot,
   listLotCardStops,
@@ -399,10 +398,10 @@ async function listFirstOpJobs(workCenterId) {
       .order('day_index', { ascending: true })
       .order('work_date', { ascending: true });
     if (error) throw error;
-    const open = campCards || [];
-    const due = open.find((c) => String(c.work_date || '').slice(0, 10) <= today);
-    const pick = due || open[0] || null;
-    if (pick) cards.push({ ...pick, ahead_of_plan: !due });
+    // Only unfinished daily cards that are due; later days unlock once their date arrives.
+    for (const c of campCards || []) {
+      if (String(c.work_date || '').slice(0, 10) <= today) cards.push({ ...c, ahead_of_plan: false });
+    }
   }
 
   const { data: legacy, error: lErr } = await supabase
@@ -448,7 +447,35 @@ async function listFirstOpJobs(workCenterId) {
   ]);
   const labelById = Object.fromEntries((lookups || []).map((l) => [l.record_id, l.label]));
   const nodeById = Object.fromEntries((nodes || []).map((n) => [n.id, n]));
-  const operators = await employeeNames(jobs.map((j) => j.card.operator_employee_id));
+
+  const { data: sigs, error: sErr } = await supabase
+    .from('lot_card_signatures')
+    .select('id, production_card_id, employee_id, good_qty, scrap_qty, signed_at')
+    .in(
+      'production_card_id',
+      jobs.map((j) => j.card.id)
+    )
+    .eq('entry_kind', 'first_op')
+    .is('voided_at', null)
+    .order('signed_at', { ascending: false });
+  if (sErr) throw sErr;
+
+  const operators = await employeeNames([
+    ...jobs.map((j) => j.card.operator_employee_id),
+    ...(sigs || []).map((s) => s.employee_id),
+  ]);
+  const entriesByCard = {};
+  for (const s of sigs || []) {
+    const who = operators[s.employee_id] || null;
+    (entriesByCard[s.production_card_id] ||= []).push({
+      id: s.id,
+      employee_name: who?.full_name || null,
+      employee_code: who?.employee_code || null,
+      good_qty: toNumber(s.good_qty),
+      scrap_qty: toNumber(s.scrap_qty),
+      signed_at: s.signed_at,
+    });
+  }
 
   return jobs.map(({ card, nodeId }) => {
     const goal = toNumber(card.target_quantity) + toNumber(card.overdue_quantity);
@@ -456,6 +483,8 @@ async function listFirstOpJobs(workCenterId) {
     const node = nodeById[nodeId];
     const operator = card.operator_employee_id ? operators[card.operator_employee_id] || null : null;
     return {
+      entries: entriesByCard[card.id] || [],
+      scrap: toNumber(card.total_scrap_produced),
       production_card_id: card.id,
       status: card.status,
       operator,
@@ -620,11 +649,13 @@ function entryHash(fields) {
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 
+/** Chains per lot; entries made before the lot exists chain per job card. */
 async function signEntry(fields) {
-  const { data: prev, error: pErr } = await supabase
-    .from('lot_card_signatures')
-    .select('entry_hash')
-    .eq('production_lot_id', fields.production_lot_id)
+  let prevQuery = supabase.from('lot_card_signatures').select('entry_hash');
+  prevQuery = fields.production_lot_id
+    ? prevQuery.eq('production_lot_id', fields.production_lot_id)
+    : prevQuery.eq('production_card_id', fields.production_card_id).is('production_lot_id', null);
+  const { data: prev, error: pErr } = await prevQuery
     .order('signed_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -701,20 +732,21 @@ async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, s
       403
     );
   }
-  if (good < 1) throw httpError('A new lot needs at least 1 good piece.');
-
-  const { lot } = await startLotFromFirstOp({
-    productionCardId: job.production_card_id,
-    employeeId: worker.employeeId,
-    goodQty: good,
-    scrapQty: scrap,
-  });
+  // Daily job card rule: quantities stay on the card and the lot card is only made once the day's goal is met.
+  const { reportProgress } = require('./productionCardEngine');
+  const card = await reportProgress(
+    job.production_card_id,
+    { good_qty: good, scrap_qty: scrap },
+    worker.employeeId,
+    { isManager: true }
+  );
+  const lot = card?.lot || card?.advance?.lot || null;
 
   const signature = await signEntry({
-    production_lot_id: lot.id,
-    lot_number: lot.lot_number,
+    production_lot_id: lot?.id || null,
+    lot_number: lot?.lot_number || null,
     entry_kind: 'first_op',
-    activity_flow_node_id: lot.activity_flow_node_id || job.operation_node_id,
+    activity_flow_node_id: lot?.activity_flow_node_id || job.operation_node_id,
     operation_label: job.operation_label,
     work_center_id: workCenterId,
     employee_id: worker.employeeId,
@@ -726,13 +758,31 @@ async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, s
     scrap_qty: scrap,
   });
 
-  // Making the lot ends the job session; the next session needs a fresh start in My Today.
+  // Ending at the kiosk ends the job session; the next session needs a fresh start in My Today.
   const { error: endErr } = await supabase
     .from('production_cards')
     .update({ operator_employee_id: null, operator_started_at: null })
     .eq('id', job.production_card_id)
     .eq('operator_employee_id', worker.employeeId);
   if (endErr) throw endErr;
+
+  const goodSoFar = toNumber(card?.total_good_produced ?? job.good + good);
+  if (!lot) {
+    return {
+      new_lot: false,
+      job_progress: true,
+      completed_operation: false,
+      signature,
+      lot: null,
+      component_label: job.component_label,
+      operation_label: job.operation_label,
+      production_card_id: job.production_card_id,
+      goal: job.goal,
+      good_so_far: goodSoFar,
+      remaining_after: Math.max(0, job.goal - goodSoFar),
+      print: null,
+    };
+  }
 
   const print = await lotCardLine(lot, lot.activity_flow_node_id);
 
@@ -749,6 +799,8 @@ async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, s
     },
     operation_label: job.operation_label,
     production_card_id: job.production_card_id,
+    goal: job.goal,
+    good_so_far: goodSoFar,
     print: {
       card_operations: print.card_operations || [],
       card_line: print.card_line || null,

@@ -400,6 +400,67 @@ async function setBlanketStatus(id, status) {
   return getBlanketById(id);
 }
 
+function plural(count, word) {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+/** Closed / cancelled blankets only, and only when nothing was invoiced or produced against them. */
+async function deleteBlanket(id) {
+  const blanket = await getBlanketById(id);
+  if (!['closed', 'cancelled'].includes(blanket.status)) {
+    throw httpError('Close the blanket PO before deleting it', 409);
+  }
+
+  const lineIds = (blanket.lines || []).map((line) => line.id);
+  let scheduleIds = [];
+  if (lineIds.length) {
+    const { data: schedules, error: sErr } = await supabase
+      .from('delivery_schedules')
+      .select('id')
+      .in('blanket_po_line_id', lineIds);
+    if (sErr) throw sErr;
+    scheduleIds = (schedules || []).map((s) => s.id);
+  }
+
+  const { count: invoiceCount, error: invErr } = await supabase
+    .from('sales_invoices')
+    .select('id', { count: 'exact', head: true })
+    .eq('blanket_po_id', id);
+  if (invErr) throw invErr;
+
+  let cardCount = 0;
+  if (scheduleIds.length) {
+    const { count, error: cardErr } = await supabase
+      .from('production_cards')
+      .select('id', { count: 'exact', head: true })
+      .in('delivery_schedule_id', scheduleIds);
+    if (cardErr) throw cardErr;
+    cardCount = count || 0;
+  }
+
+  const blockers = [];
+  if (invoiceCount) blockers.push(plural(invoiceCount, 'sales invoice'));
+  if (cardCount) blockers.push(plural(cardCount, 'production card'));
+  if (blockers.length) {
+    throw httpError(
+      `${blanket.blanket_number || 'This blanket PO'} has ${blockers.join(' and ')} linked to it and cannot be deleted.`,
+      409
+    );
+  }
+
+  const { error } = await supabase.from('blanket_pos').delete().eq('id', id);
+  if (error) {
+    if (String(error.code) === '23503') {
+      throw httpError(
+        `${blanket.blanket_number || 'This blanket PO'} is linked to other records and cannot be deleted.`,
+        409
+      );
+    }
+    throw error;
+  }
+  return { id, blanket_number: blanket.blanket_number || null };
+}
+
 async function assertBlanketEditableForLines(blanketPoId) {
   const blanket = await getBlanketById(blanketPoId);
   if (['closed', 'cancelled'].includes(blanket.status)) {
@@ -1408,6 +1469,7 @@ module.exports = {
   createBlanket,
   updateBlanket,
   setBlanketStatus,
+  deleteBlanket,
   addLine,
   updateLine,
   deleteLine,
