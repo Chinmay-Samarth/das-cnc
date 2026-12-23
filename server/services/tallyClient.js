@@ -5,8 +5,12 @@ function isTallyEnabled() {
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
+/** Tally's HTTP server is IPv4-only, but Node resolves "localhost" to ::1 first. */
 function tallyUrl() {
-  return String(process.env.TALLY_URL || 'http://127.0.0.1:9000').replace(/\/$/, '');
+  return String(process.env.TALLY_URL || 'http://127.0.0.1:9000')
+    .trim()
+    .replace(/\/$/, '')
+    .replace(/^(https?:\/\/)localhost(?=[:/]|$)/i, '$1127.0.0.1');
 }
 
 function tallyCompany() {
@@ -62,8 +66,12 @@ async function postTallyXml(xml, { requireMutation = true } = {}) {
   } catch (err) {
     const message =
       err.code === 'ECONNREFUSED'
-        ? `Tally not reachable at ${url}`
-        : err.message || 'Tally request failed';
+        ? `Tally not reachable at ${url} — open TallyPrime with the company loaded and enable ` +
+          'F1 > Settings > Connectivity > "TallyPrime acts as: Both", port ' +
+          (new URL(url).port || '9000')
+        : err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT'
+          ? `Tally at ${url} did not respond in time — check Tally isn't stuck on a dialog`
+          : err.message || 'Tally request failed';
     const error = new Error(message);
     error.code = 'TALLY_UNREACHABLE';
     throw error;
