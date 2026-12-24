@@ -1,4 +1,5 @@
 const { getDb } = require('../lib/db');
+const { getRawMaterialNames } = require('./rawMaterialName');
 
 const supabase = getDb();
 
@@ -36,6 +37,9 @@ async function enrichEdges(edges) {
   if (error) throw error;
 
   const byId = new Map((lookups || []).map((row) => [row.record_id, row]));
+  const rmNames = await getRawMaterialNames(
+    (lookups || []).filter((row) => row.master_slug === 'raw-material').map((row) => row.record_id)
+  );
 
   return edges.map((edge) => {
     const parent = byId.get(edge.parent_element_id) || {};
@@ -44,7 +48,8 @@ async function enrichEdges(edges) {
       ...edge,
       parent_label: parent.label || edge.parent_element_id,
       parent_slug: parent.master_slug || null,
-      child_label: child.label || edge.child_element_id,
+      child_label: rmNames.get(edge.child_element_id) || child.label || edge.child_element_id,
+      child_code: child.label || null,
       child_slug: child.master_slug || null,
     };
   });
@@ -764,6 +769,27 @@ async function updateEdge(versionId, masterRecordId, edgeId, payload) {
   }
   if (payload.notes !== undefined) {
     updates.notes = payload.notes?.trim() || null;
+  }
+  if (payload.child_element_id && payload.child_element_id !== edge.child_element_id) {
+    const childSlug = await getRecordSlug(payload.child_element_id);
+    if (childSlug !== edge.child_slug) {
+      const e = new Error(`Replacement must be the same type (${edge.child_slug})`);
+      e.status = 400;
+      throw e;
+    }
+    await validateNewEdge({
+      version,
+      masterRecordId,
+      parentId: edge.parent_element_id,
+      childId: payload.child_element_id,
+      edges: version.edges.filter((e) => e.id !== edgeId),
+    });
+    updates.child_element_id = payload.child_element_id;
+  }
+  if (!Object.keys(updates).length) {
+    const e = new Error('No fields to update');
+    e.status = 400;
+    throw e;
   }
 
   const { error } = await supabase

@@ -587,8 +587,8 @@
 /* Live goal strip */
 .kiosk-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin: 0;
 }
 
@@ -613,30 +613,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
   white-space: nowrap;
-}
-
-.kiosk-summary-eff.is-good {
-  background: var(--green-bg);
-}
-
-.kiosk-summary-eff.is-good dd {
-  color: var(--green-text);
-}
-
-.kiosk-summary-eff.is-ok {
-  background: var(--amber-bg);
-}
-
-.kiosk-summary-eff.is-ok dd {
-  color: var(--amber-text);
-}
-
-.kiosk-summary-eff.is-low {
-  background: var(--red-bg);
-}
-
-.kiosk-summary-eff.is-low dd {
-  color: var(--red-text);
 }
 
 /* Quantity */
@@ -747,11 +723,6 @@
   font-size: clamp(24px, 4.6dvh, 44px);
 }
 
-.kiosk-signed-eff.mt-efficiency-hero {
-  width: min(100%, 560px);
-  text-align: left;
-}
-
 .kiosk-signed-facts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -803,6 +774,11 @@
   flex-direction: column;
   gap: var(--k-gap);
   overflow: hidden;
+}
+
+.kiosk-side-hero {
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .kiosk-efficiency.mt-efficiency-hero {
@@ -1144,10 +1120,6 @@
   .kiosk-eyebrow,
   .kiosk-btn-label {
     display: none;
-  }
-
-  .kiosk-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .kiosk-topbar-actions .mes-btn {

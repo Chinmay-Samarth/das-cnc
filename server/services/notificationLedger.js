@@ -46,16 +46,21 @@ function isMissingLedgerTable(err) {
 
 async function loadUserStates(employeeId, notificationIds) {
   if (!isValidUUID(employeeId) || !notificationIds?.length) return new Map();
-  const { data, error } = await supabase
-    .from('notification_user_states')
-    .select('id, notification_id, employee_id, status, read_at, dismissed_at')
-    .eq('employee_id', employeeId)
-    .in('notification_id', notificationIds);
-  if (error) {
-    if (isMissingLedgerTable(error)) return new Map();
-    throw error;
+  // Long id lists overflow the request URL, so query in chunks.
+  const states = new Map();
+  for (let i = 0; i < notificationIds.length; i += 150) {
+    const { data, error } = await supabase
+      .from('notification_user_states')
+      .select('id, notification_id, employee_id, status, read_at, dismissed_at')
+      .eq('employee_id', employeeId)
+      .in('notification_id', notificationIds.slice(i, i + 150));
+    if (error) {
+      if (isMissingLedgerTable(error)) return new Map();
+      throw error;
+    }
+    for (const row of data || []) states.set(row.notification_id, row);
   }
-  return new Map((data || []).map((row) => [row.notification_id, row]));
+  return states;
 }
 
 /**

@@ -223,6 +223,15 @@ function RevTag({ edge, currentRevision }) {
   );
 }
 
+const RM_NAME_PARAMS = { display: 'name' };
+
+/** Raw materials are picked by grade + size name; tools are limited to this component. */
+function childFilterParams(childType, recordId) {
+  if (childType === 'raw-material') return RM_NAME_PARAMS;
+  if (childType === 'tool' && recordId) return { for_component: recordId };
+  return undefined;
+}
+
 function AddLineRow({ recordId, saving, onAdd }) {
   const [childType, setChildType] = useState('raw-material');
   const [childId, setChildId] = useState('');
@@ -283,7 +292,7 @@ function AddLineRow({ recordId, saving, onAdd }) {
             setChildLabel(sel.master_record_label || '');
             if (sel.unit) setUom(sel.unit);
           }}
-          filterParams={childType === 'tool' && recordId ? { for_component: recordId } : undefined}
+          filterParams={childFilterParams(childType, recordId)}
         />
       </td>
       <td>
@@ -329,12 +338,17 @@ function LineRow({ index, node, depth, currentRevision, readOnly, saving, onUpda
   const [quantity, setQuantity] = useState(String(edge?.quantity ?? ''));
   const [uom, setUom] = useState(edge?.uom || 'pcs');
   const [notes, setNotes] = useState(edge?.notes || '');
+  const [childId, setChildId] = useState(edge?.child_element_id || '');
+  const [childLabel, setChildLabel] = useState(label || '');
   const canEdit = !readOnly && isLocal && edge;
+  const canSwap = slug === 'raw-material';
 
   function startEdit() {
     setQuantity(String(edge?.quantity ?? ''));
     setUom(edge?.uom || 'pcs');
     setNotes(edge?.notes || '');
+    setChildId(edge?.child_element_id || '');
+    setChildLabel(label || '');
     setEditing(true);
   }
 
@@ -343,6 +357,7 @@ function LineRow({ index, node, depth, currentRevision, readOnly, saving, onUpda
       quantity: parseFloat(quantity),
       uom: uom.trim(),
       notes: notes.trim() || null,
+      ...(canSwap && childId && childId !== edge.child_element_id ? { child_element_id: childId } : {}),
     });
     if (ok) setEditing(false);
   }
@@ -360,11 +375,27 @@ function LineRow({ index, node, depth, currentRevision, readOnly, saving, onUpda
         <span className={`af-bom-type af-bom-type--${slug || 'unknown'}`}>{TYPE_LABELS[slug] || slug || '—'}</span>
       </td>
       <td>
-        <div className="af-bom-item" style={{ paddingLeft: depth * 18 }}>
-          {depth ? <span className="af-bom-branch" aria-hidden="true">↳</span> : null}
-          <span className="af-bom-item-label">{label}</span>
-          {!isLocal ? <span className="af-bom-sub">Sub-assembly BOM</span> : null}
-        </div>
+        {editing && canSwap ? (
+          <MasterItemSelect
+            masterSlug="raw-material"
+            category="raw_material"
+            value={childId}
+            label={childLabel}
+            filterParams={RM_NAME_PARAMS}
+            onChange={(sel) => {
+              if (!sel.master_record_id) return;
+              setChildId(sel.master_record_id);
+              setChildLabel(sel.master_record_label || '');
+              if (sel.unit) setUom(sel.unit);
+            }}
+          />
+        ) : (
+          <div className="af-bom-item" style={{ paddingLeft: depth * 18 }}>
+            {depth ? <span className="af-bom-branch" aria-hidden="true">↳</span> : null}
+            <span className="af-bom-item-label">{label}</span>
+            {!isLocal ? <span className="af-bom-sub">Sub-assembly BOM</span> : null}
+          </div>
+        )}
       </td>
       <td>
         {editing ? (

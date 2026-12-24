@@ -127,7 +127,16 @@ function orderNodesByPath(nodes, edges) {
   return ordered;
 }
 
-function rowsFromNodes(nodes, edges) {
+/** Component plans always start with the Raw Materials line, which holds the BOM. */
+function rowsFromNodes(nodes, edges, { withRawMaterial = false } = {}) {
+  const rows = planRowsFromNodes(nodes, edges);
+  if (withRawMaterial && !rows.some((r) => r.activity_type === 'raw_material')) {
+    return [emptyRow('raw_material'), ...rows];
+  }
+  return rows;
+}
+
+function planRowsFromNodes(nodes, edges) {
   const ordered = orderNodesByPath(nodes, edges).filter((n) => n.activity_type !== 'note');
   if (!ordered.length) {
     return [
@@ -614,10 +623,10 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
     const needsPlan = !forceDiagram && (!v || v.status === 'draft' || !nodes.length);
     setMode(needsPlan ? 'table' : 'diagram');
     if (needsPlan) {
-      setRows(rowsFromNodes(nodes, data.edges));
+      setRows(rowsFromNodes(nodes, data.edges, { withRawMaterial: bomEnabled }));
       setDraftState(v?.status === 'draft' && nodes.length ? 'saved' : null);
     }
-  }, []);
+  }, [bomEnabled]);
 
   const flushDraft = useCallback(async () => {
     clearTimeout(draftTimer.current);
@@ -766,7 +775,7 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
         console.error('Failed to load draft:', err);
       }
     }
-    setRows(rowsFromNodes(apiNodes, apiEdges));
+    setRows(rowsFromNodes(apiNodes, apiEdges, { withRawMaterial: bomEnabled }));
     setDraftState(null);
     setMode('table');
   }

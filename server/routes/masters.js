@@ -902,6 +902,25 @@ router.get('/:slug/lookup', wrap(async (req, res) => {
     return res.json(data ? [data] : [])
   }
 
+  if (master.slug === 'raw-material' && req.query.display === 'name') {
+    const { getRawMaterialNames } = require('../services/rawMaterialName');
+    const { data, error } = await supabase
+      .from('v_master_lookup')
+      .select('record_id, label')
+      .eq('master_slug', master.slug)
+      .limit(5000)
+    if (error) throw { status: 500, message: error.message }
+    const names = await getRawMaterialNames((data || []).map((r) => r.record_id))
+    const term = String(search).trim().toLowerCase()
+    const rows = (data || [])
+      .map((r) => ({ record_id: r.record_id, label: names.get(r.record_id) || r.label, code: r.label }))
+      .filter((r) => !term || r.label.toLowerCase().includes(term) || r.code.toLowerCase().includes(term))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+      .slice(0, 50)
+      .map(({ record_id, label }) => ({ record_id, label }))
+    return res.json(rows)
+  }
+
   if (master.slug === 'tool' && forComponent) {
     const { loadToolRecordIdsForComponent } = require('../services/masterFieldEngine');
     const allowedIds = await loadToolRecordIdsForComponent(forComponent);

@@ -23,8 +23,6 @@ import {
   ShopCardPrintDialog,
   Skeleton,
   appConfirm,
-  getGoalMood,
-  MOOD_META,
 } from '../components/mes';
 import { formatDisplayDate } from '../utils/dateFormat';
 import KioskNumPad from './kiosk/KioskNumPad';
@@ -135,7 +133,7 @@ function useClock() {
   return now;
 }
 
-function SidePanel({ board, loading, worker, workerToday }) {
+function SidePanel({ board, loading, worker, workerToday, focus }) {
   if (loading && !board) {
     return (
       <aside className="kiosk-side">
@@ -147,15 +145,22 @@ function SidePanel({ board, loading, worker, workerToday }) {
   const thresholds = board?.settings || {};
   const mine = worker && workerToday;
   const stats = mine ? workerToday : board?.wc_today;
+  const hero = focus || {
+    label: mine ? 'Your efficiency today' : 'Work center today',
+    efficiency: stats?.efficiency_pct ?? null,
+    sub: stats?.goal ? `${stats.good} / ${stats.goal} pcs vs goal` : 'No measured entries yet',
+  };
   return (
-    <aside className="kiosk-side" aria-label="Output today">
-      <EfficiencyHero
-        className="kiosk-efficiency"
-        thresholds={thresholds}
-        label={mine ? 'Your efficiency today' : 'Work center today'}
-        efficiency={stats?.efficiency_pct ?? null}
-        sub={stats?.goal ? `${stats.good} / ${stats.goal} pcs vs goal` : 'No measured entries yet'}
-      />
+    <aside className="kiosk-side" aria-label="Efficiency">
+      <div className="kiosk-side-hero" aria-live="polite">
+        <EfficiencyHero
+          className="kiosk-efficiency"
+          thresholds={thresholds}
+          label={hero.label}
+          efficiency={hero.efficiency}
+          sub={hero.sub}
+        />
+      </div>
       <KioskWorkerCard worker={worker} />
     </aside>
   );
@@ -415,7 +420,21 @@ export default function LotCardKioskPage() {
   const scrapNum = isInspection ? Number(scrap || 0) : 0;
   const goal = measure?.ok ? measure.goal_qty : null;
   const projected = goal != null ? efficiencyOf(qtyNum, goal) : null;
-  const projectedMood = MOOD_META[getGoalMood(projected, board?.settings || {})];
+
+  let efficiencyFocus = null;
+  if (step === 'signed' && result?.metrics) {
+    efficiencyFocus = {
+      label: 'This lot',
+      efficiency: result.metrics.efficiency_pct,
+      sub: `${result.signature?.good_qty} made · goal ${result.metrics.goal_qty} in ${formatDuration(result.metrics.worked_seconds)}`,
+    };
+  } else if (step === 'entry' && goal != null) {
+    efficiencyFocus = {
+      label: 'This entry',
+      efficiency: qtyNum > 0 ? projected : null,
+      sub: qtyNum > 0 ? `${qtyNum} / ${goal} pcs vs goal` : `Goal ${goal} pcs · enter what you made`,
+    };
+  }
 
   let blocker = '';
   if (component && !component.has_flow) blocker = 'This component has no active activity flow. Ask your manager.';
@@ -595,7 +614,6 @@ export default function LotCardKioskPage() {
   }, [result]);
 
   const wc = board?.work_center;
-  const thresholds = board?.settings || {};
 
   if (fatal) {
     return (
@@ -863,18 +881,6 @@ export default function LotCardKioskPage() {
                     <dt>Goal</dt>
                     <dd>{goal ?? '—'}</dd>
                   </div>
-                  <div className={`kiosk-summary-eff ${projected != null ? projectedMood.className : ''}`}>
-                    <dt>Efficiency</dt>
-                    <dd>
-                      {projected != null ? (
-                        <>
-                          <span aria-hidden>{projectedMood.emoji}</span> {projected}%
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </dd>
-                  </div>
                 </dl>
                 {measure?.ok && measure.window_start ? (
                   <p className="kiosk-hint">
@@ -949,15 +955,6 @@ export default function LotCardKioskPage() {
               <p className="kiosk-sub">
                 {[result.lot?.component_label, result.lot?.component_number].filter(Boolean).join(' · ')}
               </p>
-              {result.metrics ? (
-                <EfficiencyHero
-                  className="kiosk-efficiency kiosk-signed-eff"
-                  thresholds={thresholds}
-                  label="This lot"
-                  efficiency={result.metrics.efficiency_pct}
-                  sub={`${result.signature?.good_qty} made · goal ${result.metrics.goal_qty} in ${formatDuration(result.metrics.worked_seconds)}`}
-                />
-              ) : null}
               <dl className="kiosk-signed-facts">
                 <div>
                   <dt>Signed by</dt>
@@ -1009,7 +1006,13 @@ export default function LotCardKioskPage() {
           ) : null}
         </section>
 
-        <SidePanel board={board} loading={boardLoading} worker={worker} workerToday={workerToday} />
+        <SidePanel
+          board={board}
+          loading={boardLoading}
+          worker={worker}
+          workerToday={workerToday}
+          focus={efficiencyFocus}
+        />
       </div>
 
       {printOpen && printData ? (

@@ -108,7 +108,9 @@ download a final Supabase backup for the archive and downgrade or delete the pro
 ## E. Day-to-day after cutover
 
 - New SQL migrations: `deploy\postgres\apply-migrations.ps1` (asks for the `dascnc_owner`
-  password, applies pending files, re-grants, reloads PostgREST).
+  password, dumps the database to `C:\apps\backups\db\pre-migration`, applies each pending
+  file in its own transaction, re-grants, reloads PostgREST). Auto deploy runs it when a
+  pushed commit adds files to `server\migrations`. `-ListPending` shows what would run.
 - Backups: logs in `C:\apps\logs\backup`; failures appear in Event Viewer > Application,
   source `DasCncBackup`. `C:\apps\backups\last-nightly-success.txt` shows the last good night.
 - Monthly restore test runs automatically on the 1st; result in
