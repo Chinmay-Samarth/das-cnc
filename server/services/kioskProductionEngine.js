@@ -1,0 +1,467 @@
+const { getDb } = require('../lib/db');
+const { listMachinesForCenter } = require('./workCenterEngine');
+const { getCycleTime, listCycleTimesForMachines, labelsFor } = require('./machineCycleTimeEngine');
+const { getKioskSettings, loadShiftAttendance, plantDate } = require('./kioskSettingsEngine');
+const { computeWorkWindow, goalFor, efficiencyFor, parsePlantTime } = require('./kioskWorkWindow');
+const { resolveFirstSchedulableNode } = require('./activityFlowRoute');
+const { mintLotFromKiosk, lotCardLine } = require('./lotTravelerEngine');
+const {
+  verifyWorkerToken,
+  loadKioskLot,
+  signEntry,
+  recordLotEntry,
+  employeeNames,
+} = require('./kioskEngine');
+
+const supabase = getDb();
+
+const MACHINING = 'machining';
+const WAITING_LOT_STATUSES = ['staged', 'in_process', 'received'];
+
+function httpError(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+function toNumber(value) {
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function parsePieces(value, label) {
+  if (value === undefined || value === null || value === '') return 0;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw httpError(`${label} must be a whole number of 0 or more`);
+  return n;
+}
+
+function plantDayStartIso() {
+  return new Date(`${plantDate(0)}T00:00:00+05:30`).toISOString();
+}
+
+// ---------------------------------------------------------------------------
+// Component routing at this work center
+// ---------------------------------------------------------------------------
+
+async function activeFlowVersionId(componentId) {
+  const { data, error } = await supabase
+    .from('activity_flow_versions')
+    .select('id')
+    .eq('master_record_id', componentId)
+    .eq('status', 'active')
+    .maybeSingle();
+  if (error) throw error;
+  return data?.id || null;
+}
+
+/** new_lot when this work center runs the component's first operation; otherwise existing_lot. */
+async function componentRoute(workCenterId, componentId) {
+  const versionId = await activeFlowVersionId(componentId);
+  const firstNode = versionId ? await resolveFirstSchedulableNode(versionId) : null;
+  const isFirstHere = !!firstNode && firstNode.work_center_id === workCenterId;
+  return {
+    flow_version_id: versionId,
+    first_node: firstNode,
+    mode: isFirstHere ? 'new_lot' : 'existing_lot',
+  };
+}
+
+async function componentNames(ids) {
+  const { resolveComponentItemName } = require('./salesInvoiceEngine');
+  const pairs = await Promise.all(
+    ids.map(async (id) => [id, await resolveComponentItemName(id).catch(() => null)])
+  );
+  return Object.fromEntries(pairs);
+}
+
+async function waitingLots(workCenterId, componentId = null) {
+  let query = supabase
+    .from('production_lots')
+    .select('id, lot_number, master_record_id, quantity, status, current_activity_flow_node_id, created_at')
+    .eq('work_center_id', workCenterId)
+    .in('status', WAITING_LOT_STATUSES)
+    .order('created_at', { ascending: true })
+    .limit(200);
+  if (componentId) query = query.eq('master_record_id', componentId);
+  const { data: lots, error } = await query;
+  if (error) throw error;
+  if (!lots?.length) return [];
+
+  const nodeIds = [...new Set(lots.map((l) => l.current_activity_flow_node_id).filter(Boolean))];
+  const { data: nodes, error: nErr } = nodeIds.length
+    ? await supabase.from('activity_flow_nodes').select('id, label, activity_type, work_center_id').in('id', nodeIds)
+    : { data: [], error: null };
+  if (nErr) throw nErr;
+  const nodeById = Object.fromEntries((nodes || []).map((n) => [n.id, n]));
+
+  return lots
+    .map((l) => {
+      const node = nodeById[l.current_activity_flow_node_id];
+      return {
+        lot_id: l.id,
+        lot_number: l.lot_number,
+        component_id: l.master_record_id,
+        quantity: toNumber(l.quantity),
+        status: l.status,
+        operation_label: node?.label || null,
+        activity_type: node?.activity_type || null,
+        is_machining: node?.activity_type === MACHINING,
+        node_work_center_id: node?.work_center_id || null,
+      };
+    })
+    .filter((l) => l.node_work_center_id === workCenterId);
+}
+
+/** Machines on this work center, the components they have cycle times for, and lots waiting here. */
+async function getKioskCatalog(workCenterId) {
+  const machines = await listMachinesForCenter(workCenterId);
+  const rates = await listCycleTimesForMachines(machines.map((m) => m.machine_record_id));
+  const lots = await waitingLots(workCenterId);
+
+  const componentIds = [
+    ...new Set([...rates.map((r) => r.component_record_id), ...lots.map((l) => l.component_id)]),
+  ];
+  const [labels, names, routes] = await Promise.all([
+    labelsFor(componentIds),
+    componentNames(componentIds),
+    Promise.all(componentIds.map(async (id) => [id, await componentRoute(workCenterId, id)])),
+  ]);
+  const routeById = Object.fromEntries(routes);
+
+  const components = componentIds.map((id) => {
+    const route = routeById[id];
+    const compLots = lots.filter((l) => l.component_id === id);
+    return {
+      id,
+      number: labels[id] || null,
+      name: names[id] || null,
+      label: names[id] || labels[id] || 'Component',
+      mode: route.mode,
+      has_flow: !!route.flow_version_id,
+      operation_label: route.mode === 'new_lot' ? route.first_node?.label || null : null,
+      is_machining: route.mode === 'new_lot' ? route.first_node?.activity_type === MACHINING : null,
+      machines: rates
+        .filter((r) => r.component_record_id === id)
+        .map((r) => ({ machine_id: r.machine_record_id, cycle_time_seconds: r.cycle_time_seconds })),
+      waiting_lots: compLots.length,
+    };
+  });
+
+  components.sort((a, b) => String(a.label).localeCompare(String(b.label)));
+
+  return {
+    machines: machines.map((m) => ({ id: m.machine_record_id, label: m.label })),
+    components,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Measuring the work window
+// ---------------------------------------------------------------------------
+
+async function machineLabel(machineId) {
+  const labels = await labelsFor([machineId]);
+  return labels[machineId] || null;
+}
+
+/**
+ * Worked time, goal and efficiency for one entry on a machine.
+ * Returns { ok: false, blocker } instead of throwing so the preview can show it inline.
+ */
+async function measure(workCenterId, employeeId, machineId, componentId, good = 0) {
+  if (!machineId) return { ok: false, blocker: 'Pick the machine you worked on.' };
+  const machines = await listMachinesForCenter(workCenterId);
+  if (!machines.some((m) => m.machine_record_id === machineId)) {
+    return { ok: false, blocker: 'This machine is not on this work center.' };
+  }
+  const cycle = await getCycleTime(machineId, componentId);
+  if (!cycle) return { ok: false, blocker: 'No cycle time set for this machine; ask your manager.' };
+
+  const [attendance, settings] = await Promise.all([loadShiftAttendance(employeeId), getKioskSettings()]);
+  const punchIn = parsePlantTime(attendance?.punched_in_at);
+
+  let workerEntries = [];
+  let machineEntries = [];
+  if (punchIn) {
+    const sinceIso = punchIn.toISOString();
+    const [mine, others] = await Promise.all([
+      supabase
+        .from('lot_card_signatures')
+        .select('signed_at, machine_record_id, window_start')
+        .eq('employee_id', employeeId)
+        .is('voided_at', null)
+        .gte('signed_at', sinceIso)
+        .order('signed_at', { ascending: false }),
+      supabase
+        .from('lot_card_signatures')
+        .select('signed_at, employee_id')
+        .eq('machine_record_id', machineId)
+        .neq('employee_id', employeeId)
+        .is('voided_at', null)
+        .gte('signed_at', sinceIso)
+        .order('signed_at', { ascending: false }),
+    ]);
+    if (mine.error) throw mine.error;
+    if (others.error) throw others.error;
+    workerEntries = mine.data || [];
+    const names = await employeeNames((others.data || []).map((r) => r.employee_id));
+    machineEntries = (others.data || []).map((r) => ({
+      signed_at: r.signed_at,
+      employee_name: names[r.employee_id]?.full_name || null,
+    }));
+  }
+
+  const window = computeWorkWindow({
+    now: new Date(),
+    attendance,
+    machineId,
+    workerEntries,
+    machineEntries,
+    graceMinutes: settings.punch_out_grace_minutes,
+    openBreakCapMinutes: settings.open_break_cap_minutes,
+  });
+  if (!window.ok) return { ok: false, blocker: window.blocker, cycle_time_seconds: cycle };
+
+  const goal = goalFor(window.worked_seconds, cycle);
+  return {
+    ok: true,
+    attendance_record_id: attendance?.id || null,
+    machine_record_id: machineId,
+    component_record_id: componentId,
+    cycle_time_seconds: cycle,
+    window_start: window.window_start,
+    window_end: window.window_end,
+    worked_seconds: window.worked_seconds,
+    break_seconds: window.break_seconds,
+    grouped: window.grouped,
+    goal_qty: goal,
+    efficiency_pct: efficiencyFor(good, goal),
+  };
+}
+
+function signatureMetrics(m) {
+  return {
+    machine_record_id: m.machine_record_id,
+    component_record_id: m.component_record_id,
+    cycle_time_seconds: m.cycle_time_seconds,
+    window_start: m.window_start,
+    window_end: m.window_end,
+    worked_seconds: m.worked_seconds,
+    goal_qty: m.goal_qty,
+    efficiency_pct: m.efficiency_pct,
+  };
+}
+
+function summarize(rows) {
+  const good = rows.reduce((s, r) => s + toNumber(r.good_qty), 0);
+  const goal = rows.reduce((s, r) => s + toNumber(r.goal_qty), 0);
+  return { good, goal, entries: rows.length, efficiency_pct: efficiencyFor(good, goal) };
+}
+
+/** The worker's measured output this shift (entries with a goal). */
+async function workerToday(employeeId) {
+  const attendance = await loadShiftAttendance(employeeId);
+  const punchIn = parsePlantTime(attendance?.punched_in_at);
+  if (!punchIn) return summarize([]);
+  const { data, error } = await supabase
+    .from('lot_card_signatures')
+    .select('good_qty, goal_qty')
+    .eq('employee_id', employeeId)
+    .is('voided_at', null)
+    .not('goal_qty', 'is', null)
+    .gte('signed_at', punchIn.toISOString());
+  if (error) throw error;
+  return summarize(data || []);
+}
+
+async function workCenterToday(workCenterId) {
+  const { data, error } = await supabase
+    .from('lot_card_signatures')
+    .select('good_qty, goal_qty')
+    .eq('work_center_id', workCenterId)
+    .is('voided_at', null)
+    .not('goal_qty', 'is', null)
+    .gte('signed_at', plantDayStartIso());
+  if (error) throw error;
+  return summarize(data || []);
+}
+
+// ---------------------------------------------------------------------------
+// Preview + entry
+// ---------------------------------------------------------------------------
+
+async function previewEntry(workCenterId, managerId, body = {}) {
+  const worker = verifyWorkerToken(body.worker_token, workCenterId, managerId);
+  const componentId = String(body.component_id || '');
+  if (!componentId) throw httpError('Pick the component');
+  const route = await componentRoute(workCenterId, componentId);
+
+  const result = { mode: route.mode, has_flow: !!route.flow_version_id };
+  let isMachining = false;
+
+  if (route.mode === 'new_lot') {
+    result.operation = {
+      label: route.first_node?.label || null,
+      is_machining: route.first_node?.activity_type === MACHINING,
+    };
+    isMachining = result.operation.is_machining;
+  } else {
+    result.lots = await waitingLots(workCenterId, componentId);
+    if (body.lot_number) {
+      const info = await loadKioskLot(workCenterId, body.lot_number);
+      if (info.lot.master_record_id !== componentId) {
+        info.can_enter = false;
+        info.blocker = `Lot ${info.lot.lot_number} is a different component.`;
+      }
+      result.lot = info;
+      isMachining = info.operation?.activity_type === MACHINING;
+    }
+  }
+
+  result.needs_machine = isMachining;
+  if (isMachining && body.machine_id) {
+    result.measure = await measure(workCenterId, worker.employeeId, body.machine_id, componentId, 0);
+  }
+  result.worker_today = await workerToday(worker.employeeId);
+  return result;
+}
+
+async function requireMeasure(workCenterId, employeeId, machineId, componentId, good) {
+  const m = await measure(workCenterId, employeeId, machineId, componentId, good);
+  if (!m.ok) throw httpError(m.blocker, 409);
+  return m;
+}
+
+async function recordProductionEntry(workCenterId, managerId, body = {}) {
+  const worker = verifyWorkerToken(body.worker_token, workCenterId, managerId);
+  const componentId = String(body.component_id || '');
+  if (!componentId) throw httpError('Pick the component');
+  const machineId = body.machine_id ? String(body.machine_id) : null;
+  const good = parsePieces(body.good_qty, 'Produced quantity');
+  const route = await componentRoute(workCenterId, componentId);
+
+  let result;
+  let metrics = null;
+
+  if (route.mode === 'new_lot') {
+    const node = route.first_node;
+    if (!route.flow_version_id || !node) throw httpError('This component has no active activity flow.', 409);
+    if (good < 1) throw httpError('A new lot needs at least 1 good piece.');
+    if (node.activity_type === MACHINING) {
+      metrics = await requireMeasure(workCenterId, worker.employeeId, machineId, componentId, good);
+    }
+
+    const minted = await mintLotFromKiosk({
+      masterRecordId: componentId,
+      flowVersionId: route.flow_version_id,
+      sourceNodeId: node.id,
+      workCenterId,
+      quantity: good,
+      actorEmployeeId: worker.employeeId,
+    });
+    const lot = minted.lot;
+
+    let signature;
+    try {
+      signature = await signEntry({
+        production_lot_id: lot.id,
+        lot_number: lot.lot_number,
+        entry_kind: 'first_op',
+        activity_flow_node_id: node.id,
+        operation_label: node.label,
+        work_center_id: workCenterId,
+        employee_id: worker.employeeId,
+        kiosk_manager_id: managerId,
+        attendance_record_id: worker.attendanceId,
+        production_card_id: null,
+        production_op_card_id: null,
+        good_qty: good,
+        scrap_qty: 0,
+        ...(metrics ? signatureMetrics(metrics) : { component_record_id: componentId }),
+      });
+    } catch (err) {
+      // An unsigned lot must not exist; drop the freshly minted one.
+      await supabase.from('production_lot_op_completions').delete().eq('production_lot_id', lot.id);
+      await supabase.from('production_lots').delete().eq('id', lot.id);
+      throw err;
+    }
+    const print = await lotCardLine(lot, node.id);
+
+    result = {
+      new_lot: true,
+      completed_operation: true,
+      signature,
+      lot: {
+        id: lot.id,
+        lot_number: lot.lot_number,
+        quantity: toNumber(lot.quantity),
+        next_operation_label: minted.ready_for_dispatch ? 'Ready for dispatch' : minted.next_node?.label || null,
+      },
+      operation_label: node.label,
+      print: { card_operations: print.card_operations || [], card_line: print.card_line || null },
+    };
+  } else {
+    if (!body.lot_number) throw httpError('Pick the lot card you worked on.');
+    const info = await loadKioskLot(workCenterId, body.lot_number);
+    if (!info.can_enter) throw httpError(info.blocker, 409);
+    if (info.lot.master_record_id !== componentId) {
+      throw httpError(`Lot ${info.lot.lot_number} is a different component.`, 409);
+    }
+    const isMachining = info.operation?.activity_type === MACHINING;
+    const scrap = isMachining ? 0 : parsePieces(body.scrap_qty, 'Rejected quantity');
+    if (good + scrap <= 0) throw httpError('Enter the quantity');
+    if (isMachining) {
+      metrics = await requireMeasure(workCenterId, worker.employeeId, machineId, componentId, good);
+    }
+    result = await recordLotEntry(
+      workCenterId,
+      managerId,
+      worker,
+      { lot_number: info.lot.lot_number },
+      good,
+      scrap,
+      metrics ? signatureMetrics(metrics) : { component_record_id: componentId },
+      info
+    );
+  }
+
+  const [names, today, labels] = await Promise.all([
+    employeeNames([worker.employeeId]),
+    workerToday(worker.employeeId),
+    labelsFor([componentId, machineId].filter(Boolean)),
+  ]);
+  const { resolveComponentItemName } = require('./salesInvoiceEngine');
+  const componentName = await resolveComponentItemName(componentId).catch(() => null);
+
+  return {
+    ...result,
+    lot: {
+      ...result.lot,
+      component_label: componentName || labels[componentId] || result.lot?.component_label || null,
+      component_number: labels[componentId] || null,
+    },
+    employee: names[worker.employeeId] || null,
+    machine_label: machineId ? labels[machineId] || (await machineLabel(machineId)) : null,
+    metrics: metrics
+      ? {
+          cycle_time_seconds: metrics.cycle_time_seconds,
+          window_start: metrics.window_start,
+          window_end: metrics.window_end,
+          worked_seconds: metrics.worked_seconds,
+          break_seconds: metrics.break_seconds,
+          goal_qty: metrics.goal_qty,
+          efficiency_pct: metrics.efficiency_pct,
+        }
+      : null,
+    worker_today: today,
+  };
+}
+
+module.exports = {
+  getKioskCatalog,
+  previewEntry,
+  recordProductionEntry,
+  workerToday,
+  workCenterToday,
+};

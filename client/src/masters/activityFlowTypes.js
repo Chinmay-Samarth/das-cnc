@@ -53,5 +53,8 @@ export const OUTSOURCE_TYPES = new Set(['outsource']);
 
 export const TERMINAL_DISPATCH_TYPES = new Set(['dispatch']);
 
+/** Steps that carry lead days (every operation, including outsource). The first one has no deadline. */
+export const LEAD_DAY_TYPES = new Set([...SCHEDULABLE_TYPES, ...OUTSOURCE_TYPES]);
+
 /** Only one card of these types per component flow */
 export const SINGLE_PER_FLOW_TYPES = new Set(['raw_material']);

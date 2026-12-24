@@ -3,6 +3,7 @@ import { useAuth } from '../../auth/authContext';
 import { useEffect, useState } from 'react';
 import { LogOut, ChevronDown, Plus } from 'lucide-react';
 import { HOME_TAB, useNavTabs } from './navTabs';
+import AccountSettingsMenu from './AccountSettingsMenu';
 
 const STORAGE_KEY = 'das-sidebar-open-sections';
 
@@ -199,13 +200,26 @@ export default function Sidebar({ onNavigate }) {
       </nav>
 
       <div className="sidebar-footer">
-        <div className="sidebar-avatar" aria-hidden>
-          {initials}
-        </div>
-        <div className="sidebar-user-info">
-          <span className="sidebar-user">{user?.name}</span>
-          <span className="sidebar-user-role">{user?.job_description || 'Worker'}</span>
-        </div>
+        <AccountSettingsMenu className="sidebar-account" onNavigate={onNavigate}>
+          {({ open, toggle }) => (
+            <button
+              type="button"
+              className={`sidebar-account-btn${open ? ' is-open' : ''}`}
+              onClick={toggle}
+              aria-haspopup="menu"
+              aria-expanded={open}
+              aria-label="Account settings"
+            >
+              <span className="sidebar-avatar" aria-hidden>
+                {initials}
+              </span>
+              <span className="sidebar-user-info">
+                <span className="sidebar-user">{user?.name}</span>
+                <span className="sidebar-user-role">{user?.job_description || 'Worker'}</span>
+              </span>
+            </button>
+          )}
+        </AccountSettingsMenu>
         <button type="button" className="logout-btn" onClick={logout} aria-label="Log out">
           <LogOut size={15} />
         </button>

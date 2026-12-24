@@ -35,17 +35,7 @@ async function sumWipStock(masterRecordId) {
     .eq('master_record_id', masterRecordId)
     .in('status', ['in_process', 'staged', 'at_supplier', 'received']);
   if (error) throw error;
-  const lotQty = (lots || []).reduce((s, l) => s + toNumber(l.quantity), 0);
-
-  const { data: unfinished, error: uErr } = await supabase
-    .from('inventory_stock')
-    .select('current_stock')
-    .eq('item_category', 'unfinished_lot')
-    .eq('master_record_id', masterRecordId);
-  if (uErr) throw uErr;
-  // Prefer unfinished inventory if present; otherwise lot qty is WIP
-  const unfinishedQty = (unfinished || []).reduce((s, r) => s + toNumber(r.current_stock), 0);
-  return unfinishedQty > 0 ? unfinishedQty : lotQty;
+  return (lots || []).reduce((s, l) => s + toNumber(l.quantity), 0);
 }
 
 /**

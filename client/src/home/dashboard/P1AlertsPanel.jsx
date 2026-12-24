@@ -17,7 +17,9 @@ const TYPE_LABEL = {
   girn_ready_for_approval: 'GIRN approval',
   girn_approved: 'GIRN approved',
   invoice_overdue: 'Invoice',
+  purchase_invoice_overdue: 'Purchase due',
   op1_schedule_delay: 'Op1 delay',
+  operation_overdue: 'Overdue op',
   outsource_lead_delay: 'Outsource',
   horizon_wave_renewed: 'Wave renew',
   horizon_wave_stuck: 'Wave stuck',
@@ -39,6 +41,9 @@ function destFor(n) {
   if (n.type === 'girn_approved') {
     return n.payload?.girn_id ? `/girn/${n.payload.girn_id}` : '/girn';
   }
+  if (n.type === 'operation_overdue' && n.payload?.master_record_id) {
+    return `/masters/component/records/${n.payload.master_record_id}?view=stock`;
+  }
   return '/notifications?priority=1';
 }
 
@@ -50,8 +55,11 @@ function mergeAlerts(alerts, inventory) {
   for (const n of alerts?.items || []) {
     if (n?.id && !byId.has(n.id)) byId.set(n.id, n);
   }
+  const pinned = (n) => (n.type === 'operation_overdue' ? 0 : 1);
   return [...byId.values()].sort(
-    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    (a, b) =>
+      pinned(a) - pinned(b) ||
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
   );
 }
 
@@ -92,7 +100,8 @@ export default function P1AlertsPanel({ alerts, inventory }) {
                   status={
                     n.type === 'insufficient_stock' ||
                     n.type === 'reorder_purchase_required' ||
-                    n.type === 'predictive_reorder'
+                    n.type === 'predictive_reorder' ||
+                    n.type === 'operation_overdue'
                       ? 'OVERDUE'
                       : 'READY'
                   }

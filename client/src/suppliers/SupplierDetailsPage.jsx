@@ -369,7 +369,6 @@ export default function SupplierDetailsPage() {
     try {
       const payload = new FormData();
       Object.entries(formData).forEach(([key, value]) => {
-        if (key === 'lead_time_days' && !supplier?.is_outsource_supplier) return;
         if (typeof value === 'boolean') {
           payload.append(key, value ? 'true' : 'false');
         } else {
@@ -647,16 +646,14 @@ export default function SupplierDetailsPage() {
                             : null
                         }
                       />
-                      {supplier.is_outsource_supplier ? (
-                        <DetailItem
-                          label="Lead days"
-                          value={
-                            supplier.lead_time_days != null && supplier.lead_time_days !== ''
-                              ? `${supplier.lead_time_days} days`
-                              : 'Not set'
-                          }
-                        />
-                      ) : null}
+                      <DetailItem
+                        label="Purchase lead days"
+                        value={
+                          supplier.lead_time_days != null && supplier.lead_time_days !== ''
+                            ? `${supplier.lead_time_days} days`
+                            : 'Not set'
+                        }
+                      />
                       <DetailItem label="Payment Details" value={supplier.payment_details} />
                     </div>
                   </div>
@@ -1088,22 +1085,20 @@ export default function SupplierDetailsPage() {
               />
             </label>
 
-            {supplier.is_outsource_supplier ? (
-              <label htmlFor="lead_time_days">
-                Lead days
-                <input
-                  id="lead_time_days"
-                  type="number"
-                  min="0"
-                  step="1"
-                  name="lead_time_days"
-                  value={formData.lead_time_days}
-                  onChange={handleChange}
-                  placeholder="e.g., 7"
-                  disabled={submitting}
-                />
-              </label>
-            ) : null}
+            <label htmlFor="lead_time_days">
+              Purchase lead days
+              <input
+                id="lead_time_days"
+                type="number"
+                min="0"
+                step="1"
+                name="lead_time_days"
+                value={formData.lead_time_days}
+                onChange={handleChange}
+                placeholder="e.g., 7"
+                disabled={submitting}
+              />
+            </label>
 
             <label htmlFor="payment_details">
               Payment Details

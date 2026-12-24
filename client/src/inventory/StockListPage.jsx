@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../api/client';
 import { GIRN_CATEGORIES } from '../girn/girnCategoryConfig';
-import StatTile from '../components/shared/StatTile';
 import { ListPage, EmptyState, SkeletonList } from '../components/mes';
 import { useSocket } from '../socket/socketContext';
 import { formatDisplayDateTime } from '../utils/dateFormat';
@@ -19,7 +18,6 @@ const CATEGORY_OPTIONS = Object.entries(GIRN_CATEGORIES)
 const CATEGORY_COLORS = {
   raw_material: '#3730a3',
   component: '#166534',
-  unfinished_lot: '#0f766e',
   tool: '#854d0e',
   oil: '#1d4ed8',
   gauge: '#9d174d',
@@ -119,6 +117,14 @@ export default function StockListPage() {
     else { setSortKey(key); setSortAsc(false); }
   };
 
+  const openRow = (row) => {
+    if (row.item_category === 'component' && row.master_record_id) {
+      navigate(`/masters/component/records/${row.master_record_id}?view=stock`);
+    } else {
+      navigate(`/stock/${row.id}`);
+    }
+  };
+
   const sortArrow = (key) => (sortKey === key ? (sortAsc ? ' ▲' : ' ▼') : '');
 
   const summaryByCategory = Object.fromEntries(summary.map((s) => [s.category, s]));
@@ -128,11 +134,10 @@ export default function StockListPage() {
     <ListPage
       eyebrow="Inventory"
       title="Stock"
-      subtitle="Current balances by item and lot. Click a row for movement history."
+      subtitle="Current balances by item and lot. Click a component to see stock at each workflow step."
       error={error}
     >
-      <section className="summary-single-card" style={{ marginBottom: 16, padding: 0, border: 'none', background: 'transparent' }}>
-        <h2 style={{ marginTop: 0 }}>By category</h2>
+      <section className="stock-category-section" aria-label="Stock by category">
         <div className="inventory-metrics-grid">
           {CATEGORY_OPTIONS.map(({ value, label }) => {
             const entry = summaryByCategory[value] || { total_rows: 0, total_qty: 0 };
@@ -141,25 +146,15 @@ export default function StockListPage() {
               <button
                 key={value}
                 type="button"
+                className={`stock-category-tile${active ? ' is-active' : ''}`}
+                aria-pressed={active}
                 onClick={() => setCategoryFilter(active ? 'all' : value)}
-                style={{
-                  border: active ? '2px solid #3730a3' : '1px solid #e5e7eb',
-                  borderRadius: 12,
-                  padding: 8,
-                  background: active ? '#eef2ff' : '#fff',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                }}
               >
-                <StatTile
-                  label={label}
-                  value={fmt(entry.total_qty)}
-                  accent={CATEGORY_COLORS[value]}
-                  fontSize= {'35px'}
-                />
-                <p className="muted" style={{ fontSize: 12, margin: '4px 0 0' }}>
+                <span className="stock-category-tile-label">{label}</span>
+                <span className="stock-category-tile-value">{fmt(entry.total_qty)}</span>
+                <span className="stock-category-tile-meta">
                   {entry.total_rows} lot{entry.total_rows === 1 ? '' : 's'}
-                </p>
+                </span>
               </button>
             );
           })}
@@ -220,16 +215,12 @@ export default function StockListPage() {
                     key={row.id}
                     role="button"
                     tabIndex={0}
-                    style={{
-                      cursor: 'pointer',
-                      background:
-                        highlightMasterId && row.master_record_id === highlightMasterId
-                          ? '#fef9c3'
-                          : undefined,
-                    }}
-                    onClick={() => navigate(`/stock/${row.id}`)}
+                    className={`stock-row${
+                      highlightMasterId && row.master_record_id === highlightMasterId ? ' is-highlighted' : ''
+                    }`}
+                    onClick={() => openRow(row)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') navigate(`/stock/${row.id}`);
+                      if (e.key === 'Enter' || e.key === ' ') openRow(row);
                     }}
                   >
                     <td className="col-sno">{(page - 1) * LIMIT + index + 1}</td>

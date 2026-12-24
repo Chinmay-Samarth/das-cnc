@@ -53,6 +53,7 @@ const TYPE_META = {
   sales_invoice_tally_unsynced: { icon: FileText, label: 'Sales Tally sync', category: 'finance' },
   rm_rate_increase: { icon: FileText, label: 'RM rate increase', category: 'finance' },
   op1_schedule_delay: { icon: Timer, label: 'Op1 delay', category: 'production' },
+  operation_overdue: { icon: Timer, label: 'Overdue op', category: 'production' },
   outsource_lead_delay: { icon: Truck, label: 'Outsource delay', category: 'production' },
   horizon_wave_renewed: { icon: Waves, label: 'Wave renew', category: 'production' },
   horizon_wave_stuck: { icon: Factory, label: 'Wave stuck', category: 'production' },
@@ -235,6 +236,10 @@ function navigateForNotification(navigate, n) {
   }
   if (n.employee_id) {
     navigate(`/employees/${n.employee_id}`);
+    return;
+  }
+  if (n.type === 'operation_overdue' && p.master_record_id) {
+    navigate(`/masters/component/records/${p.master_record_id}?view=stock`);
     return;
   }
   if (n.type === 'outsource_lead_delay') {

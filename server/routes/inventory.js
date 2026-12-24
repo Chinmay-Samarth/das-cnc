@@ -5,6 +5,7 @@ const {
   getStockSummary,
   getStockById,
   getLedger,
+  getComponentPipeline,
 } = require('../services/inventoryQueryEngine');
 const { reconcileAllStockFromLedger } = require('../services/backflushEngine');
 
@@ -63,6 +64,17 @@ router.get('/stock/:stockId', async (req, res) => {
   } catch (err) {
     console.error('Inventory stock detail error:', err);
     return res.status(500).json({ error: 'Unable to load stock detail' });
+  }
+});
+
+router.get('/component/:masterRecordId/pipeline', async (req, res) => {
+  try {
+    const pipeline = await getComponentPipeline(req.params.masterRecordId);
+    return res.json(pipeline);
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    console.error('Component pipeline error:', err);
+    return res.status(500).json({ error: 'Unable to load component stock pipeline' });
   }
 });
 

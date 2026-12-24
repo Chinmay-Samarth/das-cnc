@@ -128,65 +128,10 @@ async function applyInventoryMove({
   return ledgerRow.id;
 }
 
-async function receiveUnfinishedLot(lot, completedNodeId, note = '') {
-  if (!lot?.id || !lot.master_record_id) return null;
-  const eventType = 'receive_unfinished';
-  if (await hasLotInventoryEvent(lot.id, eventType, completedNodeId)) return null;
-
-  const qty = toNumber(lot.quantity);
-  if (!(qty > 0)) return null;
-
-  const ledgerId = await applyInventoryMove({
-    itemCategory: 'unfinished_lot',
-    masterRecordId: lot.master_record_id,
-    lotNumber: lot.lot_number,
-    delta: qty,
-    reason: 'production_wip_receive',
-    referenceId: lot.id,
-    note: note || `Unfinished lot parked after op (${lot.lot_number})`,
-  });
-  await recordLotInventoryEvent(lot.id, eventType, completedNodeId, ledgerId);
-  return ledgerId;
-}
-
-async function issueUnfinishedLot(lot, nextNodeId, note = '') {
-  if (!lot?.id || !lot.master_record_id) return null;
-  const eventType = 'issue_unfinished';
-  if (await hasLotInventoryEvent(lot.id, eventType, nextNodeId)) return null;
-
-  const qty = toNumber(lot.quantity);
-  if (!(qty > 0)) return null;
-
-  const ledgerId = await applyInventoryMove({
-    itemCategory: 'unfinished_lot',
-    masterRecordId: lot.master_record_id,
-    lotNumber: lot.lot_number,
-    delta: -qty,
-    reason: 'production_wip_issue',
-    referenceId: lot.id,
-    note: note || `Unfinished lot issued to next op (${lot.lot_number})`,
-  });
-  await recordLotInventoryEvent(lot.id, eventType, nextNodeId, ledgerId);
-  return ledgerId;
-}
-
 async function receiveFinishedComponent(lot, note = '') {
   if (!lot?.id || !lot.master_record_id) return null;
   const eventType = 'receive_finished';
   if (await hasLotInventoryEvent(lot.id, eventType, null)) return null;
-
-  const unfinishedExists = await findStockRow('unfinished_lot', lot.master_record_id, lot.lot_number);
-  if (unfinishedExists && toNumber(unfinishedExists.current_stock) > 0) {
-    await applyInventoryMove({
-      itemCategory: 'unfinished_lot',
-      masterRecordId: lot.master_record_id,
-      lotNumber: lot.lot_number,
-      delta: -toNumber(unfinishedExists.current_stock),
-      reason: 'production_wip_clear',
-      referenceId: lot.id,
-      note: `Clear unfinished before FG receive (${lot.lot_number})`,
-    });
-  }
 
   const qty = toNumber(lot.quantity);
   if (!(qty > 0)) return null;
@@ -227,8 +172,6 @@ async function issueFinishedComponent(lot, note = '') {
 
 module.exports = {
   applyInventoryMove,
-  receiveUnfinishedLot,
-  issueUnfinishedLot,
   receiveFinishedComponent,
   issueFinishedComponent,
   hasLotInventoryEvent,

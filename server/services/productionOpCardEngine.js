@@ -498,20 +498,14 @@ async function startOpCard(opCardId, actorEmployeeId, { isManager = false } = {}
   const now = new Date().toISOString();
   const isOp1 = !op.production_lot_id;
 
-  // Issue unfinished WIP when starting a lot op at next machining step
+  // Starting a lot op at the next machining step takes the parked lot into process
   if (!isOp1 && op.production_lot_id && op.status !== 'RUNNING') {
     const { data: lotRow } = await supabase
       .from('production_lots')
-      .select('*')
+      .select('id, status')
       .eq('id', op.production_lot_id)
       .maybeSingle();
     if (lotRow?.status === 'staged') {
-      const { issueUnfinishedLot } = require('./inventoryProductionEngine');
-      try {
-        await issueUnfinishedLot(lotRow, op.activity_flow_node_id);
-      } catch (invErr) {
-        throw invErr;
-      }
       await supabase
         .from('production_lots')
         .update({

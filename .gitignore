@@ -7,6 +7,12 @@ server/node_modules/
 server/.env
 client/.env
 client/.env.production
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
 .DS_Store
 supabase/
 plan.md
+.cursor/

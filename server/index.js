@@ -97,6 +97,7 @@ app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/search', require('./routes/search'));
 app.use('/api/image-library', require('./routes/imageLibrary'));
 app.use('/api/work-centers', require('./routes/workCenters'));
+app.use('/api/machines', require('./routes/machines'));
 app.use('/api/blanket-pos', require('./routes/blanketPos'));
 app.use('/api/purchase-orders', require('./routes/purchaseOrders'));
 app.use('/api/tool-instances', require('./routes/toolInstances'));

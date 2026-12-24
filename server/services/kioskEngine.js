@@ -10,6 +10,8 @@ const {
   lotCardLine,
 } = require('./lotTravelerEngine');
 const { resolveFirstSchedulableNode } = require('./activityFlowRoute');
+const { getKioskSettings, loadShiftAttendance } = require('./kioskSettingsEngine');
+const { parsePlantTime, plantClock } = require('./kioskWorkWindow');
 
 const supabase = getDb();
 // Distinct key so a worker token is never accepted as a normal login token.
@@ -23,9 +25,6 @@ const BAD_CODE_LOCK_MS = 60 * 1000;
 const OPEN_CARD_STATUSES = ['READY', 'RUNNING', 'OVERDUE'];
 const OPEN_OP_CARD_STATUSES = ['READY', 'RUNNING'];
 const QTY_EPSILON = 1e-9;
-// Temporarily off: workers can sign lot cards without a biometric punch-in today.
-// The punch-in is still linked to the signature when one exists. Set true to enforce.
-const REQUIRE_PUNCH_IN = false;
 
 const LOT_BLOCKERS = {
   merged: 'This lot was merged into another lot.',
@@ -94,20 +93,6 @@ function recordBadCode(key) {
 // ---------------------------------------------------------------------------
 // Worker identity
 // ---------------------------------------------------------------------------
-
-async function findOpenAttendance(employeeId) {
-  const { data, error } = await supabase
-    .from('attendance_records')
-    .select('id, shift_date, punched_in_at, punched_out_at, status')
-    .eq('employee_id', employeeId)
-    .in('shift_date', [plantDate(0), plantDate(-1)])
-    .not('punched_in_at', 'is', null)
-    .order('shift_date', { ascending: false });
-  if (error) throw error;
-  const rows = data || [];
-  const open = rows.find((r) => !r.punched_out_at);
-  return { open: open || null, punchedOutToday: rows.some((r) => r.shift_date === plantDate(0)) };
-}
 
 function signWorkerToken({ employeeId, workCenterId, attendanceId, managerId }) {
   return jwt.sign(
@@ -183,17 +168,26 @@ async function identifyWorker(workCenterId, managerId, rawCode) {
     );
   }
 
-  const { open, punchedOutToday } = await findOpenAttendance(employee.id);
-  if (!open && REQUIRE_PUNCH_IN) {
-    throw httpError(
-      punchedOutToday
-        ? `${employee.full_name} has already punched out today.`
-        : `${employee.full_name} has not punched in today. Punch in on the biometric first.`,
-      403
-    );
+  const open = await loadShiftAttendance(employee.id);
+  if (!open) {
+    throw httpError(`${employee.full_name} has not punched in today. Punch in on the biometric first.`, 403);
+  }
+  if (open.punched_out_at) {
+    const { punch_out_grace_minutes: grace } = await getKioskSettings();
+    const punchedOut = parsePlantTime(open.punched_out_at);
+    if (punchedOut && Date.now() - punchedOut.getTime() > grace * 60 * 1000) {
+      throw httpError(
+        `${employee.full_name} punched out at ${plantClock(punchedOut)}. Lot cards can be signed up to ${grace} minutes after punch-out; ask your manager.`,
+        403
+      );
+    }
   }
 
+  const { workerToday } = require('./kioskProductionEngine');
+  const today = await workerToday(employee.id);
+
   return {
+    worker_today: today,
     employee: {
       id: employee.id,
       full_name: employee.full_name,
@@ -203,13 +197,16 @@ async function identifyWorker(workCenterId, managerId, rawCode) {
       department: employee.departments?.name || null,
       shift_name: employee.shifts?.name || null,
     },
-    attendance: open
-      ? { id: open.id, shift_date: open.shift_date, punched_in_at: open.punched_in_at }
-      : null,
+    attendance: {
+      id: open.id,
+      shift_date: open.shift_date,
+      punched_in_at: parsePlantTime(open.punched_in_at)?.toISOString() || null,
+      punched_out_at: parsePlantTime(open.punched_out_at)?.toISOString() || null,
+    },
     worker_token: signWorkerToken({
       employeeId: employee.id,
       workCenterId,
-      attendanceId: open?.id || null,
+      attendanceId: open.id,
       managerId,
     }),
     expires_in: WORKER_TOKEN_TTL_SECONDS,
@@ -632,17 +629,15 @@ async function verifyLotSignatureChain(lotId) {
 // Entries
 // ---------------------------------------------------------------------------
 
-/** A lot parked (staged) at this op is issued from WIP stock before it can be completed. */
-async function ensureLotInProcess(lotId, nodeId) {
+/** A lot parked (staged) at this op is moved to in process before it can be completed. */
+async function ensureLotInProcess(lotId) {
   const { data: lotRow, error } = await supabase
     .from('production_lots')
-    .select('*')
+    .select('id, status')
     .eq('id', lotId)
     .single();
   if (error) throw error;
   if (lotRow.status !== 'staged') return;
-  const { issueUnfinishedLot } = require('./inventoryProductionEngine');
-  await issueUnfinishedLot(lotRow, nodeId);
   const { error: upErr } = await supabase
     .from('production_lots')
     .update({ status: 'in_process' })
@@ -714,8 +709,8 @@ async function recordFirstOpEntry(workCenterId, managerId, worker, body, good, s
   };
 }
 
-async function recordLotEntry(workCenterId, managerId, worker, body, good, scrap) {
-  const info = await loadKioskLot(workCenterId, body.lot_number);
+async function recordLotEntry(workCenterId, managerId, worker, body, good, scrap, extraSig = {}, preloaded = null) {
+  const info = preloaded || (await loadKioskLot(workCenterId, body.lot_number));
   if (!info.can_enter) throw httpError(info.blocker, 409);
 
   const entered = good + scrap;
@@ -742,7 +737,7 @@ async function recordLotEntry(workCenterId, managerId, worker, body, good, scrap
     const newGood = info.done_good + good;
     const newScrap = info.done_scrap + scrap;
     if (newGood + newScrap >= info.target - QTY_EPSILON) {
-      await ensureLotInProcess(lotId, nodeId);
+      await ensureLotInProcess(lotId);
       advance = await completeLotOp(
         lotId,
         { good_qty: newGood, scrap_qty: newScrap },
@@ -764,7 +759,7 @@ async function recordLotEntry(workCenterId, managerId, worker, body, good, scrap
       if (error) throw error;
     }
   } else {
-    await ensureLotInProcess(lotId, nodeId);
+    await ensureLotInProcess(lotId);
     advance = await completeLotOp(
       lotId,
       { good_qty: good, scrap_qty: scrap },
@@ -788,6 +783,7 @@ async function recordLotEntry(workCenterId, managerId, worker, body, good, scrap
     production_op_card_id: info.op_card?.id || null,
     good_qty: good,
     scrap_qty: scrap,
+    ...extraSig,
   });
 
   let nextLabel = null;
@@ -931,9 +927,12 @@ async function listRecentEntries(workCenterId, limit = 5) {
 
 async function getKioskBoard(workCenterId) {
   const { getWCCommand } = require('./productionCampaignEngine');
-  const [cmd, recent] = await Promise.all([
+  const { workCenterToday } = require('./kioskProductionEngine');
+  const [cmd, recent, settings, wcToday] = await Promise.all([
     getWCCommand(workCenterId),
     listRecentEntries(workCenterId, 5),
+    getKioskSettings(),
+    workCenterToday(workCenterId),
   ]);
   const todayCard = cmd.today_card || null;
   return {
@@ -947,11 +946,17 @@ async function getKioskBoard(workCenterId) {
     has_active:
       (!!todayCard && todayCard.status !== 'COMPLETED') || (cmd.incoming_ops || []).length > 0,
     recent,
+    settings,
+    wc_today: wcToday,
   };
 }
 
 module.exports = {
   plantDate,
+  isInspectionType,
+  employeeNames,
+  signEntry,
+  recordLotEntry,
   identifyWorker,
   verifyWorkerToken,
   loadKioskLot,

@@ -2,6 +2,7 @@ const { getDb } = require('../lib/db');
 const {
   ACTIVITY_TYPES,
   SCHEDULABLE_TYPES,
+  PATH_GATE_TYPES,
   EDGE_KINDS,
   INSPECTION_KINDS,
   DEFAULT_LABELS,
@@ -240,6 +241,7 @@ async function cloneVersionRevision(sourceVersion, createdBy) {
           inspection_kind: n.inspection_kind,
           supplier_id: n.supplier_id,
           lead_time_days: n.lead_time_days,
+          min_ship_qty: n.min_ship_qty,
           position_x: n.position_x,
           position_y: n.position_y,
           notes: n.notes,
@@ -303,6 +305,15 @@ function parseOptionalNumber(value, field, { min = 0, allowNull = true } = {}) {
   const num = Number(value);
   if (!Number.isFinite(num)) throw httpError(`${field} must be a number`);
   if (num < min) throw httpError(`${field} must be >= ${min}`);
+  return num;
+}
+
+/** Lead days: whole days, 1 or more, or null when not set. */
+function parseLeadDays(value, field = 'lead_time_days') {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const num = Number(value);
+  if (!Number.isInteger(num) || num < 1) throw httpError(`${field} must be a whole number of days, 1 or more`);
   return num;
 }
 
@@ -373,7 +384,7 @@ function validateNodeFields(payload, { partial = false, existing = null } = {}) 
   }
 
   if (payload.lead_time_days !== undefined) {
-    fields.lead_time_days = parseOptionalNumber(payload.lead_time_days, 'lead_time_days');
+    fields.lead_time_days = parseLeadDays(payload.lead_time_days);
   }
 
   if (payload.min_ship_qty !== undefined) {
@@ -400,34 +411,19 @@ function validateNodeFields(payload, { partial = false, existing = null } = {}) 
   }
 
   const effectiveType = fields.activity_type || existing?.activity_type;
-  const effectiveLead =
-    fields.lead_time_days !== undefined ? fields.lead_time_days : existing?.lead_time_days;
   const effectiveMinShip =
     fields.min_ship_qty !== undefined ? fields.min_ship_qty : existing?.min_ship_qty;
 
-  // Outsource requires lead_time + min_ship_qty on create; schedulable WC on activate
+  // Outsource requires min_ship_qty; lead days are checked per path on activate
   if (effectiveType === 'outsource' && !partial) {
-    if (effectiveLead == null) {
-      throw httpError('outsource requires lead_time_days');
-    }
     if (effectiveMinShip == null || !(Number(effectiveMinShip) > 0)) {
       throw httpError('outsource requires min_ship_qty');
     }
   }
 
   if (partial && effectiveType === 'outsource') {
-    if (fields.lead_time_days !== undefined && fields.lead_time_days == null) {
-      throw httpError('outsource requires lead_time_days');
-    }
     if (fields.min_ship_qty !== undefined && (fields.min_ship_qty == null || !(Number(fields.min_ship_qty) > 0))) {
       throw httpError('outsource requires min_ship_qty');
-    }
-    if (
-      fields.activity_type === 'outsource' &&
-      effectiveLead == null &&
-      fields.lead_time_days === undefined
-    ) {
-      throw httpError('outsource requires lead_time_days');
     }
     if (
       fields.activity_type === 'outsource' &&
@@ -525,12 +521,8 @@ async function updateNode(masterRecordId, nodeId, payload, createdBy) {
   const fields = validateNodeFields(payload, { partial: true, existing });
   if (!Object.keys(fields).length) throw httpError('No fields to update');
 
-  // If switching to outsource without lead_time in payload, keep existing or fail
   const nextType = fields.activity_type || existing.activity_type;
   if (nextType === 'outsource') {
-    const lead =
-      fields.lead_time_days !== undefined ? fields.lead_time_days : existing.lead_time_days;
-    if (lead == null) throw httpError('outsource requires lead_time_days');
     const minShip =
       fields.min_ship_qty !== undefined ? fields.min_ship_qty : existing.min_ship_qty;
     if (minShip == null || !(Number(minShip) > 0)) {
@@ -729,11 +721,6 @@ async function activateVersion(versionId, masterRecordId) {
         `Cannot activate: "${node.label}" (outsource) must not have a work center — use Outsourcing tab`
       );
     }
-    if (node.activity_type === 'outsource' && node.lead_time_days == null) {
-      throw httpError(
-        `Cannot activate: "${node.label}" (outsource) requires lead_time_days`
-      );
-    }
     if (
       node.activity_type === 'outsource' &&
       (node.min_ship_qty == null || !(Number(node.min_ship_qty) > 0))
@@ -760,6 +747,13 @@ async function activateVersion(versionId, masterRecordId) {
     throw httpError(
       'Cannot activate: Dispatch must be the last traveler node on the primary path'
     );
+  }
+
+  const operations = plan.path.filter((n) => PATH_GATE_TYPES.has(n.activity_type));
+  for (const node of operations.slice(1)) {
+    if (!(Number(node.lead_time_days) >= 1)) {
+      throw httpError(`Cannot activate: "${node.label}" requires lead days (1 or more)`);
+    }
   }
 
   // Sync sequence from primary-path order so display matches routing
@@ -797,7 +791,7 @@ async function activateVersion(versionId, masterRecordId) {
 /**
  * Build a linear flow from table rows (type, name, work center / supplier),
  * replace any open draft with it, and activate it.
- * Outsource lead days come from the supplier master.
+ * Every operation after the first carries its own lead days.
  */
 function parsePlanSteps(steps, { strict }) {
   if (!Array.isArray(steps)) steps = [];
@@ -828,8 +822,24 @@ function parsePlanSteps(steps, { strict }) {
     if (strict && type === 'outsource' && !supplierId) {
       throw httpError(`Line ${lineNo} (${label}): choose a supplier`);
     }
-    rows.push({ type, label, workCenterId, supplierId, lineNo });
+    let leadDays = null;
+    if (PATH_GATE_TYPES.has(type)) {
+      try {
+        leadDays = parseLeadDays(s?.lead_time_days, `Line ${lineNo} (${label}): lead days`);
+      } catch (err) {
+        if (strict) throw err;
+      }
+    }
+    rows.push({ type, label, workCenterId, supplierId, leadDays: leadDays ?? null, lineNo });
   });
+
+  const firstOp = rows.find((r) => PATH_GATE_TYPES.has(r.type));
+  for (const r of rows) {
+    if (r === firstOp) r.leadDays = null;
+    else if (strict && PATH_GATE_TYPES.has(r.type) && r.leadDays == null) {
+      throw httpError(`Line ${r.lineNo} (${r.label}): enter lead days (1 or more)`);
+    }
+  }
 
   for (const type of SINGLE_PER_FLOW_TYPES) {
     const matches = rows.filter((r) => r.type === type);
@@ -857,20 +867,15 @@ async function writeDraftSteps(masterRecordId, rows, createdBy, { strict }) {
   if (supplierIds.length) {
     const { data, error } = await supabase
       .from('suppliers')
-      .select('id, name, lead_time_days')
+      .select('id, name')
       .in('id', supplierIds);
     if (error) throw error;
     for (const s of data || []) supplierMap.set(s.id, s);
   }
   if (strict) {
     for (const r of rows) {
-      if (r.type !== 'outsource') continue;
-      const supplier = supplierMap.get(r.supplierId);
-      if (!supplier) throw httpError(`Line ${r.lineNo}: supplier not found`);
-      if (supplier.lead_time_days == null || supplier.lead_time_days === '') {
-        throw httpError(
-          `Set lead time days for supplier "${supplier.name}" in Suppliers before generating`
-        );
+      if (r.type === 'outsource' && !supplierMap.has(r.supplierId)) {
+        throw httpError(`Line ${r.lineNo}: supplier not found`);
       }
     }
   }
@@ -924,7 +929,6 @@ async function writeDraftSteps(masterRecordId, rows, createdBy, { strict }) {
 
   const nodeRows = rows.map((r, i) => {
     const supplier = r.supplierId ? supplierMap.get(r.supplierId) : null;
-    const lead = supplier?.lead_time_days;
     return {
       flow_version_id: draft.id,
       activity_type: r.type,
@@ -932,8 +936,7 @@ async function writeDraftSteps(masterRecordId, rows, createdBy, { strict }) {
       sequence: i + 1,
       work_center_id: SCHEDULABLE_TYPES.has(r.type) ? r.workCenterId : null,
       supplier_id: r.type === 'outsource' && supplier ? r.supplierId : null,
-      lead_time_days:
-        r.type === 'outsource' && lead != null && lead !== '' ? Number(lead) : null,
+      lead_time_days: PATH_GATE_TYPES.has(r.type) ? r.leadDays : null,
       min_ship_qty: r.type === 'outsource' ? prevMinShip.get(r.supplierId) || 1 : null,
       inspection_kind: r.type === 'inspection' ? 'in_process' : null,
       position_x: 0,

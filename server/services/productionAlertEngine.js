@@ -1,5 +1,10 @@
 const { getDb } = require('../lib/db');
-const { ensureNotification } = require('./notificationStore');
+const {
+  ensureNotification,
+  ensureDailyRecurringNotification,
+  dismissNotificationsForKeys,
+} = require('./notificationStore');
+const { listOverdueOperations, formatDueIst } = require('./operationDeadlineEngine');
 
 const supabase = getDb();
 
@@ -17,20 +22,6 @@ function todayDateString() {
 function toNumber(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
-}
-
-function ymdFromIso(iso) {
-  if (!iso) return null;
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: TZ,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date(iso));
-  } catch {
-    return String(iso).slice(0, 10);
-  }
 }
 
 function addDaysYmd(ymd, days) {
@@ -162,74 +153,58 @@ async function evaluateOp1ScheduleDelays() {
 }
 
 /**
- * Outsource shipment still "sent" past AF node lead_time_days.
+ * Lot not logged at its current step within the step's lead days (outsource included).
+ * P1, repeats daily while late, cleared once the step is logged.
  */
-async function evaluateOutsourceLeadDelays() {
-  const today = todayDateString();
-
-  const { data: shipments, error } = await supabase
-    .from('outsource_shipments')
-    .select(
-      `
-      id, status, sent_at, activity_flow_node_id, shipment_number, supplier_id,
-      node:activity_flow_nodes!outsource_shipments_activity_flow_node_id_fkey(
-        id, label, lead_time_days
-      )
-    `
-    )
-    .eq('status', 'sent')
-    .not('sent_at', 'is', null);
-  if (error) throw error;
-
-  const supplierIds = [...new Set((shipments || []).map((s) => s.supplier_id).filter(Boolean))];
-  const supplierNameById = new Map();
-  if (supplierIds.length) {
-    const { data: suppliers, error: supErr } = await supabase
-      .from('suppliers')
-      .select('id, name')
-      .in('id', supplierIds);
-    if (supErr) throw supErr;
-    for (const s of suppliers || []) supplierNameById.set(s.id, s.name);
-  }
+async function evaluateOverdueOperations() {
+  const rows = await listOverdueOperations();
 
   let created = 0;
-  let checked = 0;
-  for (const ship of shipments || []) {
-    const leadDays = toNumber(ship.node?.lead_time_days);
-    if (!(leadDays > 0)) continue;
-    const sentYmd = ymdFromIso(ship.sent_at);
-    if (!sentYmd) continue;
-    const expectedReturn = addDaysYmd(sentYmd, leadDays);
-    if (today <= expectedReturn) continue;
-    checked += 1;
-
-    const vendor = supplierNameById.get(ship.supplier_id) || 'Vendor';
-    const nodeName = ship.node?.label || 'Outsource';
-    const shipLabel = ship.shipment_number || String(ship.id).slice(0, 8);
-    const result = await ensureNotification({
+  const liveKeys = new Set();
+  for (const r of rows) {
+    const key = `prod:op_overdue:${r.lot_id}:${r.node_id}`;
+    liveKeys.add(key);
+    const stepName = `${r.step_no ? `Step ${r.step_no} ` : ''}${r.step_label}`;
+    const result = await ensureDailyRecurringNotification({
       category: 'production',
-      type: 'outsource_lead_delay',
-      severity: 'warning',
-      priority: 2,
-      title: 'Outsource return overdue',
-      body: `${shipLabel}: ${vendor} / ${nodeName} expected return ${expectedReturn}; still sent (no GIRN/inward).`,
-      dedupe_key: `prod:os_delay:${ship.id}:${expectedReturn}`,
+      type: 'operation_overdue',
+      severity: 'critical',
+      priority: 1,
+      title: 'Operation overdue',
+      body:
+        `Lot ${r.lot_number || String(r.lot_id).slice(0, 8)}` +
+        `${r.component_name ? ` (${r.component_name})` : ''}: ${stepName}` +
+        `${r.resource_label ? ` at ${r.resource_label}` : ''} was due ${formatDueIst(r.due_at)}` +
+        ` and is ${r.late_label} late (${r.qty} pcs).`,
+      dedupe_key: key,
       payload: {
-        shipment_id: ship.id,
-        shipment_number: ship.shipment_number || null,
-        activity_flow_node_id: ship.activity_flow_node_id,
-        supplier_id: ship.supplier_id || null,
-        vendor_name: supplierNameById.get(ship.supplier_id) || null,
-        sent_at: ship.sent_at,
-        lead_time_days: leadDays,
-        expected_return_ymd: expectedReturn,
-        node_name: ship.node?.label || null,
+        lot_id: r.lot_id,
+        lot_number: r.lot_number,
+        master_record_id: r.master_record_id,
+        component: r.component_name,
+        activity_flow_node_id: r.node_id,
+        step_no: r.step_no,
+        step_label: r.step_label,
+        resource_label: r.resource_label,
+        lead_time_days: r.lead_time_days,
+        qty: r.qty,
+        started_at: r.started_at,
+        due_at: r.due_at,
       },
     });
     if (result.created) created += 1;
   }
 
-  return { created, checked };
+  const { data: open, error } = await supabase
+    .from('notifications')
+    .select('dedupe_key')
+    .eq('type', 'operation_overdue')
+    .in('status', ['unread', 'read']);
+  if (error) throw error;
+  const stale = (open || []).map((n) => n.dedupe_key).filter((k) => k && !liveKeys.has(k));
+  const { updated: cleared } = await dismissNotificationsForKeys(stale);
+
+  return { created, checked: rows.length, cleared };
 }
 
 /**
@@ -360,9 +335,9 @@ async function notifyHorizonWaveRenewed({
 }
 
 async function evaluateProductionAlerts() {
-  const [op1, outsource, girn, stuck] = await Promise.all([
+  const [op1, overdue, girn, stuck] = await Promise.all([
     evaluateOp1ScheduleDelays(),
-    evaluateOutsourceLeadDelays(),
+    evaluateOverdueOperations(),
     evaluateGirnPendingInspection(),
     evaluateStuckHorizonWaves(),
   ]);
@@ -371,17 +346,18 @@ async function evaluateProductionAlerts() {
     ok: true,
     created: {
       op1_schedule_delay: op1.created,
-      outsource_lead_delay: outsource.created,
+      operation_overdue: overdue.created,
       girn_pending_inspection: girn.created,
       horizon_wave_stuck: stuck.created,
-      total: op1.created + outsource.created + girn.created + stuck.created,
+      total: op1.created + overdue.created + girn.created + stuck.created,
     },
     checked: {
       op1_schedule_delay: op1.checked,
-      outsource_lead_delay: outsource.checked,
+      operation_overdue: overdue.checked,
       girn_pending_inspection: girn.checked,
       horizon_wave_stuck: stuck.checked,
     },
+    cleared: { operation_overdue: overdue.cleared },
     evaluated_at: new Date().toISOString(),
   };
 }
@@ -389,7 +365,7 @@ async function evaluateProductionAlerts() {
 module.exports = {
   evaluateProductionAlerts,
   evaluateOp1ScheduleDelays,
-  evaluateOutsourceLeadDelays,
+  evaluateOverdueOperations,
   evaluateGirnPendingInspection,
   evaluateStuckHorizonWaves,
   notifyHorizonWaveRenewed,

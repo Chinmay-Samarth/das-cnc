@@ -10,6 +10,12 @@ const {
   getKioskBoard,
   verifyLotSignatureChain,
 } = require('../services/kioskEngine');
+const {
+  getKioskCatalog,
+  previewEntry,
+  recordProductionEntry,
+} = require('../services/kioskProductionEngine');
+const { getKioskSettings, updateKioskSettings } = require('../services/kioskSettingsEngine');
 const { getLotNumberSeries, updateLotNumberSeries } = require('../services/componentLotEngine');
 const { assertEffectiveWCManager } = require('../services/wcContingencyEngine');
 const { todayDateString } = require('../services/blanketPosEngine');
@@ -105,6 +111,25 @@ router.patch(
   })
 );
 
+// GET /api/kiosk/settings
+router.get(
+  '/settings',
+  wrap(async (req, res) => {
+    res.json({ settings: await getKioskSettings() });
+  })
+);
+
+// PATCH /api/kiosk/settings  { good_min_pct?, ok_min_pct?, punch_out_grace_minutes?, open_break_cap_minutes? }
+router.patch(
+  '/settings',
+  wrap(async (req, res) => {
+    if (!isAdminUser(req.user)) {
+      return res.status(403).json({ error: 'Only admins can change kiosk settings' });
+    }
+    res.json({ settings: await updateKioskSettings(req.body || {}) });
+  })
+);
+
 // GET /api/kiosk/lots/:lotId/signature-check  (admin audit)
 router.get(
   '/lots/:lotId/signature-check',
@@ -130,6 +155,24 @@ router.post(
   requireKioskManager,
   wrap(async (req, res) => {
     res.json(await identifyWorker(req.params.wcId, req.user.sub, req.body?.employee_code));
+  })
+);
+
+// GET /api/kiosk/:wcId/catalog  (machines, components with cycle times, waiting lots)
+router.get(
+  '/:wcId/catalog',
+  requireKioskManager,
+  wrap(async (req, res) => {
+    res.json(await getKioskCatalog(req.params.wcId));
+  })
+);
+
+// POST /api/kiosk/:wcId/preview  { worker_token, component_id, machine_id?, lot_number? }
+router.post(
+  '/:wcId/preview',
+  requireKioskManager,
+  wrap(async (req, res) => {
+    res.json(await previewEntry(req.params.wcId, req.user.sub, req.body || {}));
   })
 );
 
@@ -165,13 +208,16 @@ router.get(
 );
 
 // POST /api/kiosk/:wcId/entries
-//   { worker_token, good_qty, scrap_qty, lot_number }            — next operation on a lot
-//   { worker_token, good_qty, scrap_qty, production_card_id }    — first operation, mints a lot
+//   { worker_token, component_id, machine_id?, good_qty, scrap_qty?, lot_number? } — kiosk production entry
+//   { worker_token, good_qty, scrap_qty, lot_number | production_card_id }        — legacy
 router.post(
   '/:wcId/entries',
   requireKioskManager,
   wrap(async (req, res) => {
-    const result = await recordEntry(req.params.wcId, req.user.sub, req.body || {});
+    const body = req.body || {};
+    const result = body.component_id
+      ? await recordProductionEntry(req.params.wcId, req.user.sub, body)
+      : await recordEntry(req.params.wcId, req.user.sub, body);
     emitProductionUpdated({
       action: result.new_lot ? 'kiosk_lot_started' : 'kiosk_entry',
       workCenterId: req.params.wcId,

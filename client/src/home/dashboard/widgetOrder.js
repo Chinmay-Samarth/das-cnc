@@ -21,6 +21,7 @@ const ALLOWED_SIZES = {
   procurement: ['third', 'half', 'full'],
   heatmap: ['third', 'half', 'full'],
   campaigns: ['third', 'half', 'full'],
+  late_ops: ['half', 'full'],
 };
 
 const DEFAULT_SIZES = {
@@ -33,6 +34,7 @@ const DEFAULT_SIZES = {
   heatmap: 'third',
   attendance: 'third',
   alerts: 'third',
+  late_ops: 'half',
   approvals: 'third',
   outsource: 'third',
   waves: 'third',
@@ -50,6 +52,7 @@ export const DEFAULT_WIDGET_ORDER = [
   'heatmap',
   'attendance',
   'alerts',
+  'late_ops',
   'approvals',
   'dispatch',
   'outsource',

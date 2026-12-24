@@ -122,6 +122,19 @@ async function gateDispatchOrRedirect(lot, intendedNode, activityFlowVersionId) 
   return intendedNode;
 }
 
+/** Kiosk-minted lots have no card or campaign; their flow version comes from the create-site node. */
+async function flowVersionIdFromLotNode(lot) {
+  const nodeId = lot?.activity_flow_node_id || lot?.current_activity_flow_node_id;
+  if (!nodeId) return null;
+  const { data, error } = await supabase
+    .from('activity_flow_nodes')
+    .select('flow_version_id')
+    .eq('id', nodeId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.flow_version_id || null;
+}
+
 async function getAfVersionIdForLot(lot) {
   if (lot?.campaign_id) {
     const { data: camp, error: campErr } = await supabase
@@ -132,7 +145,7 @@ async function getAfVersionIdForLot(lot) {
     if (campErr) throw campErr;
     if (camp?.activity_flow_version_id) return camp.activity_flow_version_id;
   }
-  if (!lot?.production_card_id) return null;
+  if (!lot?.production_card_id) return flowVersionIdFromLotNode(lot);
   const { data: card, error } = await supabase
     .from('production_cards')
     .select('id, delivery_schedule_id, activity_flow_version_id, campaign_id')
@@ -257,7 +270,7 @@ async function healFalseReadyForDispatch(lot) {
 
 async function assignLotToNode(lotId, node, workDate, opts = {}) {
   const { pickAssignee } = require('./productionAssignEngine');
-  const { receiveUnfinishedLot, receiveFinishedComponent } = require('./inventoryProductionEngine');
+  const { receiveFinishedComponent } = require('./inventoryProductionEngine');
   const parkAtNext = opts.parkAtNext === true;
 
   // No further traveler node — do NOT auto RFD (only AF dispatch node is the gate)
@@ -380,7 +393,7 @@ async function assignLotToNode(lotId, node, workDate, opts = {}) {
     };
   }
 
-  // Park at next schedulable node — WIP inventory, no auto-start
+  // Park at next schedulable node — no auto-start
   if (parkAtNext && node.work_center_id && SCHEDULABLE_TYPES.has(node.activity_type)) {
     const { data, error } = await supabase
       .from('production_lots')
@@ -395,11 +408,6 @@ async function assignLotToNode(lotId, node, workDate, opts = {}) {
       .select('*')
       .single();
     if (error) throw error;
-    try {
-      await receiveUnfinishedLot(data, opts.completedNodeId || null);
-    } catch (invErr) {
-      console.error('Unfinished lot inventory receive:', invErr.message);
-    }
     return {
       lot: data,
       assignee: null,
@@ -585,6 +593,70 @@ async function mintLotFromCommitment(campaign, commitment, { quantity, scrapQty 
     ready_for_dispatch: !!placed.ready_for_dispatch,
     from_work_center_id: campaign.work_center_id || null,
     from_employee_id: actorEmployeeId || null,
+  };
+}
+
+/**
+ * Mint a lot at the kiosk from the component's active flow: the worker made `quantity`
+ * good pieces on the first operation, so that op is completed and the lot parks at the next one.
+ */
+async function mintLotFromKiosk({
+  masterRecordId,
+  flowVersionId,
+  sourceNodeId,
+  workCenterId,
+  quantity,
+  actorEmployeeId,
+} = {}) {
+  const qty = toNumber(quantity);
+  if (!(qty > 0)) throw httpError('Lot quantity must be > 0');
+  if (!masterRecordId) throw httpError('Component is required');
+  if (!flowVersionId || !sourceNodeId) throw httpError('This component has no active activity flow');
+
+  const next = await resolveNextTravelerNode(flowVersionId, sourceNodeId);
+  const lotNumber = await generateProductionLotNumber();
+  const { data: lot, error } = await supabase
+    .from('production_lots')
+    .insert({
+      lot_number: lotNumber,
+      master_record_id: masterRecordId,
+      production_card_id: null,
+      campaign_id: null,
+      activity_flow_node_id: sourceNodeId,
+      current_activity_flow_node_id: sourceNodeId,
+      quantity: qty,
+      scrap_qty: 0,
+      status: 'in_process',
+      assignment_status: 'unassigned',
+      work_center_id: workCenterId || null,
+      assigned_employee_id: null,
+    })
+    .select('*')
+    .single();
+  if (error) throw error;
+
+  await recordLotOpCompletion(lot, {
+    activity_flow_node_id: sourceNodeId,
+    employee_id: actorEmployeeId || null,
+    good_qty: qty,
+    scrap_qty: 0,
+    work_center_id: workCenterId || null,
+  });
+
+  const shouldPark =
+    next &&
+    next.work_center_id &&
+    SCHEDULABLE_TYPES.has(next.activity_type) &&
+    !TERMINAL_DISPATCH_TYPES.has(next.activity_type);
+
+  const placed = await assignLotToNode(lot.id, next, todayDateString(), {
+    parkAtNext: !!shouldPark,
+    afVersionId: flowVersionId,
+  });
+  return {
+    lot: placed.lot,
+    next_node: placed.node,
+    ready_for_dispatch: !!placed.ready_for_dispatch,
   };
 }
 
@@ -1858,6 +1930,7 @@ async function listLotOpCompletions(lotId) {
 module.exports = {
   mintLotFromScheduleCard,
   mintLotFromCommitment,
+  mintLotFromKiosk,
   completedNodeIdsForLot,
   advanceLotAfterOp,
   assignLotToNode,

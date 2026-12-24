@@ -526,38 +526,6 @@ router.patch('/:id/tds', verifyEmployeeAuth, async (req, res) => {
   }
 });
 
-router.patch('/:id/lead-days', verifyEmployeeAuth, async (req, res) => {
-  try {
-    const days = Number(req.body?.lead_time_days);
-    if (req.body?.lead_time_days === '' || !Number.isInteger(days) || days < 0) {
-      return res.status(400).json({ error: 'Lead days must be a whole number of 0 or more' });
-    }
-
-    const { data: updatedSupplier, error: updateError } = await supabase
-      .from('suppliers')
-      .update({ lead_time_days: days, updated_at: new Date().toISOString() })
-      .eq('id', req.params.id)
-      .select()
-      .maybeSingle();
-
-    if (updateError) throw updateError;
-    if (!updatedSupplier) {
-      return res.status(404).json({ error: 'Supplier not found' });
-    }
-
-    return res.json({
-      message: 'Lead days updated',
-      supplier: await toSupplierWithOutsource(updatedSupplier),
-    });
-  } catch (err) {
-    console.error('Supplier lead days update error', err);
-    return res.status(500).json({
-      error: err.message || 'Unable to update lead days',
-      details: err.details || err.hint || undefined,
-    });
-  }
-});
-
 router.delete('/:id', verifyEmployeeAuth, async (req, res) => {
   try {
     if (!isAdminUser(req.user)) {

@@ -15,6 +15,7 @@ import DeliveryLoadPanel from './DeliveryLoadPanel';
 import OutsourceDuePanel from './OutsourceDuePanel';
 import DispatchReadyPanel from './DispatchReadyPanel';
 import P1AlertsPanel from './P1AlertsPanel';
+import LateOperationsPanel from './LateOperationsPanel';
 import ApprovalsShortcutPanel from './ApprovalsShortcutPanel';
 import HorizonWavePanel from './HorizonWavePanel';
 import WcLoadPanel from './WcLoadPanel';
@@ -136,6 +137,10 @@ export default function FactoryDashboardPage() {
       body: (
         <P1AlertsPanel alerts={data?.notifications_p1} inventory={data?.inventory_p1} />
       ),
+    },
+    late_ops: {
+      title: 'Late operations',
+      body: <LateOperationsPanel lateOperations={data?.late_operations} />,
     },
     approvals: {
       title: 'Approvals',

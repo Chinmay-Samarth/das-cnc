@@ -132,7 +132,7 @@ const GIRN_CATEGORY_TO_EXPENSE_TYPE = {
   tool: 'spares_and_tools',
   gauge: 'spares_and_tools',
   oil: 'consumable',
-  // component / unfinished_lot / other: not mapped — skipped in mismatch unless all mapable
+  // component / other: not mapped — skipped in mismatch unless all mapable
 };
 
 function isValidExpenseType(value) {

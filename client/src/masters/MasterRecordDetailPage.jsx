@@ -7,6 +7,8 @@ import ActivityFlowBuilder from './ActivityFlowBuilder'
 import { BomDrawingTab } from './ActivityBomSection'
 import { isBomsMasterSlug } from './bomsMasterSlugs'
 import RmCommercialRateTracker from './RmCommercialRateTracker'
+import ComponentStockPipeline from './ComponentStockPipeline'
+import MachineCycleTimesTab from './MachineCycleTimesTab'
 import { isInspectableMasterSlug } from './inspectableMasterSlugs'
 import { isStockableMasterSlug } from './stockableMasterSlugs'
 import { isRoutableMasterSlug } from './routableMasterSlugs'
@@ -267,7 +269,7 @@ function MasterRecordStockTab({ recordId }) {
               <td>{row.unit || '—'}</td>
               <td>{formatStockDate(row.last_movement_at)}</td>
               <td>
-                <Link to={`/stock/${row.id}`} className="neutral-button" style={{ fontSize: 13, padding: '4px 10px' }}>
+                <Link to={`/stock/${row.id}`} className="mes-btn mes-btn-secondary mes-btn-sm">
                   View ledger
                 </Link>
               </td>
@@ -306,6 +308,17 @@ function getRecordTitle(schema, flatValues) {
   return null
 }
 
+function resolveInitialPageTab(slug, view) {
+  const allowed = {
+    stock: isStockableMasterSlug(slug),
+    boms: isBomsMasterSlug(slug),
+    'activity-flow': isRoutableMasterSlug(slug),
+    'inspection-plan': isInspectableMasterSlug(slug),
+    components: slug === 'machine',
+  }
+  return view && allowed[view] ? view : 'details'
+}
+
 export default function MasterRecordDetailPage() {
   const { slug, id } = useParams()
   const navigate     = useNavigate()
@@ -324,7 +337,7 @@ export default function MasterRecordDetailPage() {
   useEffect(() => {
     setLoading(true)
     setError(null)
-    setPageTab('details')
+    setPageTab(resolveInitialPageTab(slug, searchParams.get('view')))
     setActiveTab(0)
 
     Promise.all([
@@ -432,11 +445,13 @@ export default function MasterRecordDetailPage() {
 
   const { master, sections } = schema
   const activeSection        = sections[activeTab]
-  const showInspectionPlan   = isInspectableMasterSlug(slug)
+  const isComponent          = slug === 'component'
+  const showInspectionPlan   = isInspectableMasterSlug(slug) && !isComponent
   const showStockTab         = isStockableMasterSlug(slug)
-  const showBomsTab          = isBomsMasterSlug(slug)
+  const showBomsTab          = isBomsMasterSlug(slug) && !isComponent
   const showActivityFlowTab  = isRoutableMasterSlug(slug)
-  const showRecordTabs       = showInspectionPlan || showStockTab || showBomsTab || showActivityFlowTab
+  const showComponentsTab    = slug === 'machine'
+  const showRecordTabs       = showInspectionPlan || showStockTab || showBomsTab || showActivityFlowTab || showComponentsTab
   const recordTitle          = getRecordTitle(schema, flatValues)
 
   const isCommercialsSection =
@@ -517,6 +532,15 @@ export default function MasterRecordDetailPage() {
                   Activity Work Flow
                 </button>
               ) : null}
+              {showComponentsTab ? (
+                <button
+                  type="button"
+                  className={`mrd-tab${pageTab === 'components' ? ' is-active' : ''}`}
+                  onClick={() => setPageTab('components')}
+                >
+                  Components
+                </button>
+              ) : null}
             </SlidingPillBar>
           ) : null}
 
@@ -556,9 +580,22 @@ export default function MasterRecordDetailPage() {
         <div className="card mrd-panel mrd-panel-af">
           <ActivityFlowBuilder slug={slug} recordId={id} />
         </div>
+      ) : pageTab === 'components' ? (
+        <div className="card mrd-panel">
+          <div className="mrd-section-title">Components &amp; cycle times</div>
+          <MachineCycleTimesTab recordId={id} />
+        </div>
       ) : pageTab === 'stock' ? (
         <div className="card mrd-panel">
-          <div className="mrd-section-title">Stock</div>
+          {slug === 'component' ? (
+            <>
+              <div className="mrd-section-title">Stock by workflow step</div>
+              <ComponentStockPipeline recordId={id} />
+              <div className="mrd-section-title stock-pipeline-subtitle">Finished stock by lot</div>
+            </>
+          ) : (
+            <div className="mrd-section-title">Stock</div>
+          )}
           <MasterRecordStockTab recordId={id} />
         </div>
       ) : activeSection ? (

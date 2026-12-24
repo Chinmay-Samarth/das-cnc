@@ -25,6 +25,7 @@ import {
 import ActivityFlowNode from './ActivityFlowNode';
 import {
   ACTIVITY_TYPES,
+  LEAD_DAY_TYPES,
   OUTSOURCE_TYPES,
   SCHEDULABLE_TYPES,
   SINGLE_PER_FLOW_TYPES,
@@ -59,8 +60,30 @@ function emptyRow(type = '') {
     work_center_label: '',
     supplier_id: '',
     supplier_label: '',
-    supplier_lead_days: null,
+    lead_time_days: '',
   };
+}
+
+/** Index of the first operation row; it has no deadline, so no lead days. */
+function firstLeadRowIndex(rows) {
+  return rows.findIndex((r) => LEAD_DAY_TYPES.has(r.activity_type));
+}
+
+function needsLeadDays(rows, index) {
+  return LEAD_DAY_TYPES.has(rows[index]?.activity_type) && index !== firstLeadRowIndex(rows);
+}
+
+function stepsFromRows(rows) {
+  return rows.map((r, index) => ({
+    activity_type: r.activity_type,
+    label: r.label.trim(),
+    work_center_id: r.work_center_id || null,
+    supplier_id: r.supplier_id || null,
+    lead_time_days:
+      needsLeadDays(rows, index) && r.lead_time_days !== '' && r.lead_time_days != null
+        ? Number(r.lead_time_days)
+        : null,
+  }));
 }
 
 const bySequence = (a, b) => (Number(a.sequence) || 0) - (Number(b.sequence) || 0);
@@ -130,7 +153,7 @@ function rowsFromNodes(nodes, edges) {
           : '',
       supplier_id: OUTSOURCE_TYPES.has(type) ? n.supplier_id || '' : '',
       supplier_label: OUTSOURCE_TYPES.has(type) ? n.supplier_name || '' : '',
-      supplier_lead_days: OUTSOURCE_TYPES.has(type) ? n.lead_time_days ?? null : null,
+      lead_time_days: LEAD_DAY_TYPES.has(type) && n.lead_time_days != null ? String(n.lead_time_days) : '',
     };
   });
 }
@@ -202,10 +225,6 @@ function WorkCenterSelect({ value, label, onChange, disabled }) {
   );
 }
 
-function supplierLeadText(s) {
-  return s.lead_time_days != null && s.lead_time_days !== '' ? `${s.lead_time_days}d lead` : 'No lead days';
-}
-
 function SupplierSelect({ value, label, onChange, disabled }) {
   const [options, setOptions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -221,7 +240,7 @@ function SupplierSelect({ value, label, onChange, disabled }) {
   }, [options.length]);
 
   const selectOptions = useMemo(
-    () => options.map((s) => ({ value: s.id, label: s.name, title: s.name, subtitle: supplierLeadText(s), supplier: s })),
+    () => options.map((s) => ({ value: s.id, label: s.name, title: s.name, supplier: s })),
     [options]
   );
 
@@ -238,71 +257,35 @@ function SupplierSelect({ value, label, onChange, disabled }) {
       searchable
       onChange={(_id, option) => {
         const s = option?.supplier;
-        if (s) onChange({ id: s.id, label: s.name, lead_time_days: s.lead_time_days ?? null });
+        if (s) onChange({ id: s.id, label: s.name });
       }}
     />
   );
 }
 
-function SupplierLeadDaysInput({ supplierId, disabled, onSaved }) {
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(null);
-
-  async function save() {
-    if (value === '' || busy) return;
-    const days = Number(value);
-    if (!Number.isInteger(days) || days < 0) {
-      setErr('Whole days, 0 or more');
-      return;
-    }
-    setBusy(true);
-    setErr(null);
-    try {
-      const { data } = await api.patch(`/suppliers/${supplierId}/lead-days`, { lead_time_days: days });
-      onSaved(data?.supplier?.lead_time_days ?? days);
-    } catch (e) {
-      setErr(e.response?.data?.error || 'Unable to save lead days');
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function LeadDaysInput({ value, onChange, disabled, missing }) {
   return (
-    <span className="af-plan-hint is-warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      Lead days
-      <input
-        type="number"
-        min="0"
-        step="1"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            save();
-          }
-        }}
-        disabled={disabled || busy}
-        placeholder="e.g. 7"
-        aria-label="Supplier lead days"
-        style={{ width: 72 }}
-      />
-      {busy ? 'Saving…' : err}
-    </span>
+    <input
+      type="number"
+      min="1"
+      step="1"
+      inputMode="numeric"
+      className={`af-plan-lead${missing ? ' is-missing' : ''}`}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={disabled}
+      placeholder="Days"
+      aria-label="Lead days"
+      aria-invalid={missing || undefined}
+    />
   );
 }
 
 function PlanTable({ rows, setRows, saving, bomPanel = null }) {
+  const firstLeadIndex = firstLeadRowIndex(rows);
+
   function updateRow(key, patch) {
     setRows((list) => list.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  }
-
-  function setSupplierLeadDays(supplierId, days) {
-    setRows((list) =>
-      list.map((r) => (r.supplier_id === supplierId ? { ...r, supplier_lead_days: days } : r))
-    );
   }
 
   function changeType(row, type) {
@@ -314,9 +297,8 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
       activity_type: type,
       label,
       ...(SCHEDULABLE_TYPES.has(type) ? {} : { work_center_id: '', work_center_label: '' }),
-      ...(OUTSOURCE_TYPES.has(type)
-        ? {}
-        : { supplier_id: '', supplier_label: '', supplier_lead_days: null }),
+      ...(OUTSOURCE_TYPES.has(type) ? {} : { supplier_id: '', supplier_label: '' }),
+      ...(LEAD_DAY_TYPES.has(type) ? {} : { lead_time_days: '' }),
     });
   }
 
@@ -343,6 +325,7 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
             <th>Type of activity</th>
             <th>Name of activity</th>
             <th>Work center / Supplier</th>
+            <th className="af-plan-col-lead">Lead days</th>
             <th className="af-plan-col-actions" aria-label="Line actions" />
           </tr>
         </thead>
@@ -351,6 +334,7 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
             const meta = row.activity_type ? getActivityTypeMeta(row.activity_type) : null;
             const needsWc = SCHEDULABLE_TYPES.has(row.activity_type);
             const isOutsource = OUTSOURCE_TYPES.has(row.activity_type);
+            const hasLeadDays = LEAD_DAY_TYPES.has(row.activity_type) && index !== firstLeadIndex;
             return (
               <Fragment key={row.key}>
               <tr className={row.activity_type === 'raw_material' && bomPanel ? 'af-plan-row-bom' : undefined}>
@@ -407,32 +391,32 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
                         value={row.supplier_id}
                         label={row.supplier_label}
                         disabled={saving}
-                        onChange={({ id, label, lead_time_days }) =>
-                          updateRow(row.key, {
-                            supplier_id: id || '',
-                            supplier_label: label || '',
-                            supplier_lead_days: lead_time_days,
-                          })
+                        onChange={({ id, label }) =>
+                          updateRow(row.key, { supplier_id: id || '', supplier_label: label || '' })
                         }
                       />
-                      {!row.supplier_id ? null : row.supplier_lead_days == null ||
-                        row.supplier_lead_days === '' ? (
-                        <SupplierLeadDaysInput
-                          key={row.supplier_id}
-                          supplierId={row.supplier_id}
-                          disabled={saving}
-                          onSaved={(days) => setSupplierLeadDays(row.supplier_id, days)}
-                        />
-                      ) : (
-                        <span className="af-plan-hint">
-                          {`${row.supplier_lead_days}d lead (from Suppliers)`}
-                        </span>
-                      )}
                     </div>
                   ) : row.activity_type === 'raw_material' ? (
                     <span className="af-plan-na">Bill of Materials below</span>
                   ) : (
                     <span className="af-plan-na">—</span>
+                  )}
+                </td>
+                <td className="af-plan-col-lead">
+                  {hasLeadDays ? (
+                    <LeadDaysInput
+                      value={row.lead_time_days}
+                      disabled={saving}
+                      missing={row.lead_time_days === '' || row.lead_time_days == null}
+                      onChange={(v) => updateRow(row.key, { lead_time_days: v })}
+                    />
+                  ) : (
+                    <span
+                      className="af-plan-na"
+                      title={index === firstLeadIndex ? 'The first operation has no deadline' : undefined}
+                    >
+                      —
+                    </span>
                   )}
                 </td>
                 <td className="af-plan-col-actions">
@@ -471,7 +455,7 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
               {row.activity_type === 'raw_material' && bomPanel ? (
                 <tr className="af-plan-bom-row">
                   <td />
-                  <td colSpan={4}>{bomPanel}</td>
+                  <td colSpan={5}>{bomPanel}</td>
                 </tr>
               ) : null}
               </Fragment>
@@ -480,7 +464,7 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
           {bomPanel && !rows.some((r) => r.activity_type === 'raw_material') ? (
             <tr>
               <td />
-              <td colSpan={4}>
+              <td colSpan={5}>
                 <span className="af-plan-hint">
                   Add a Raw Materials line to edit the Bill of Materials here.
                 </span>
@@ -526,10 +510,14 @@ function NodeDetails({ node, stepNo, stepCount, bomLines = [] }) {
       value: node.supplier_name || 'Not set',
       missing: !node.supplier_name,
     });
+  }
+  if (LEAD_DAY_TYPES.has(node.activity_type)) {
     facts.push({
-      label: 'Lead time',
+      label: 'Lead days',
       value: node.lead_time_days != null ? `${node.lead_time_days} days` : '—',
     });
+  }
+  if (OUTSOURCE_TYPES.has(node.activity_type)) {
     facts.push({
       label: 'Min ship qty',
       value: node.min_ship_qty != null ? `${node.min_ship_qty}` : '—',
@@ -658,12 +646,7 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
     (updater) => {
       setRows((prev) => {
         const next = typeof updater === 'function' ? updater(prev) : updater;
-        pendingSteps.current = next.map((r) => ({
-          activity_type: r.activity_type,
-          label: r.label.trim(),
-          work_center_id: r.work_center_id || null,
-          supplier_id: r.supplier_id || null,
-        }));
+        pendingSteps.current = stepsFromRows(next);
         return next;
       });
       setDraftState('dirty');
@@ -806,12 +789,11 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
   }
 
   async function handleGenerate() {
-    const steps = rows.map((r) => ({
-      activity_type: r.activity_type,
-      label: r.label.trim(),
-      work_center_id: r.work_center_id || null,
-      supplier_id: r.supplier_id || null,
-    }));
+    const steps = stepsFromRows(rows);
+    if (rows.some((r, index) => needsLeadDays(rows, index) && !(Number(r.lead_time_days) >= 1))) {
+      setError('Enter lead days (1 or more) for every operation after the first.');
+      return;
+    }
     if (
       hasActive &&
       !(await appConfirm({

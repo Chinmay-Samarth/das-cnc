@@ -275,9 +275,277 @@ async function getLedger({ itemCategory, masterRecordId, lotNumber }) {
   return withBalance.reverse();
 }
 
+// ─── Component pipeline (stock at each activity-flow step) ───────────────────
+
+const ACTIVE_LOT_STATUSES = ['in_process', 'staged', 'at_supplier', 'received', 'quarantine'];
+const IN_CHUNK = 200;
+
+function isValidUUID(str) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str || ''));
+}
+
+function roundQty(n) {
+  return Math.round(toNumber(n) * 10000) / 10000;
+}
+
+async function selectIn(table, columns, column, values, applyFilters = (q) => q) {
+  const unique = [...new Set(values.filter(Boolean))];
+  const rows = [];
+  for (let i = 0; i < unique.length; i += IN_CHUNK) {
+    const { data, error } = await applyFilters(
+      supabase.from(table).select(columns).in(column, unique.slice(i, i + IN_CHUNK))
+    );
+    if (error) throw error;
+    rows.push(...(data || []));
+  }
+  return rows;
+}
+
+function nodeMatchKey(node) {
+  return `${node.activity_type}|${String(node.label || '').trim().toLowerCase()}`;
+}
+
+async function loadRawMaterialSummary(masterRecordId, cardIds) {
+  const { loadBomEdges, enrichEdges } = require('./bomEngine');
+
+  const { data: bomVersion, error: bomErr } = await supabase
+    .from('bom_versions')
+    .select('id')
+    .eq('master_record_id', masterRecordId)
+    .eq('status', 'active')
+    .order('revision', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (bomErr) throw bomErr;
+
+  let items = [];
+  if (bomVersion) {
+    const edges = await enrichEdges(await loadBomEdges(bomVersion.id));
+    const rmEdges = edges.filter(
+      (e) => e.child_slug === 'raw-material' && e.parent_element_id === masterRecordId
+    );
+    const rmIds = rmEdges.map((e) => e.child_element_id);
+    const stockRows = await selectIn(
+      'inventory_stock',
+      'master_record_id, current_stock, unit',
+      'master_record_id',
+      rmIds,
+      (q) => q.eq('item_category', 'raw_material')
+    );
+    items = rmEdges.map((edge) => {
+      const rows = stockRows.filter((r) => r.master_record_id === edge.child_element_id);
+      return {
+        master_record_id: edge.child_element_id,
+        label: edge.child_label,
+        per_piece: toNumber(edge.quantity),
+        on_hand: roundQty(rows.reduce((s, r) => s + toNumber(r.current_stock), 0)),
+        unit: rows.find((r) => r.unit)?.unit || edge.uom || 'kg',
+      };
+    });
+  }
+
+  const issuedRows = await selectIn(
+    'inventory_ledger',
+    'change_qty',
+    'reference_id',
+    cardIds,
+    (q) => q.eq('item_category', 'raw_material').eq('reason', 'backflush')
+  );
+  const issuedQty = roundQty(issuedRows.reduce((s, r) => s - toNumber(r.change_qty), 0));
+
+  const units = [...new Set(items.map((i) => i.unit))];
+  return {
+    has_bom: !!bomVersion,
+    qty: items.length ? roundQty(items.reduce((s, i) => s + i.on_hand, 0)) : null,
+    unit: units.length === 1 ? units[0] : null,
+    issued_qty: issuedQty,
+    items,
+  };
+}
+
+/**
+ * Quantity held at each primary-path step of a component's active activity flow.
+ * A lot's quantity sits on the last operation where a worker logged it, and moves only when
+ * quantity is logged at the next operation (a partly logged op card moves just the logged part).
+ * Finished goods = component inventory (Ready for Dispatch lots + GIRN receipts).
+ */
+async function getComponentPipeline(masterRecordId) {
+  if (!isValidUUID(masterRecordId)) {
+    const err = new Error('Invalid component id');
+    err.status = 400;
+    throw err;
+  }
+
+  const { walkPrimaryPath, loadFlowGraph } = require('./activityFlowRoute');
+  const { TRAVELER_STOP_TYPES } = require('../config/activityFlowTypes');
+
+  const { data: flowVersion, error: flowErr } = await supabase
+    .from('activity_flow_versions')
+    .select('id, revision')
+    .eq('master_record_id', masterRecordId)
+    .eq('status', 'active')
+    .order('revision', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (flowErr) throw flowErr;
+
+  let steps = [];
+  if (flowVersion) {
+    const { nodes, edges } = await loadFlowGraph(flowVersion.id);
+    steps = walkPrimaryPath(nodes, edges)
+      .filter((n) => TRAVELER_STOP_TYPES.has(n.activity_type))
+      .map((n, i) => ({
+        key: n.id,
+        node_id: n.id,
+        label: n.label,
+        activity_type: n.activity_type,
+        step: i + 1,
+        qty: 0,
+        lots: new Set(),
+      }));
+  }
+
+  const stepByNodeId = new Map(steps.map((s) => [s.node_id, s]));
+  const stepByMatchKey = new Map(steps.map((s) => [nodeMatchKey(s), s]));
+
+  const [{ data: cards, error: cardErr }, { data: lots, error: lotErr }, { data: fgRows, error: fgErr }] =
+    await Promise.all([
+      supabase.from('production_cards').select('id').eq('master_record_id', masterRecordId),
+      supabase
+        .from('production_lots')
+        .select('id, quantity, status, activity_flow_node_id, current_activity_flow_node_id')
+        .eq('master_record_id', masterRecordId)
+        .in('status', ACTIVE_LOT_STATUSES),
+      supabase
+        .from('inventory_stock')
+        .select('current_stock')
+        .eq('item_category', 'component')
+        .eq('master_record_id', masterRecordId),
+    ]);
+  if (cardErr) throw cardErr;
+  if (lotErr) throw lotErr;
+  if (fgErr) throw fgErr;
+
+  const activeLots = lots || [];
+  const lotIds = activeLots.map((l) => l.id);
+  const [completions, opCards] = await Promise.all([
+    selectIn(
+      'production_lot_op_completions',
+      'production_lot_id, activity_flow_node_id, completed_at',
+      'production_lot_id',
+      lotIds
+    ),
+    selectIn(
+      'production_op_cards',
+      'production_lot_id, activity_flow_node_id, good_qty, scrap_qty, status',
+      'production_lot_id',
+      lotIds,
+      (q) => q.eq('status', 'RUNNING')
+    ),
+  ]);
+
+  const lastLoggedNode = new Map();
+  const lastLoggedAt = new Map();
+  for (const c of completions) {
+    if (!c.activity_flow_node_id) continue;
+    const at = new Date(c.completed_at || 0).getTime();
+    if (!lastLoggedAt.has(c.production_lot_id) || at >= lastLoggedAt.get(c.production_lot_id)) {
+      lastLoggedAt.set(c.production_lot_id, at);
+      lastLoggedNode.set(c.production_lot_id, c.activity_flow_node_id);
+    }
+  }
+
+  const foreignNodeIds = [
+    ...activeLots.map((l) => l.current_activity_flow_node_id),
+    ...lastLoggedNode.values(),
+  ].filter((id) => id && !stepByNodeId.has(id));
+  const foreignNodes = await selectIn('activity_flow_nodes', 'id, label, activity_type', 'id', foreignNodeIds);
+  const foreignById = new Map(foreignNodes.map((n) => [n.id, n]));
+
+  let offRoute = null;
+  function stepFor(nodeId) {
+    let step = stepByNodeId.get(nodeId);
+    if (!step && foreignById.has(nodeId)) step = stepByMatchKey.get(nodeMatchKey(foreignById.get(nodeId)));
+    if (step) return step;
+    if (!offRoute) {
+      offRoute = { key: 'off-route', node_id: null, label: 'Other steps', activity_type: null, step: null, qty: 0, lots: new Set() };
+    }
+    return offRoute;
+  }
+
+  function add(nodeId, qty, lotId) {
+    if (!(qty > 0)) return;
+    const step = stepFor(nodeId);
+    step.qty += qty;
+    step.lots.add(lotId);
+  }
+
+  for (const lot of activeLots) {
+    const qty = toNumber(lot.quantity);
+    const loggedNode =
+      lastLoggedNode.get(lot.id) || lot.activity_flow_node_id || lot.current_activity_flow_node_id;
+    const partial = opCards.find(
+      (o) => o.production_lot_id === lot.id && o.activity_flow_node_id === lot.current_activity_flow_node_id
+    );
+    const partialGood = partial ? Math.min(qty, toNumber(partial.good_qty)) : 0;
+    const partialScrap = partial ? toNumber(partial.scrap_qty) : 0;
+
+    add(lot.current_activity_flow_node_id, partialGood, lot.id);
+    add(loggedNode, Math.max(0, qty - partialGood - partialScrap), lot.id);
+  }
+
+  const { getStepDeadlines, formatLateBy } = require('./operationDeadlineEngine');
+  const lateByNode = await getStepDeadlines(masterRecordId);
+  const overdueByStep = new Map();
+  for (const [nodeId, late] of lateByNode) {
+    const step = stepFor(nodeId);
+    const prev = overdueByStep.get(step) || { qty: 0, lots: 0, max_late_ms: 0 };
+    overdueByStep.set(step, {
+      qty: roundQty(prev.qty + late.qty),
+      lots: prev.lots + late.lots,
+      max_late_ms: Math.max(prev.max_late_ms, late.max_late_ms),
+    });
+  }
+
+  const outSteps = (offRoute ? [...steps, offRoute] : steps).map((s) => {
+    const late = overdueByStep.get(s);
+    return {
+      ...s,
+      qty: roundQty(s.qty),
+      lots: s.lots.size,
+      overdue: late
+        ? {
+            qty: late.qty,
+            lots: late.lots,
+            max_late_hours: Math.floor(late.max_late_ms / 3600000),
+            late_label: formatLateBy(late.max_late_ms),
+          }
+        : null,
+    };
+  });
+
+  const rawMaterial = await loadRawMaterialSummary(
+    masterRecordId,
+    (cards || []).map((c) => c.id)
+  );
+
+  const finishedQty = roundQty((fgRows || []).reduce((s, r) => s + toNumber(r.current_stock), 0));
+  const finishedLots = (fgRows || []).filter((r) => toNumber(r.current_stock) > 0).length;
+
+  return {
+    flow_version_id: flowVersion?.id || null,
+    flow_revision: flowVersion?.revision ?? null,
+    raw_material: rawMaterial,
+    steps: outSteps,
+    in_process_qty: roundQty(outSteps.reduce((s, c) => s + c.qty, 0)),
+    finished: { qty: finishedQty, lots: finishedLots, unit: 'nos' },
+  };
+}
+
 module.exports = {
   listStock,
   getStockSummary,
   getStockById,
   getLedger,
+  getComponentPipeline,
 };

@@ -1,0 +1,33 @@
+---
+description: Never read or modify .env files, and always keep them git-ignored
+alwaysApply: true
+---
+
+# .env File Safety
+
+## Never touch .env files
+
+- Do not read, open, edit, create, overwrite, rename, or delete any `.env` file
+  (`.env`, `.env.local`, `.env.production`, `server/.env`, `client/.env`, etc.).
+- Do not print their contents with shell commands (`cat`, `type`, `Get-Content`, `grep`, etc.).
+- If a task needs a new or changed environment variable, tell the user the exact
+  key and an example value and let them add it themselves.
+- Use `.env.example` (no real secrets) to document required variables.
+
+## Always keep .env files in .gitignore
+
+Before finishing any task that touches config, git, or environment setup, confirm
+`.gitignore` covers every `.env` variant. If it doesn't, add:
+
+```gitignore
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+```
+
+- Never remove or weaken these entries.
+- Never stage or commit a `.env` file. If one is already tracked, warn the user and
+  suggest `git rm --cached <file>` (don't run it without their approval).

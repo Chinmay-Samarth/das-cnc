@@ -110,7 +110,7 @@ export default function InvoiceRecheckLineTable({
                     onChange={(e) => onCategoryChange(idx, e.target.value)}
                     className="invoice-recheck-select"
                   >
-                    {CATEGORY_OPTIONS.filter((opt) => opt.value !== 'unfinished_lot' && opt.value !== 'component').map((opt) => (
+                    {CATEGORY_OPTIONS.filter((opt) => opt.value !== 'component').map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>

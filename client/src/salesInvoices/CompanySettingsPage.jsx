@@ -1,8 +1,98 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
-import { FormActions, FormPage, SkeletonForm } from '../components/mes';
+import { AutoSaveStatus, FormActions, FormPage, SkeletonForm, useAutoSave } from '../components/mes';
 import { appAlert } from '../components/dialog';
+
+const KIOSK_FIELDS = [
+  ['good_min_pct', '🙂 On track from (%)', 1, 200],
+  ['ok_min_pct', '😐 Steady pace from (%)', 0, 199],
+  ['punch_out_grace_minutes', 'Signing grace after punch-out (min)', 0, 720],
+  ['open_break_cap_minutes', 'Lunch cap when no return punch (min)', 0, 480],
+];
+
+function kioskSettingsError(values) {
+  for (const [key, label, min, max] of KIOSK_FIELDS) {
+    const raw = values[key];
+    const n = Number(raw);
+    if (raw === '' || raw == null || !Number.isInteger(n) || n < min || n > max) {
+      return `${label.replace(/^\S+\s/, '')} must be a whole number from ${min} to ${max}`;
+    }
+  }
+  if (Number(values.ok_min_pct) >= Number(values.good_min_pct)) {
+    return '"Steady pace" must start below "On track"';
+  }
+  return null;
+}
+
+function KioskSettingsSection() {
+  const [values, setValues] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+
+  useEffect(() => {
+    let mounted = true;
+    api
+      .get('/kiosk/settings')
+      .then(({ data }) => {
+        if (!mounted) return;
+        const s = Object.fromEntries(KIOSK_FIELDS.map(([k]) => [k, String(data.settings?.[k] ?? '')]));
+        setValues(s);
+        setSaved(JSON.stringify(s));
+      })
+      .catch((err) => {
+        if (mounted) setLoadError(err.response?.data?.error || 'Unable to load kiosk settings');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const validationError = values ? kioskSettingsError(values) : null;
+  const saveKey = values ? JSON.stringify(values) : null;
+  const dirty = !!values && !validationError && saveKey !== saved;
+
+  const save = useCallback(async () => {
+    const payload = Object.fromEntries(KIOSK_FIELDS.map(([k]) => [k, Number(values[k])]));
+    await api.patch('/kiosk/settings', payload);
+    setSaved(JSON.stringify(values));
+  }, [values]);
+
+  const { status, retry } = useAutoSave({ dirty, saveKey, save });
+
+  return (
+    <section style={{ marginTop: 28 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'space-between' }}>
+        <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>Kiosk efficiency</h2>
+        {values ? <AutoSaveStatus status={status} onRetry={retry} /> : null}
+      </div>
+      <p className="muted" style={{ margin: '0 0 12px' }}>
+        Efficiency = good pieces ÷ goal. Goal = worked seconds ÷ cycle time. These set the mood bar on
+        the lot card kiosk and how long after punch-out a worker can still sign. Only admins can change
+        them.
+      </p>
+      {loadError ? <p className="error-message">{loadError}</p> : null}
+      {validationError ? <p className="error-message">{validationError}</p> : null}
+      {values ? (
+        <div className="form-page-grid">
+          {KIOSK_FIELDS.map(([key, label, min, max]) => (
+            <label key={key}>
+              {label}
+              <input
+                type="number"
+                min={min}
+                max={max}
+                step="1"
+                value={values[key]}
+                onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
+              />
+            </label>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
 
 const FIELDS = [
   ['legal_name', 'Legal name', true],
@@ -196,6 +286,8 @@ export default function CompanySettingsPage() {
           saveLabel={lotSaving ? 'Saving…' : 'Save lot numbering'}
         />
       </form>
+
+      <KioskSettingsSection />
     </FormPage>
   );
 }

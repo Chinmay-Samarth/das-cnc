@@ -9,6 +9,7 @@ const { listSchedules } = require('./blanketPosEngine');
 const { listReadyForDispatch } = require('./lotTravelerEngine');
 const { listShortfallRequests } = require('./dispatchShortfallEngine');
 const { listGirnsForApproval } = require('./girnApprovalEngine');
+const { addWorkingDays, listOverdueOperations } = require('./operationDeadlineEngine');
 
 const supabase = getDb();
 
@@ -484,13 +485,14 @@ async function loadOutsource(date) {
 
   const dueToday = [];
   const overdue = [];
+  const nowMs = Date.now();
 
   for (const ship of shipments || []) {
     const leadDays = toNumber(ship.node?.lead_time_days);
-    const sentYmd = ymdFromIso(ship.sent_at);
-    if (!sentYmd) continue;
-    const expected = leadDays > 0 ? addDaysYmd(sentYmd, leadDays) : null;
-    if (!expected) continue;
+    const dueAt = leadDays > 0 ? addWorkingDays(ship.sent_at, leadDays) : null;
+    if (!dueAt) continue;
+    const expected = ymdFromIso(dueAt.toISOString());
+    const isOverdue = nowMs > dueAt.getTime();
     const card = cardById.get(ship.production_card_id);
     const row = {
       id: ship.id,
@@ -499,10 +501,11 @@ async function loadOutsource(date) {
       component_label: card?.master_record_id ? labelById[card.master_record_id] || null : null,
       node_label: ship.node?.label || null,
       sent_at: ship.sent_at,
+      due_at: dueAt.toISOString(),
       expected_return_ymd: expected,
-      overdue: date > expected,
+      overdue: isOverdue,
     };
-    if (date > expected) overdue.push(row);
+    if (isOverdue) overdue.push(row);
     else if (expected === date) dueToday.push(row);
   }
 
@@ -510,6 +513,27 @@ async function loadOutsource(date) {
     due_today: dueToday.slice(0, TOP_N),
     overdue: overdue.slice(0, TOP_N),
     counts: { due_today: dueToday.length, overdue: overdue.length },
+  };
+}
+
+async function loadLateOperations() {
+  const rows = await listOverdueOperations();
+  return {
+    count: rows.length,
+    items: rows.slice(0, 20).map((r) => ({
+      lot_id: r.lot_id,
+      lot_number: r.lot_number,
+      master_record_id: r.master_record_id,
+      component_name: r.component_name,
+      node_id: r.node_id,
+      step_no: r.step_no,
+      step_label: r.step_label,
+      resource_label: r.resource_label,
+      qty: r.qty,
+      due_at: r.due_at,
+      late_hours: r.late_hours,
+      late_label: r.late_label,
+    })),
   };
 }
 
@@ -539,19 +563,32 @@ async function loadNotificationsP1() {
   const filters = (query) =>
     query.eq('audience', 'admin').eq('priority', 1).eq('status', 'unread');
 
-  const [{ count, error: countError }, { data, error }] = await Promise.all([
-    filters(supabase.from('notifications').select('id', { count: 'exact', head: true })),
-    filters(
-      supabase
-        .from('notifications')
-        .select('id, type, title, body, payload, created_at, priority, category, severity, status')
-        .order('created_at', { ascending: false })
-        .limit(12)
-    ),
-  ]);
+  const columns = 'id, type, title, body, payload, created_at, priority, category, severity, status';
+  // Overdue-operation alerts repeat daily on one row, so fetch them apart from the newest-first list.
+  const [{ count, error: countError }, { data, error }, { data: overdueOps, error: opsError }] =
+    await Promise.all([
+      filters(supabase.from('notifications').select('id', { count: 'exact', head: true })),
+      filters(
+        supabase
+          .from('notifications')
+          .select(columns)
+          .neq('type', 'operation_overdue')
+          .order('created_at', { ascending: false })
+          .limit(12)
+      ),
+      filters(
+        supabase
+          .from('notifications')
+          .select(columns)
+          .eq('type', 'operation_overdue')
+          .order('created_at', { ascending: true })
+          .limit(6)
+      ),
+    ]);
   if (countError) throw countError;
   if (error) throw error;
-  return { count: count || 0, items: data || [] };
+  if (opsError) throw opsError;
+  return { count: count || 0, items: [...(overdueOps || []), ...(data || [])] };
 }
 
 async function loadInventoryP1() {
@@ -717,6 +754,7 @@ async function getFactoryDashboard({ date } = {}) {
     approvals,
     horizon_waves,
     analyticsRaw,
+    late_operations,
   ] = await Promise.all([
     safe('attendance', () => loadAttendance(day), emptyAttendance),
     safe('production', () => loadProduction(day), emptyProduction),
@@ -769,6 +807,7 @@ async function getFactoryDashboard({ date } = {}) {
         ot_series: [],
       },
     }),
+    safe('late_operations', () => loadLateOperations(), { items: [], count: 0 }),
   ]);
 
   const work_centers = await safe(
@@ -799,6 +838,7 @@ async function getFactoryDashboard({ date } = {}) {
     horizon_waves,
     work_centers,
     analytics,
+    late_operations,
   };
 }
 

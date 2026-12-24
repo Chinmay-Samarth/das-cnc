@@ -4,7 +4,7 @@ export { default as MetricCard } from './MetricCard';
 export { default as SlidingPillBar } from './SlidingPillBar';
 export { default as ProgressBar } from './ProgressBar';
 export { default as ProgressRing } from './ProgressRing';
-export { default as EfficiencyHero, getEfficiencyMood, MOOD_META } from './EfficiencyHero';
+export { default as EfficiencyHero, getEfficiencyMood, getGoalMood, MOOD_META } from './EfficiencyHero';
 export { default as TruncatedText } from './TruncatedText';
 export { default as PageHeader } from './PageHeader';
 export { default as ListPage } from './ListPage';
@@ -29,4 +29,5 @@ export {
   GirnTagSheet,
   printShopCards,
 } from './ShopCardPrint';
+export { useAutoSave, AutoSaveStatus } from './AutoSave';
 export { appAlert, appConfirm, appPrompt, DialogProvider } from '../dialog';
