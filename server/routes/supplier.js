@@ -424,7 +424,6 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
         const updatePayload = {
             name: name,
             ledger_name: normalizedLedger,
-            tally_expense_ledger_type: expense?.value ?? null,
             official_address: official_address || null,
             billing_address: billing_address || null,
             GSTIN: gstinNorm,
@@ -444,6 +443,7 @@ router.put('/:id', verifyEmployeeAuth, upload.single('photo'), async(req, res)=>
             updated_at: new Date().toISOString(),
         }
 
+        if (expense !== undefined) updatePayload.tally_expense_ledger_type = expense?.value ?? null
         if (voucherType !== undefined) updatePayload.tally_voucher_type = voucherType.value
         if (tally_journal_ledger !== undefined) {
             updatePayload.tally_journal_ledger = cleanText(tally_journal_ledger)
@@ -521,6 +521,42 @@ router.patch('/:id/tds', verifyEmployeeAuth, async (req, res) => {
     console.error('Supplier TDS update error', err);
     return res.status(500).json({
       error: err.message || 'Unable to update TDS',
+      details: err.details || err.hint || undefined,
+    });
+  }
+});
+
+router.patch('/:id/expense-type', verifyEmployeeAuth, async (req, res) => {
+  try {
+    const supplierId = req.params.id;
+    const expense = normalizeExpenseType(req.body?.tally_expense_ledger_type ?? null);
+    if (expense?.error) {
+      return res.status(400).json({ error: expense.error });
+    }
+
+    const { data: updatedSupplier, error: updateError } = await supabase
+      .from('suppliers')
+      .update({
+        tally_expense_ledger_type: expense?.value ?? null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', supplierId)
+      .select()
+      .maybeSingle();
+
+    if (updateError) throw updateError;
+    if (!updatedSupplier) {
+      return res.status(404).json({ error: 'Supplier not found' });
+    }
+
+    return res.json({
+      message: 'Product / service type updated',
+      supplier: await toSupplierWithOutsource(updatedSupplier),
+    });
+  } catch (err) {
+    console.error('Supplier expense type update error', err);
+    return res.status(500).json({
+      error: err.message || 'Unable to update product / service type',
       details: err.details || err.hint || undefined,
     });
   }

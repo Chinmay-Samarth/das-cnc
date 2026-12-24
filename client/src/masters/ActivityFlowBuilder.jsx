@@ -29,6 +29,7 @@ import {
   OUTSOURCE_TYPES,
   SCHEDULABLE_TYPES,
   SINGLE_PER_FLOW_TYPES,
+  STOCK_RANGE_TYPES,
   getActivityTypeMeta,
 } from './activityFlowTypes';
 import { NODE_ORIGIN, flowTranslateExtent, layoutPositions } from './activityFlowLayout';
@@ -61,7 +62,20 @@ function emptyRow(type = '') {
     supplier_id: '',
     supplier_label: '',
     lead_time_days: '',
+    min_stock_qty: '',
+    max_stock_qty: '',
   };
+}
+
+function stockQtyOrNull(row, field) {
+  const v = row[field];
+  return STOCK_RANGE_TYPES.has(row.activity_type) && v !== '' && v != null ? Number(v) : null;
+}
+
+function hasStockRangeError(row) {
+  const min = stockQtyOrNull(row, 'min_stock_qty');
+  const max = stockQtyOrNull(row, 'max_stock_qty');
+  return min != null && max != null && min > max;
 }
 
 /** Index of the first operation row; it has no deadline, so no lead days. */
@@ -83,6 +97,8 @@ function stepsFromRows(rows) {
       needsLeadDays(rows, index) && r.lead_time_days !== '' && r.lead_time_days != null
         ? Number(r.lead_time_days)
         : null,
+    min_stock_qty: stockQtyOrNull(r, 'min_stock_qty'),
+    max_stock_qty: stockQtyOrNull(r, 'max_stock_qty'),
   }));
 }
 
@@ -163,6 +179,8 @@ function planRowsFromNodes(nodes, edges) {
       supplier_id: OUTSOURCE_TYPES.has(type) ? n.supplier_id || '' : '',
       supplier_label: OUTSOURCE_TYPES.has(type) ? n.supplier_name || '' : '',
       lead_time_days: LEAD_DAY_TYPES.has(type) && n.lead_time_days != null ? String(n.lead_time_days) : '',
+      min_stock_qty: STOCK_RANGE_TYPES.has(type) && n.min_stock_qty != null ? String(n.min_stock_qty) : '',
+      max_stock_qty: STOCK_RANGE_TYPES.has(type) && n.max_stock_qty != null ? String(n.max_stock_qty) : '',
     };
   });
 }
@@ -290,7 +308,26 @@ function LeadDaysInput({ value, onChange, disabled, missing }) {
   );
 }
 
-function PlanTable({ rows, setRows, saving, bomPanel = null }) {
+function StockQtyInput({ value, onChange, disabled, invalid, label }) {
+  return (
+    <input
+      type="number"
+      min="0"
+      step="1"
+      inputMode="numeric"
+      className={`af-plan-lead${invalid ? ' is-missing' : ''}`}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={disabled}
+      placeholder="Pcs"
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      title={invalid ? 'Min stock cannot be more than max stock' : undefined}
+    />
+  );
+}
+
+function PlanTable({ rows, setRows, saving, hasBom = false }) {
   const firstLeadIndex = firstLeadRowIndex(rows);
 
   function updateRow(key, patch) {
@@ -308,6 +345,7 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
       ...(SCHEDULABLE_TYPES.has(type) ? {} : { work_center_id: '', work_center_label: '' }),
       ...(OUTSOURCE_TYPES.has(type) ? {} : { supplier_id: '', supplier_label: '' }),
       ...(LEAD_DAY_TYPES.has(type) ? {} : { lead_time_days: '' }),
+      ...(STOCK_RANGE_TYPES.has(type) ? {} : { min_stock_qty: '', max_stock_qty: '' }),
     });
   }
 
@@ -331,10 +369,12 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
         <thead>
           <tr>
             <th className="af-plan-col-no">#</th>
-            <th>Type of activity</th>
+            <th className="af-plan-col-type">Type of activity</th>
             <th>Name of activity</th>
             <th>Work center / Supplier</th>
             <th className="af-plan-col-lead">Lead days</th>
+            <th className="af-plan-col-stock">Min stock</th>
+            <th className="af-plan-col-stock">Max stock</th>
             <th className="af-plan-col-actions" aria-label="Line actions" />
           </tr>
         </thead>
@@ -344,9 +384,11 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
             const needsWc = SCHEDULABLE_TYPES.has(row.activity_type);
             const isOutsource = OUTSOURCE_TYPES.has(row.activity_type);
             const hasLeadDays = LEAD_DAY_TYPES.has(row.activity_type) && index !== firstLeadIndex;
+            const hasStockRange = STOCK_RANGE_TYPES.has(row.activity_type);
+            const rangeError = hasStockRangeError(row);
             return (
               <Fragment key={row.key}>
-              <tr className={row.activity_type === 'raw_material' && bomPanel ? 'af-plan-row-bom' : undefined}>
+              <tr>
                 <td className="af-plan-col-no">
                   <span
                     className="af-plan-dot"
@@ -406,7 +448,7 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
                       />
                     </div>
                   ) : row.activity_type === 'raw_material' ? (
-                    <span className="af-plan-na">Bill of Materials below</span>
+                    <span className="af-plan-na">{hasBom ? 'Bill of Materials above' : '—'}</span>
                   ) : (
                     <span className="af-plan-na">—</span>
                   )}
@@ -428,6 +470,21 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
                     </span>
                   )}
                 </td>
+                {['min_stock_qty', 'max_stock_qty'].map((field) => (
+                  <td key={field} className="af-plan-col-stock">
+                    {hasStockRange ? (
+                      <StockQtyInput
+                        value={row[field]}
+                        disabled={saving}
+                        invalid={rangeError}
+                        label={field === 'min_stock_qty' ? 'Min stock' : 'Max stock'}
+                        onChange={(v) => updateRow(row.key, { [field]: v })}
+                      />
+                    ) : (
+                      <span className="af-plan-na">—</span>
+                    )}
+                  </td>
+                ))}
                 <td className="af-plan-col-actions">
                   <button
                     type="button"
@@ -461,25 +518,9 @@ function PlanTable({ rows, setRows, saving, bomPanel = null }) {
                   </button>
                 </td>
               </tr>
-              {row.activity_type === 'raw_material' && bomPanel ? (
-                <tr className="af-plan-bom-row">
-                  <td />
-                  <td colSpan={5}>{bomPanel}</td>
-                </tr>
-              ) : null}
               </Fragment>
             );
           })}
-          {bomPanel && !rows.some((r) => r.activity_type === 'raw_material') ? (
-            <tr>
-              <td />
-              <td colSpan={5}>
-                <span className="af-plan-hint">
-                  Add a Raw Materials line to edit the Bill of Materials here.
-                </span>
-              </td>
-            </tr>
-          ) : null}
         </tbody>
       </table>
       <button
@@ -524,6 +565,15 @@ function NodeDetails({ node, stepNo, stepCount, bomLines = [] }) {
     facts.push({
       label: 'Lead days',
       value: node.lead_time_days != null ? `${node.lead_time_days} days` : '—',
+    });
+  }
+  if (STOCK_RANGE_TYPES.has(node.activity_type)) {
+    facts.push({
+      label: 'Stock range',
+      value:
+        node.min_stock_qty != null || node.max_stock_qty != null
+          ? `${node.min_stock_qty ?? '—'} – ${node.max_stock_qty ?? '—'} pcs`
+          : '—',
     });
   }
   if (OUTSOURCE_TYPES.has(node.activity_type)) {
@@ -803,6 +853,10 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
       setError('Enter lead days (1 or more) for every operation after the first.');
       return;
     }
+    if (rows.some(hasStockRangeError)) {
+      setError('Min stock cannot be more than max stock.');
+      return;
+    }
     if (
       hasActive &&
       !(await appConfirm({
@@ -994,12 +1048,15 @@ export default function ActivityFlowBuilder({ slug, recordId }) {
           )}
         </section>
       ) : isTable ? (
-        <PlanTable
-          rows={rows}
-          setRows={editRows}
-          saving={saving}
-          bomPanel={bomEnabled ? <BomTable bom={bom} recordId={recordId} embedded /> : null}
-        />
+        <div className="af-plan-stack">
+          {bomEnabled ? <BomTable bom={bom} recordId={recordId} /> : null}
+          <section className="af-plan-block">
+            <div className="af-section-head">
+              <h3 className="af-section-title">Operations</h3>
+            </div>
+            <PlanTable rows={rows} setRows={editRows} saving={saving} hasBom={bomEnabled} />
+          </section>
+        </div>
       ) : (
         <div className="af-workspace">
           <div ref={canvasWrapRef} className="af-canvas-wrap">

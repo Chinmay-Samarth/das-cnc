@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Boxes, MinusCircle, Search } from 'lucide-react';
+import { Check, Boxes, Search, X } from 'lucide-react';
 import api from '../api/client';
 import { AutoSaveStatus, EmptyState, Skeleton, TruncatedText, useAutoSave } from '../components/mes';
 
@@ -126,10 +126,7 @@ export default function MachineCycleTimesTab({ recordId }) {
   return (
     <>
       <div className="mct-head">
-        <p>
-          Seconds this machine takes to make one piece of each component. The lot card kiosk uses it to set
-          each worker&apos;s goal.
-        </p>
+        <div className="mrd-section-title">Components &amp; cycle times</div>
         <AutoSaveStatus status={autoSave.status} onRetry={autoSave.retry} savedText="Saved" />
       </div>
 
@@ -176,11 +173,12 @@ export default function MachineCycleTimesTab({ recordId }) {
                     </label>
                     <button
                       type="button"
-                      className="mes-btn mes-btn-secondary mes-btn-sm"
+                      className="mct-remove"
                       onClick={() => removeRow(r.component_record_id)}
                       aria-label={`Remove ${r.component_label || 'component'}`}
+                      title="Remove"
                     >
-                      <MinusCircle size={16} />
+                      <X size={16} />
                     </button>
                   </div>
                 );
@@ -223,7 +221,6 @@ export default function MachineCycleTimesTab({ recordId }) {
                     <strong>
                       <TruncatedText>{item.label}</TruncatedText>
                     </strong>
-                    <span>{selected ? 'On this machine' : 'Not linked'}</span>
                   </div>
                 </button>
               );

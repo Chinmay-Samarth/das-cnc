@@ -20,10 +20,18 @@ import {
   formatInr,
 } from '../invoices/purchasePaymentDialog';
 
+const EXPENSE_TYPE_OPTIONS = [
+  { value: '', label: 'Select type' },
+  { value: 'labour', label: 'Labour' },
+  { value: 'labour_service', label: 'Labour Service' },
+  { value: 'consumable', label: 'Consumable' },
+  { value: 'raw_material', label: 'Raw Material' },
+  { value: 'spares_and_tools', label: 'Spares and Tools' },
+];
+
 const emptyFormData = {
   name: '',
   ledger_name: '',
-  tally_expense_ledger_type: '',
   tally_voucher_type: '',
   tally_journal_ledger: '',
   official_address: '',
@@ -84,6 +92,7 @@ export default function SupplierDetailsPage() {
   const [tallyEnabled, setTallyEnabled] = useState(false)
   const [paying, setPaying] = useState(false)
   const [tdsSaving, setTdsSaving] = useState(false)
+  const [expenseTypeSaving, setExpenseTypeSaving] = useState(false)
 
   useEffect(() => {
     if (location.pathname.endsWith('/invoices')) {
@@ -111,7 +120,6 @@ export default function SupplierDetailsPage() {
           setFormData({
             name: match.name || '',
             ledger_name: match.ledger_name || '',
-            tally_expense_ledger_type: match.tally_expense_ledger_type || '',
             tally_voucher_type: match.tally_voucher_type || '',
             tally_journal_ledger: match.tally_journal_ledger || '',
             official_address: match.official_address || '',
@@ -324,6 +332,27 @@ export default function SupplierDetailsPage() {
     }
   };
 
+  const handleChangeExpenseType = async (event) => {
+    if (!supplier || expenseTypeSaving) return;
+    const next = event.target.value;
+    setExpenseTypeSaving(true);
+    try {
+      const { data } = await api.patch(`/suppliers/${id}/expense-type`, {
+        tally_expense_ledger_type: next || null,
+      });
+      setSupplier(data?.supplier || { ...supplier, tally_expense_ledger_type: next || null });
+    } catch (err) {
+      console.error('Failed to update product / service type:', err);
+      await appAlert({
+        title: 'Unable to update product / service type',
+        message: err.response?.data?.error || 'Please try again.',
+        tone: 'danger',
+      });
+    } finally {
+      setExpenseTypeSaving(false);
+    }
+  };
+
   const handleSaveTdsPercent = async () => {
     if (!supplier?.tds || tdsSaving) return;
     const pct = Number(formData.tds_percent);
@@ -386,7 +415,6 @@ export default function SupplierDetailsPage() {
         setFormData({
           name: updated.name || '',
           ledger_name: updated.ledger_name || '',
-          tally_expense_ledger_type: updated.tally_expense_ledger_type || '',
           tally_voucher_type: updated.tally_voucher_type || '',
           tally_journal_ledger: updated.tally_journal_ledger || '',
           official_address: updated.official_address || '',
@@ -542,22 +570,21 @@ export default function SupplierDetailsPage() {
                     <div className="employee-detail-grid" style={{borderBottom: '1px solid #dfe3e8'}}>
                       <DetailItem label="Supplier Name" value={supplier.name} />
                       <DetailItem label="Ledger name" value={supplier.ledger_name} />
-                      <DetailItem
-                        label="Product / service type"
-                        value={
-                          supplier.tally_expense_ledger_type === 'labour'
-                            ? 'Labour'
-                            : supplier.tally_expense_ledger_type === 'labour_service'
-                              ? 'Labour Service'
-                              : supplier.tally_expense_ledger_type === 'consumable'
-                                ? 'Consumable'
-                                : supplier.tally_expense_ledger_type === 'raw_material'
-                                  ? 'Raw Material'
-                                  : supplier.tally_expense_ledger_type === 'spares_and_tools'
-                                    ? 'Spares and Tools'
-                                    : supplier.tally_expense_ledger_type
-                        }
-                      />
+                      <div>
+                        <p className="employee-detail-label">Product / service type</p>
+                        <select
+                          value={supplier.tally_expense_ledger_type || ''}
+                          onChange={handleChangeExpenseType}
+                          disabled={expenseTypeSaving}
+                          aria-label="Product / service type"
+                        >
+                          {EXPENSE_TYPE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <DetailItem
                         label="Tally voucher"
                         value={
@@ -842,24 +869,6 @@ export default function SupplierDetailsPage() {
                 placeholder="Exact Tally ledger name"
                 disabled={submitting}
               />
-            </label>
-
-            <label htmlFor="tally_expense_ledger_type">
-              Product / service type
-              <select
-                id="tally_expense_ledger_type"
-                name="tally_expense_ledger_type"
-                value={formData.tally_expense_ledger_type}
-                onChange={handleChange}
-                disabled={submitting}
-              >
-                <option value="">Select type</option>
-                <option value="labour">Labour</option>
-                <option value="labour_service">Labour Service</option>
-                <option value="consumable">Consumable</option>
-                <option value="raw_material">Raw Material</option>
-                <option value="spares_and_tools">Spares and Tools</option>
-              </select>
             </label>
 
             <label htmlFor="tally_voucher_type">

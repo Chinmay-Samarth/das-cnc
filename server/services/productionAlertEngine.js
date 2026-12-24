@@ -208,6 +208,106 @@ async function evaluateOverdueOperations() {
 }
 
 /**
+ * Operation step stock outside its min / max range (active flows only).
+ * Under-min only while the component has lots in production.
+ * P1, repeats daily while out of range, cleared once back in range.
+ */
+async function evaluateOperationStockRange() {
+  const { STOCK_RANGE_TYPES } = require('../config/activityFlowTypes');
+  const { getComponentPipeline } = require('./inventoryQueryEngine');
+
+  const { data: nodes, error } = await supabase
+    .from('activity_flow_nodes')
+    .select(
+      `
+      id, label, activity_type, min_stock_qty, max_stock_qty,
+      version:activity_flow_versions!inner(id, master_record_id, status)
+    `
+    )
+    .eq('version.status', 'active')
+    .in('activity_type', [...STOCK_RANGE_TYPES])
+    .or('min_stock_qty.not.is.null,max_stock_qty.not.is.null');
+  if (error) throw error;
+
+  const nodesByComponent = new Map();
+  for (const n of nodes || []) {
+    const id = n.version?.master_record_id;
+    if (!id) continue;
+    if (!nodesByComponent.has(id)) nodesByComponent.set(id, []);
+    nodesByComponent.get(id).push(n);
+  }
+
+  const componentIds = [...nodesByComponent.keys()];
+  const { data: lookups, error: lookupErr } = componentIds.length
+    ? await supabase.from('v_master_lookup').select('record_id, label').in('record_id', componentIds)
+    : { data: [] };
+  if (lookupErr) throw lookupErr;
+  const nameById = new Map((lookups || []).map((l) => [l.record_id, l.label]));
+
+  let created = 0;
+  let checked = 0;
+  const liveKeys = new Set();
+  for (const [componentId, rangeNodes] of nodesByComponent) {
+    const pipeline = await getComponentPipeline(componentId);
+    const inProduction = pipeline.steps.some((s) => s.lots > 0);
+    const stepByNode = new Map(pipeline.steps.map((s) => [s.node_id, s]));
+    const component = nameById.get(componentId) || null;
+
+    for (const node of rangeNodes) {
+      const step = stepByNode.get(node.id);
+      const qty = step ? step.qty : 0;
+      const min = node.min_stock_qty != null ? Number(node.min_stock_qty) : null;
+      const max = node.max_stock_qty != null ? Number(node.max_stock_qty) : null;
+      checked += 1;
+
+      let direction = null;
+      if (max != null && qty > max) direction = 'over';
+      else if (min != null && qty < min && inProduction) direction = 'under';
+      if (!direction) continue;
+
+      const key = `prod:stock_range:${node.id}:${direction}`;
+      liveKeys.add(key);
+      const stepName = `${step?.step ? `Step ${step.step} ` : ''}${node.label}`;
+      const limitText = direction === 'over' ? `max ${max}` : `min ${min}`;
+      const result = await ensureDailyRecurringNotification({
+        category: 'production',
+        type: 'operation_stock_range',
+        severity: 'critical',
+        priority: 1,
+        title: direction === 'over' ? 'Operation stock above maximum' : 'Operation stock below minimum',
+        body:
+          `${component || 'Component'}: ${stepName} has ${qty} pcs ` +
+          `(${limitText}).`,
+        dedupe_key: key,
+        payload: {
+          master_record_id: componentId,
+          component,
+          activity_flow_node_id: node.id,
+          step_no: step?.step ?? null,
+          step_label: node.label,
+          direction,
+          qty,
+          min_stock_qty: min,
+          max_stock_qty: max,
+        },
+      });
+      if (result.created) created += 1;
+    }
+  }
+
+  const { data: open, error: openErr } = await supabase
+    .from('notifications')
+    .select('dedupe_key')
+    .eq('type', 'operation_stock_range')
+    .in('status', ['unread', 'read']);
+  if (openErr) throw openErr;
+  const stale = (open || []).map((n) => n.dedupe_key).filter((k) => k && !liveKeys.has(k));
+  const { updated: cleared } = await dismissNotificationsForKeys(stale);
+
+  return { created, checked, cleared };
+}
+
+/**
  * GIRN stuck in pending_inspection longer than 1 day.
  */
 async function evaluateGirnPendingInspection() {
@@ -335,9 +435,10 @@ async function notifyHorizonWaveRenewed({
 }
 
 async function evaluateProductionAlerts() {
-  const [op1, overdue, girn, stuck] = await Promise.all([
+  const [op1, overdue, stockRange, girn, stuck] = await Promise.all([
     evaluateOp1ScheduleDelays(),
     evaluateOverdueOperations(),
+    evaluateOperationStockRange(),
     evaluateGirnPendingInspection(),
     evaluateStuckHorizonWaves(),
   ]);
@@ -347,17 +448,19 @@ async function evaluateProductionAlerts() {
     created: {
       op1_schedule_delay: op1.created,
       operation_overdue: overdue.created,
+      operation_stock_range: stockRange.created,
       girn_pending_inspection: girn.created,
       horizon_wave_stuck: stuck.created,
-      total: op1.created + overdue.created + girn.created + stuck.created,
+      total: op1.created + overdue.created + stockRange.created + girn.created + stuck.created,
     },
     checked: {
       op1_schedule_delay: op1.checked,
       operation_overdue: overdue.checked,
+      operation_stock_range: stockRange.checked,
       girn_pending_inspection: girn.checked,
       horizon_wave_stuck: stuck.checked,
     },
-    cleared: { operation_overdue: overdue.cleared },
+    cleared: { operation_overdue: overdue.cleared, operation_stock_range: stockRange.cleared },
     evaluated_at: new Date().toISOString(),
   };
 }
@@ -366,6 +469,7 @@ module.exports = {
   evaluateProductionAlerts,
   evaluateOp1ScheduleDelays,
   evaluateOverdueOperations,
+  evaluateOperationStockRange,
   evaluateGirnPendingInspection,
   evaluateStuckHorizonWaves,
   notifyHorizonWaveRenewed,

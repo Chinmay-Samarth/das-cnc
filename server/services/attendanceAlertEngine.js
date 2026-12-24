@@ -1,10 +1,9 @@
 /**
  * Attendance alert evaluator — creates persisted admin notifications.
- * Rules: missed punch-out (next day), low monthly attendance %, consecutive absences.
+ * Rules (currently disabled): low monthly attendance %, consecutive absences.
  */
 
 const { getDb } = require('../lib/db');
-const { isWorkforceEmployee } = require('../utils/accessLevel');
 const { ensureNotification } = require('./notificationStore');
 
 const supabase = getDb();
@@ -95,76 +94,6 @@ async function updateNotificationSettings(patch, actorId = null) {
     .single();
   if (error) throw error;
   return data;
-}
-
-/**
- * Missing punch-out: notify the day *after* the open shift.
- * Same-day still-punched-in is not alerted; yesterday (and older lookback) open shifts are.
- * Gated: requires a successful biometric sync stamped today (plant calendar).
- */
-async function evaluateOpenPunchOuts(employeesById) {
-  const today = todayDateString();
-  const yesterday = addDaysYmd(today, -1);
-  const lookback = addDaysYmd(today, -7);
-
-  const { data: syncStamp, error: syncErr } = await supabase
-    .from('sync_state')
-    .select('value')
-    .eq('key', 'biometric_last_success_at')
-    .maybeSingle();
-  if (syncErr) throw syncErr;
-
-  const stampIso = syncStamp?.value || null;
-  const stampDay = stampIso
-    ? new Intl.DateTimeFormat('en-CA', {
-        timeZone: TZ,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date(stampIso))
-    : null;
-
-  if (!stampDay || stampDay < today) {
-    return { created: 0, skipped: 'sync_not_completed_today', sync_stamp: stampIso };
-  }
-
-  const { data: rows, error } = await supabase
-    .from('attendance_records')
-    .select('id, employee_id, shift_date, punched_in_at, punched_out_at, status')
-    .not('punched_in_at', 'is', null)
-    .is('punched_out_at', null)
-    .gte('shift_date', lookback)
-    .lte('shift_date', yesterday);
-  if (error) throw error;
-
-  let created = 0;
-  for (const row of rows || []) {
-    const emp = employeesById.get(row.employee_id);
-    if (!emp) continue;
-    const name = emp.full_name || emp.employee_code || 'Employee';
-    const result = await ensureNotification({
-      category: 'attendance',
-      type: 'open_punch_out',
-      severity: 'warning',
-      priority: 3,
-      title: 'Missing punch-out',
-      body: `${name} missed punch-out on ${row.shift_date}.`,
-      employee_id: row.employee_id,
-      dedupe_key: `att:open:${row.employee_id}:${row.shift_date}`,
-      payload: {
-        employee_id: row.employee_id,
-        employee_name: name,
-        employee_code: emp.employee_code || null,
-        shift_date: row.shift_date,
-        attendance_record_id: row.id,
-        status: row.status,
-        notified_next_day: true,
-        sync_verified_at: stampIso,
-      },
-    });
-    if (result.created) created += 1;
-  }
-  return { created, skipped: null, sync_stamp: stampIso };
 }
 
 async function evaluateLowAttendance(employees, threshold) {
@@ -319,31 +248,16 @@ async function evaluateAttendanceAlerts() {
   const settings = await getNotificationSettings();
   const threshold = toNumber(settings.attendance_pct_threshold) || 80;
 
-  const { data: employees, error } = await supabase
-    .from('employees')
-    .select('id, full_name, employee_code, created_at, is_active, job_description')
-    .eq('is_active', true);
-  if (error) throw error;
-
-  const list = (employees || []).filter(isWorkforceEmployee);
-  const employeesById = new Map(list.map((e) => [e.id, e]));
-
-  // Attendance inbox: missing punch-out only (no consecutive-absent / low-attendance alerts).
-  const openResult = await evaluateOpenPunchOuts(employeesById);
-  const openCreated = Number(openResult?.created || 0);
-
+  // Missing punch-outs are shown on the employee attendance calendar, not as alerts;
+  // low-attendance and absence-streak alerts are also off.
   return {
     ok: true,
     threshold,
     created: {
-      open_punch_out: openCreated,
+      open_punch_out: 0,
       low_attendance: 0,
       consecutive_absent: 0,
-      total: openCreated,
-    },
-    open_punch_out_meta: {
-      skipped: openResult?.skipped || null,
-      sync_stamp: openResult?.sync_stamp || null,
+      total: 0,
     },
     evaluated_at: new Date().toISOString(),
   };

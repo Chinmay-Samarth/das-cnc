@@ -3,6 +3,7 @@ const {
   ACTIVITY_TYPES,
   SCHEDULABLE_TYPES,
   PATH_GATE_TYPES,
+  STOCK_RANGE_TYPES,
   EDGE_KINDS,
   INSPECTION_KINDS,
   DEFAULT_LABELS,
@@ -85,6 +86,8 @@ async function enrichGraph(nodes, edges) {
       queue_time_minutes: n.queue_time_minutes != null ? Number(n.queue_time_minutes) : null,
       lead_time_days: n.lead_time_days != null ? Number(n.lead_time_days) : null,
       min_ship_qty: n.min_ship_qty != null ? Number(n.min_ship_qty) : null,
+      min_stock_qty: n.min_stock_qty != null ? Number(n.min_stock_qty) : null,
+      max_stock_qty: n.max_stock_qty != null ? Number(n.max_stock_qty) : null,
       position_x: Number(n.position_x) || 0,
       position_y: Number(n.position_y) || 0,
       work_center_code: wc?.code || null,
@@ -242,6 +245,8 @@ async function cloneVersionRevision(sourceVersion, createdBy) {
           supplier_id: n.supplier_id,
           lead_time_days: n.lead_time_days,
           min_ship_qty: n.min_ship_qty,
+          min_stock_qty: n.min_stock_qty,
+          max_stock_qty: n.max_stock_qty,
           position_x: n.position_x,
           position_y: n.position_y,
           notes: n.notes,
@@ -315,6 +320,21 @@ function parseLeadDays(value, field = 'lead_time_days') {
   const num = Number(value);
   if (!Number.isInteger(num) || num < 1) throw httpError(`${field} must be a whole number of days, 1 or more`);
   return num;
+}
+
+/** Stock range: whole pieces, 0 or more, or null when not set. */
+function parseStockQty(value, field) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const num = Number(value);
+  if (!Number.isInteger(num) || num < 0) throw httpError(`${field} must be a whole number of pieces, 0 or more`);
+  return num;
+}
+
+function assertStockRange(min, max, prefix = '') {
+  if (min != null && max != null && min > max) {
+    throw httpError(`${prefix}Min stock (${min}) cannot be more than max stock (${max})`);
+  }
 }
 
 function validateNodeFields(payload, { partial = false, existing = null } = {}) {
@@ -392,6 +412,25 @@ function validateNodeFields(payload, { partial = false, existing = null } = {}) 
       min: 0.0001,
     });
   }
+
+  if (payload.min_stock_qty !== undefined) {
+    fields.min_stock_qty = parseStockQty(payload.min_stock_qty, 'Min stock');
+  }
+  if (payload.max_stock_qty !== undefined) {
+    fields.max_stock_qty = parseStockQty(payload.max_stock_qty, 'Max stock');
+  }
+  const touchesStock =
+    payload.activity_type !== undefined ||
+    payload.min_stock_qty !== undefined ||
+    payload.max_stock_qty !== undefined;
+  if (type && !STOCK_RANGE_TYPES.has(type) && touchesStock) {
+    fields.min_stock_qty = null;
+    fields.max_stock_qty = null;
+  }
+  assertStockRange(
+    fields.min_stock_qty !== undefined ? fields.min_stock_qty : existing?.min_stock_qty ?? null,
+    fields.max_stock_qty !== undefined ? fields.max_stock_qty : existing?.max_stock_qty ?? null
+  );
 
   if (payload.position_x !== undefined) {
     fields.position_x = Number(payload.position_x) || 0;
@@ -830,7 +869,30 @@ function parsePlanSteps(steps, { strict }) {
         if (strict) throw err;
       }
     }
-    rows.push({ type, label, workCenterId, supplierId, leadDays: leadDays ?? null, lineNo });
+    let minStock = null;
+    let maxStock = null;
+    if (STOCK_RANGE_TYPES.has(type)) {
+      try {
+        const prefix = `Line ${lineNo} (${label}): `;
+        minStock = parseStockQty(s?.min_stock_qty, `${prefix}min stock`) ?? null;
+        maxStock = parseStockQty(s?.max_stock_qty, `${prefix}max stock`) ?? null;
+        assertStockRange(minStock, maxStock, prefix);
+      } catch (err) {
+        if (strict) throw err;
+        minStock = null;
+        maxStock = null;
+      }
+    }
+    rows.push({
+      type,
+      label,
+      workCenterId,
+      supplierId,
+      leadDays: leadDays ?? null,
+      minStock,
+      maxStock,
+      lineNo,
+    });
   });
 
   const firstOp = rows.find((r) => PATH_GATE_TYPES.has(r.type));
@@ -938,6 +1000,8 @@ async function writeDraftSteps(masterRecordId, rows, createdBy, { strict }) {
       supplier_id: r.type === 'outsource' && supplier ? r.supplierId : null,
       lead_time_days: PATH_GATE_TYPES.has(r.type) ? r.leadDays : null,
       min_ship_qty: r.type === 'outsource' ? prevMinShip.get(r.supplierId) || 1 : null,
+      min_stock_qty: STOCK_RANGE_TYPES.has(r.type) ? r.minStock : null,
+      max_stock_qty: STOCK_RANGE_TYPES.has(r.type) ? r.maxStock : null,
       inspection_kind: r.type === 'inspection' ? 'in_process' : null,
       position_x: 0,
       position_y: i * 180,

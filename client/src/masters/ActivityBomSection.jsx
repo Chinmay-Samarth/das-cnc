@@ -485,18 +485,19 @@ export function BomTable({ bom, recordId, readOnly = false, embedded = false }) 
       <div className="af-section-head">
         <div className="af-section-title-row">
           <h3 className="af-section-title">Bill of Materials</h3>
-          {version ? (
+          {!version ? (
+            <span className="af-empty-chip">No BOM yet</span>
+          ) : isDraft ? (
             <StatusBadge status={version.status}>
               {version.status} · rev {version.revision}
             </StatusBadge>
-          ) : (
-            <span className="af-empty-chip">No BOM yet</span>
-          )}
+          ) : null}
         </div>
-        <p className="af-section-hint">
-          Raw materials here are counted and backflushed by the Raw Materials card.
-          {isDraft && hasActive ? ' Editing a draft revision; activate it to replace the active BOM.' : ''}
-        </p>
+        {isDraft && hasActive ? (
+          <p className="af-section-hint">
+            Editing a draft revision; activate it to replace the active BOM.
+          </p>
+        ) : null}
         {isDraft && !readOnly ? (
           <button
             type="button"

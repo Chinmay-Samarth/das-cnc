@@ -14,7 +14,7 @@ Produce interfaces that feel quiet, precise, and obvious. Every pixel must earn 
 3. **Tokens only.** Never hard-code a color, font size, radius, shadow, or spacing value in a component. If a needed token is missing, add it to the token file — don't inline it.
 4. **Whitespace is structure.** Group with spacing first, subtle background second, borders last. Never nest bordered cards inside bordered cards.
 5. **Neutral by default, color for meaning.** ~90% of the screen is neutral grays. Color is reserved for the primary action, links/focus, and status (success / warning / danger / info).
-6. **Content first.** Remove labels that restate the obvious, decorative icons, redundant subtitles, and helper text nobody reads.
+6. **Content first.** Remove labels that restate the obvious, decorative icons, redundant subtitles, and helper text nobody reads. A heading or title stands alone unless the text under it tells the user something they can't see (see "Text under headings").
 7. **Consistent rhythm.** All spacing snaps to a 4px grid; all layout gaps use the same few steps.
 
 ## Workflow
@@ -29,7 +29,7 @@ Clean UI Progress:
 - [ ] 4. Build with existing shared components; extend them rather than one-offs
 - [ ] 5. Replace any inline styles / raw hex / ad-hoc sizes with tokens + classes
 - [ ] 6. Add loading (skeleton), empty, and error states
-- [ ] 7. Run the "Clutter audit" below and fix every hit — including the "No blue hover on tiles/cards" check
+- [ ] 7. Run the "Clutter audit" below and fix every hit — including the "Text under headings" and "No blue hover on tiles/cards" checks
 - [ ] 8. Check responsive (≤640px) and keyboard focus
 ```
 
@@ -76,6 +76,24 @@ Detailed specs and examples in [reference.md](reference.md). Summary:
 - **Dialogs/menus**: the only places that use `shadow-lg`; 10–14px radius; backdrop rgba(15,23,42,0.4).
 - **Icons**: one library (e.g. lucide), stroke 1.75, sizes 16 (inline) / 20 (nav). Icons support labels; don't use them as decoration.
 
+## Text under headings (mandatory)
+
+Whenever a page is built or rebuilt, check every page title, section heading, card title, panel head, and dialog title for a subtitle, description paragraph, or instruction line beneath it. Delete it unless it adds information the user needs and can't get from the UI itself.
+
+Remove:
+- Subtitles that restate the title ("Employees — Manage your employees").
+- Instructions for obvious interactions ("Click a row to open it", "Use the search to find records", "Select a step to see its details").
+- Explanations of how the system works internally or why the page exists.
+- Multi-sentence intro paragraphs; long notes under section heads.
+- Commented-out subtitle blocks left in JSX.
+
+Keep (one short line, ≤ ~80 characters, secondary text):
+- A rule that changes what the user will do ("Ready for Dispatch only after all route ops are done").
+- Live context not shown elsewhere (record id, date range, owning entity, counts).
+- A warning or consequence ("Deleting removes all linked lots").
+
+If useful guidance is still needed, move it into a tooltip, an empty state, or inline field help next to the control it explains — not under the heading.
+
 ## No blue hover on tiles/cards (mandatory)
 
 Whenever a page is built or rebuilt, check every tile, card, metric, list item, and clickable panel for a blue (brand/info) background on `:hover`, `:focus`, or `.active`/`.selected` states. If found, remove it immediately.
@@ -103,6 +121,7 @@ Fix every item that applies:
 - [ ] Color used decoratively (colored headings, rainbow icons, gradient backgrounds)
 - [ ] Icons on every label/heading
 - [ ] Subtitle that repeats the title, or helper text stating the obvious
+- [ ] **Instruction line or sub-paragraph under a page title, section heading, or card title that doesn't add needed information** → delete it (or move real guidance to a tooltip / empty state)
 - [ ] Inconsistent gaps between sibling elements
 - [ ] Table with vertical borders, zebra stripes, or >8 visible columns (offer a column picker)
 - [ ] Missing empty / loading / error state

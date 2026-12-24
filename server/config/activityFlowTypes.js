@@ -28,6 +28,9 @@ const PATH_GATE_TYPES = new Set([...SCHEDULABLE_TYPES, ...OUTSOURCE_TYPES]);
 /** Nodes where lots pause on the traveler (not firewall/note skips) */
 const TRAVELER_STOP_TYPES = PATH_GATE_TYPES;
 
+/** Steps that carry a min / max stock range (P1 alert when outside it) */
+const STOCK_RANGE_TYPES = new Set(['machining']);
+
 /** Terminal gate — Ready for Dispatch queue (not shop-floor EQL assign unless node has WC) */
 const TERMINAL_DISPATCH_TYPES = new Set(['dispatch']);
 const EDGE_KINDS = ['default', 'optional', 'rework'];
@@ -59,6 +62,7 @@ module.exports = {
   OUTSOURCE_TYPES,
   PATH_GATE_TYPES,
   TRAVELER_STOP_TYPES,
+  STOCK_RANGE_TYPES,
   TERMINAL_DISPATCH_TYPES,
   EDGE_KINDS,
   INSPECTION_KINDS,

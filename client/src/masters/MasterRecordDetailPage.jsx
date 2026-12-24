@@ -582,7 +582,6 @@ export default function MasterRecordDetailPage() {
         </div>
       ) : pageTab === 'components' ? (
         <div className="card mrd-panel">
-          <div className="mrd-section-title">Components &amp; cycle times</div>
           <MachineCycleTimesTab recordId={id} />
         </div>
       ) : pageTab === 'stock' ? (

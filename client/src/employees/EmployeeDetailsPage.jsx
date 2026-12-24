@@ -81,14 +81,31 @@ function getDaysInMonthRange(monthDate, cutoffDate = null, startDate) {
   return days;
 }
 
+const HEATMAP_TONE_LABEL = {
+  present: 'Present',
+  missing: 'Missing punch-out',
+  leave: 'Leave',
+  absent: 'Absent',
+  muted: 'Future / other',
+};
+
+function isMissingPunchOut(row, todayYmd) {
+  return Boolean(
+    row.punched_in_at && !row.punched_out_at && toISODateString(row.shift_date) < todayYmd
+  );
+}
+
 function summarizeMonth(records, daysInRange) {
   const summary = { present: 0, completed: 0, late: 0, half_day: 0 };
   const attendedDates = new Set();
   const leaveDates = new Set();
+  const missingPunchDates = new Set();
+  const todayYmd = toISODateString(new Date());
 
   records.forEach((row) => {
     const status = String(row.status || '').toUpperCase();
     const date = toISODateString(row.shift_date);
+    if (isMissingPunchOut(row, todayYmd)) missingPunchDates.add(date);
     if (status === 'PRESENT') {
       summary.present += 1;
       attendedDates.add(date);
@@ -121,6 +138,7 @@ function summarizeMonth(records, daysInRange) {
     absentDates,
     leaveDates: [...leaveDates].sort(),
     leaveDays: leaveDates.size,
+    missingPunchDates: [...missingPunchDates].sort(),
     totalWorkingDays: totalDays,
     score,
   };
@@ -513,6 +531,11 @@ export default function EmployeeDetailsPage() {
     }
   };
 
+  const missingPunchSet = useMemo(
+    () => new Set(attendanceSummary.missingPunchDates || []),
+    [attendanceSummary.missingPunchDates]
+  );
+
   const attendanceHeatmap = useMemo(() => {
     const year = selectedMonth.getFullYear();
     const month = selectedMonth.getMonth();
@@ -537,13 +560,20 @@ export default function EmployeeDetailsPage() {
     for (let day = 1; day <= daysInMonth; day += 1) {
       const ymd = toISODateString(new Date(year, month, day));
       let tone = 'muted';
-      if (presentSet.has(ymd)) tone = 'present';
+      if (missingPunchSet.has(ymd)) tone = 'missing';
+      else if (presentSet.has(ymd)) tone = 'present';
       else if (leaveSet.has(ymd)) tone = 'leave';
       else if (absentSet.has(ymd)) tone = 'absent';
       cells.push({ key: ymd, day, tone, ymd });
     }
     return cells;
-  }, [selectedMonth, attendanceRecords, attendanceSummary.leaveDates, attendanceSummary.absentDates]);
+  }, [
+    selectedMonth,
+    attendanceRecords,
+    attendanceSummary.leaveDates,
+    attendanceSummary.absentDates,
+    missingPunchSet,
+  ]);
 
   // ── render ────────────────────────────────────────────────────────────────
 
@@ -723,20 +753,19 @@ export default function EmployeeDetailsPage() {
             {/* {Attendance Tab} */}
             {tab === 'attendance' && (
               <>
-                {/* Attendance section — untouched */}
                 <section className="employee-details-attendance">
-                  <div className="section-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+                  <div className="section-header emp-att-header">
                     <h2>Attendance &amp; report</h2>
-                    <p className="text-sm" style={{ margin: '2px 0 0', color: '#6b7280' }}>
+                    <p className="emp-att-header-meta">
                       {attendanceLoading
                         ? '…'
                         : `${attendanceSummary.totalWorkingDays} days ${isNextMonthDisabled ? 'so far this month' : 'this month'} (including Sundays)`}
                     </p>
                   </div>
 
-                  <div className='' style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div className="emp-att-month-nav">
                     <button type="button" className="date-pickers" onClick={() => setSelectedMonth((prev) => shiftMonth(prev, -1))} disabled={isPrevMonthDisabled} aria-label="Previous month"><ChevronLeft size={16} /></button>
-                    <span className="datebar font-semibold" style={{ minWidth: '150px', textAlign: 'center', display: 'inline-block' }}>{formatMonthLabel(selectedMonth)}</span>
+                    <span className="datebar font-semibold emp-att-month-label">{formatMonthLabel(selectedMonth)}</span>
                     <button type="button" className="date-pickers" onClick={() => setSelectedMonth((prev) => shiftMonth(prev, 1))} disabled={isNextMonthDisabled} aria-label="Next month"><ChevronRight size={16}/></button>
                   </div>
 
@@ -746,19 +775,19 @@ export default function EmployeeDetailsPage() {
                     <p className="error-message">{attendanceError}</p>
                   ) : (
                     <>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '28px', borderBottom: '1px solid #e5e7eb', paddingBottom: '24px', marginBottom: '24px' }}>
+                      <div className="emp-att-summary">
                         <AttendanceGauge score={attendanceSummary.score} size={220} />
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', flex: '1 1 320px' }}>
-                          <StatTile label="Present" value={attendanceSummary.presentDays} accent="#059669" />
-                          <StatTile label="Late" value={attendanceSummary.late} accent="#d97706" />
-                          <StatTile label="Half Days" value={attendanceSummary.half_day} accent="#eab308" />
-                          <StatTile label="On Leave" value={attendanceSummary.leaveDays || 0} accent="#ea580c" />
-                          <StatTile label="Absent" value={attendanceSummary.absent} accent="#dc2626" />
+                        <div className="emp-att-summary-tiles">
+                          <StatTile label="Present" value={attendanceSummary.presentDays} accent="var(--green-text)" />
+                          <StatTile label="Late" value={attendanceSummary.late} accent="var(--amber-text)" />
+                          <StatTile label="Half Days" value={attendanceSummary.half_day} accent="var(--amber-text)" />
+                          <StatTile label="On Leave" value={attendanceSummary.leaveDays || 0} accent="var(--blue-text)" />
+                          <StatTile label="Absent" value={attendanceSummary.absent} accent="var(--red-text)" />
                         </div>
                       </div>
 
                       <div className="emp-att-heatmap" aria-label="Attendance calendar">
-                        <h3 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Month calendar</h3>
+                        <h3 className="emp-att-heatmap-title">Month calendar</h3>
                         <div className="emp-att-heatmap-grid">
                           {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
                             <div key={d} className="emp-att-heatmap-dow">
@@ -772,7 +801,7 @@ export default function EmployeeDetailsPage() {
                               <div
                                 key={cell.key}
                                 className={`emp-att-heatmap-cell is-${cell.tone}`}
-                                title={`${cell.ymd} · ${cell.tone}`}
+                                title={`${formatDisplayDate(cell.ymd)} · ${HEATMAP_TONE_LABEL[cell.tone] || cell.tone}`}
                               >
                                 {cell.day}
                               </div>
@@ -780,27 +809,56 @@ export default function EmployeeDetailsPage() {
                           )}
                         </div>
                         <div className="emp-att-heatmap-legend">
-                          <span>
-                            <i className="emp-att-heatmap-swatch is-present" style={{ background: '#dcfce7', borderColor: '#86efac' }} />
-                            Present
-                          </span>
-                          <span>
-                            <i className="emp-att-heatmap-swatch" style={{ background: '#ffedd5', borderColor: '#fdba74' }} />
-                            Leave
-                          </span>
-                          <span>
-                            <i className="emp-att-heatmap-swatch" style={{ background: '#fee2e2', borderColor: '#fca5a5' }} />
-                            Absent
-                          </span>
-                          <span>
-                            <i className="emp-att-heatmap-swatch" style={{ background: '#f3f4f6', borderColor: '#e5e7eb' }} />
-                            Future / other
-                          </span>
+                          {['present', 'missing', 'leave', 'absent', 'muted'].map((tone) => (
+                            <span key={tone}>
+                              <i className={`emp-att-heatmap-swatch is-${tone}`} aria-hidden />
+                              {HEATMAP_TONE_LABEL[tone]}
+                            </span>
+                          ))}
+                        </div>
+
+                        <div className="emp-att-dates">
+                          {[
+                            {
+                              tone: 'missing',
+                              title: 'Missing punch-out',
+                              dates: attendanceSummary.missingPunchDates || [],
+                              empty: 'No missing punch-outs this month.',
+                            },
+                            {
+                              tone: 'leave',
+                              title: 'On leave',
+                              dates: attendanceSummary.leaveDates || [],
+                              empty: 'No approved leave this month.',
+                            },
+                            {
+                              tone: 'absent',
+                              title: 'Absent days',
+                              dates: attendanceSummary.absentDates || [],
+                              empty: 'No absences this month.',
+                            },
+                          ].map((group) => (
+                            <div key={group.tone}>
+                              <h3>{group.title}</h3>
+                              {group.dates.length === 0 ? (
+                                <p className="muted">{group.empty}</p>
+                              ) : (
+                                <ul className="emp-att-date-list">
+                                  {group.dates.map((date) => (
+                                    <li key={date} className={`emp-att-date-chip is-${group.tone}`}>
+                                      {new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short' })},{' '}
+                                      {formatDisplayDate(date)}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       </div>
 
-                      <section className="mes-card emp-chart-card" style={{ padding: 16, marginBottom: 20 }} aria-label="Minutes worked">
-                        <h3 className="mes-section-title" style={{ marginTop: 0, marginBottom: 4, fontSize: 15 }}>
+                      <section className="mes-card emp-chart-card" aria-label="Minutes worked">
+                        <h3 className="mes-section-title">
                           Minutes worked
                         </h3>
                         {attendanceRecords.length === 0 ? (
@@ -824,6 +882,7 @@ export default function EmployeeDetailsPage() {
                             </thead>
                             <tbody>
                               {attendanceRecords.map((row, index) => {
+                                const missingOut = missingPunchSet.has(toISODateString(row.shift_date));
                                 const atLunch = Boolean(row.break_punch_out && !row.punched_out_at);
                                 const outLabel = row.punched_out_at
                                   ? toDisplayTime(row.punched_out_at)
@@ -838,7 +897,13 @@ export default function EmployeeDetailsPage() {
                                   <td>{formatDisplayDate(row.shift_date)}</td>
                                   <td>{row.shift || '--'}</td>
                                   <td>{toDisplayTime(row.punched_in_at)}</td>
-                                  <td>{outLabel}</td>
+                                  <td>
+                                    {missingOut ? (
+                                      <span className="status-chip missing">Missing punch-out</span>
+                                    ) : (
+                                      outLabel
+                                    )}
+                                  </td>
                                   <td>
                                     <span className={`status-chip ${getStatusChipClass(atLunch ? 'LATE' : row.status)}`}>
                                       {atLunch ? 'LUNCH' : row.status || '--'}
@@ -853,56 +918,6 @@ export default function EmployeeDetailsPage() {
                           </table>
                         </div>
                       )}
-
-                      <div style={{ marginTop: '24px' }}>
-                        <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>On leave</h3>
-                        {(attendanceSummary.leaveDates || []).length === 0 ? (
-                          <p className="muted" style={{ margin: 0 }}>No approved leave this month.</p>
-                        ) : (
-                          <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                            {attendanceSummary.leaveDates.map((date) => (
-                              <li
-                                key={`leave-${date}`}
-                                style={{
-                                  padding: '6px 10px',
-                                  borderRadius: '8px',
-                                  background: '#ffedd5',
-                                  color: '#c2410c',
-                                  fontSize: '0.875rem',
-                                  border: '1px solid #fdba74',
-                                }}
-                              >
-                                {new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long' })}, {formatDisplayDate(date)}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-
-                      <div style={{ marginTop: '24px' }}>
-                        <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Absent days</h3>
-                        {attendanceSummary.absentDates.length === 0 ? (
-                          <p className="muted" style={{ margin: 0 }}>No absences this month.</p>
-                        ) : (
-                          <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                            {attendanceSummary.absentDates.map((date) => (
-                              <li
-                                key={date}
-                                style={{
-                                  padding: '6px 10px',
-                                  borderRadius: '8px',
-                                  background: '#fef2f2',
-                                  color: '#b91c1c',
-                                  fontSize: '0.875rem',
-                                  border: '1px solid #fecaca',
-                                }}
-                              >
-                                {new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long' })}, {formatDisplayDate(date)}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
                     </>
                   )}
                 </section> 
