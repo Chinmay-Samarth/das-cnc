@@ -58,6 +58,11 @@ function formatClock(iso) {
   return new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+function onlyMachineOf(rates, machineById) {
+  const usable = (rates || []).filter((m) => machineById[m.machine_id]);
+  return usable.length === 1 ? usable[0].machine_id : '';
+}
+
 function efficiencyOf(good, goal) {
   if (!(goal > 0)) return null;
   return Math.round((Number(good) / goal) * 1000) / 10;
@@ -73,6 +78,8 @@ const SAMPLE_CATALOG = {
     { id: 'sample-m1', label: 'CNC-01' },
     { id: 'sample-m2', label: 'CNC-02' },
   ],
+  runs_first_op: true,
+  runs_later_op: true,
   components: [
     {
       id: 'sample-c1',
@@ -86,7 +93,20 @@ const SAMPLE_CATALOG = {
         { machine_id: 'sample-m1', cycle_time_seconds: 45 },
         { machine_id: 'sample-m2', cycle_time_seconds: 60 },
       ],
-      waiting_lots: 0,
+    },
+  ],
+  lots: [
+    {
+      lot_id: 'sample-l1',
+      lot_number: 'SA150',
+      component_id: 'sample-c1',
+      component_label: 'Sample Flange 40 mm',
+      component_number: 'B004',
+      quantity: 120,
+      operation_label: 'Drilling',
+      activity_type: 'machining',
+      is_machining: true,
+      machines: [{ machine_id: 'sample-m2', cycle_time_seconds: 30 }],
     },
   ],
 };
@@ -98,15 +118,37 @@ function samplePunchIn() {
   return d;
 }
 
-function samplePreview(componentId, machineId) {
-  const component = SAMPLE_CATALOG.components.find((c) => c.id === componentId);
-  const rate = component?.machines.find((m) => m.machine_id === machineId);
-  const result = {
-    mode: 'new_lot',
-    has_flow: true,
-    operation: { label: component?.operation_label, is_machining: true },
-    needs_machine: true,
-  };
+function samplePreview({ componentId, lotNumber, machineId }) {
+  const lot = lotNumber ? SAMPLE_CATALOG.lots.find((l) => l.lot_number === lotNumber) : null;
+  const component = SAMPLE_CATALOG.components.find((c) => c.id === (lot ? lot.component_id : componentId));
+  const machines = lot ? lot.machines : component?.machines || [];
+  const rate = machines.find((m) => m.machine_id === machineId);
+  const result = lot
+    ? {
+        mode: 'existing_lot',
+        has_flow: true,
+        lot: {
+          lot: { lot_number: lot.lot_number, master_record_id: lot.component_id, quantity: lot.quantity },
+          component_name: lot.component_label,
+          component_number: lot.component_number,
+          operation: { label: lot.operation_label, activity_type: lot.activity_type, is_inspection: false },
+          remaining: lot.quantity,
+          must_enter_whole_lot: true,
+          can_enter: true,
+          blocker: null,
+          machines: lot.machines,
+        },
+      }
+    : {
+        mode: 'new_lot',
+        has_flow: true,
+        operation: { label: component?.operation_label, is_machining: true },
+      };
+  result.needs_machine = true;
+  if (lotNumber && !lot) {
+    result.lot = { lot: { lot_number: lotNumber }, can_enter: false, blocker: `Lot ${lotNumber} was not found`, machines: [] };
+    result.needs_machine = false;
+  }
   if (rate) {
     const start = samplePunchIn();
     const worked = Math.max(0, Math.floor((Date.now() - start.getTime()) / 1000));
@@ -199,6 +241,7 @@ export default function LotCardKioskPage() {
   const [workerToday, setWorkerToday] = useState(null);
 
   const [search, setSearch] = useState('');
+  const [entryMode, setEntryMode] = useState(null);
   const [componentId, setComponentId] = useState('');
   const [machineId, setMachineId] = useState('');
   const [lotNumber, setLotNumber] = useState('');
@@ -270,6 +313,7 @@ export default function LotCardKioskPage() {
 
   const clearEntry = useCallback(() => {
     setSearch('');
+    setEntryMode(null);
     setComponentId('');
     setMachineId('');
     setLotNumber('');
@@ -348,12 +392,18 @@ export default function LotCardKioskPage() {
     [activeCatalog]
   );
 
-  const componentMachines = useMemo(
-    () =>
-      (component?.machines || [])
-        .filter((m) => machineById[m.machine_id])
-        .map((m) => ({ ...m, label: machineById[m.machine_id].label })),
-    [component, machineById]
+  // First-operation work centers start new lots; later-operation ones sign lots already waiting here.
+  const runsFirstOp = !!activeCatalog?.runs_first_op;
+  const runsLaterOp = !!activeCatalog?.runs_later_op;
+  const waitingLots = activeCatalog?.lots || [];
+  const defaultMode = runsFirstOp && (!runsLaterOp || !waitingLots.length) ? 'new' : 'lot';
+  const mode = entryMode || defaultMode;
+  const isNewLot = mode === 'new';
+  const showModeSwitch = runsFirstOp && runsLaterOp;
+
+  const listedLot = useMemo(
+    () => waitingLots.find((l) => l.lot_number === lotNumber) || null,
+    [waitingLots, lotNumber]
   );
 
   const filteredComponents = useMemo(() => {
@@ -363,14 +413,28 @@ export default function LotCardKioskPage() {
     return list.filter((c) => [c.label, c.number, c.name].some((v) => String(v || '').toLowerCase().includes(q)));
   }, [activeCatalog, search]);
 
-  // Live preview: worked time, goal and lots for the current picks.
+  const filteredLots = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return waitingLots;
+    return waitingLots.filter((l) =>
+      [l.lot_number, l.component_label, l.component_number, l.operation_label].some((v) =>
+        String(v || '').toLowerCase().includes(q)
+      )
+    );
+  }, [waitingLots, search]);
+
+  const picked = isNewLot ? componentId : lotNumber;
+
+  // Live preview: worked time, goal and lot details for the current picks.
   useEffect(() => {
-    if (step !== 'entry' || !componentId) {
+    if (step !== 'entry' || !picked) {
       setPreview(null);
       return undefined;
     }
     if (sample) {
-      setPreview(samplePreview(componentId, machineId));
+      setPreview(
+        samplePreview(isNewLot ? { componentId, machineId } : { lotNumber, machineId })
+      );
       return undefined;
     }
     const seq = ++previewSeq.current;
@@ -379,9 +443,8 @@ export default function LotCardKioskPage() {
       try {
         const { data } = await api.post(`${base}/preview`, {
           worker_token: worker?.worker_token,
-          component_id: componentId,
+          ...(isNewLot ? { component_id: componentId } : { lot_number: lotNumber }),
           machine_id: machineId || undefined,
-          lot_number: lotNumber || undefined,
         });
         if (seq !== previewSeq.current) return;
         setPreview(data);
@@ -389,20 +452,37 @@ export default function LotCardKioskPage() {
       } catch (err) {
         if (seq !== previewSeq.current) return;
         setPreview(null);
-        setError(errorText(err, 'Could not load this component'));
+        setError(errorText(err, isNewLot ? 'Could not load this component' : 'Could not load this lot card'));
         if (err?.response?.status === 401) resetFlow();
       } finally {
         if (seq === previewSeq.current) setPreviewLoading(false);
       }
     }, 150);
     return () => clearTimeout(timer);
-  }, [step, sample, base, worker, componentId, machineId, lotNumber, resetFlow]);
+  }, [step, sample, base, worker, picked, isNewLot, componentId, machineId, lotNumber, resetFlow]);
 
-  const lotInfo = preview?.lot || null;
-  const isNewLot = component?.mode === 'new_lot';
-  const needsMachine = isNewLot ? !!component?.is_machining : !!preview?.needs_machine;
+  const lotInfo = !isNewLot ? preview?.lot || null : null;
+  const lotIsMachining = lotInfo
+    ? lotInfo.operation?.activity_type === 'machining'
+    : !!listedLot?.is_machining;
+  const needsMachine = isNewLot ? !!component?.is_machining : !!lotNumber && lotIsMachining;
   const isInspection = !isNewLot && !!lotInfo?.operation?.is_inspection;
   const measure = needsMachine ? preview?.measure : null;
+
+  const pickMachines = useMemo(() => {
+    const rates = isNewLot ? component?.machines : lotInfo?.machines || listedLot?.machines;
+    return (rates || [])
+      .filter((m) => machineById[m.machine_id])
+      .map((m) => ({ ...m, label: machineById[m.machine_id].label }));
+  }, [isNewLot, component, lotInfo, listedLot, machineById]);
+
+  // A typed lot's machines only arrive with its preview.
+  useEffect(() => {
+    if (!isNewLot && lotInfo?.machines?.length && !machineId) {
+      const only = onlyMachineOf(lotInfo.machines, machineById);
+      if (only) setMachineId(only);
+    }
+  }, [isNewLot, lotInfo, machineId, machineById]);
 
   // Whole-lot operations: the lot moves on in one go, so prefill its remaining quantity.
   useEffect(() => {
@@ -414,7 +494,7 @@ export default function LotCardKioskPage() {
   useEffect(() => {
     if (step !== 'entry') return;
     (activeQty === 'scrap' ? scrapRef : qtyRef).current?.focus({ preventScroll: true });
-  }, [step, activeQty, componentId]);
+  }, [step, activeQty, picked]);
 
   const qtyNum = Number(qty || 0);
   const scrapNum = isInspection ? Number(scrap || 0) : 0;
@@ -437,7 +517,7 @@ export default function LotCardKioskPage() {
   }
 
   let blocker = '';
-  if (component && !component.has_flow) blocker = 'This component has no active activity flow. Ask your manager.';
+  if (isNewLot && component && !component.has_flow) blocker = 'This component has no active activity flow. Ask your manager.';
   else if (!isNewLot && lotInfo && !lotInfo.can_enter) blocker = lotInfo.blocker;
   else if (needsMachine && machineId && measure && !measure.ok) blocker = measure.blocker;
 
@@ -449,7 +529,7 @@ export default function LotCardKioskPage() {
   const canSign =
     !busy &&
     !previewLoading &&
-    !!component &&
+    !!picked &&
     !blocker &&
     (isNewLot ? qtyNum >= 1 : !!lotInfo?.can_enter && entered > 0 && !overMax && !wholeLotShort) &&
     (!needsMachine || (!!machineId && !!measure?.ok));
@@ -483,18 +563,29 @@ export default function LotCardKioskPage() {
     }
   }
 
-  function pickComponent(id) {
+  const onlyMachine = (rates) => onlyMachineOf(rates, machineById);
+
+  function switchMode(next) {
+    if (next === mode) return;
     setError('');
-    setComponentId(id);
-    setMachineId('');
+    setEntryMode(next);
+    setSearch('');
+    setComponentId('');
     setLotNumber('');
     setTypedLot('');
+    setMachineId('');
     setQty('');
     setScrap('');
     setActiveQty('qty');
-    const picked = activeCatalog?.components.find((c) => c.id === id);
-    const machinesForIt = (picked?.machines || []).filter((m) => machineById[m.machine_id]);
-    if (machinesForIt.length === 1) setMachineId(machinesForIt[0].machine_id);
+  }
+
+  function pickComponent(id) {
+    setError('');
+    setComponentId(id);
+    setQty('');
+    setScrap('');
+    setActiveQty('qty');
+    setMachineId(onlyMachine(activeCatalog?.components.find((c) => c.id === id)?.machines));
   }
 
   function pickLot(number) {
@@ -502,6 +593,8 @@ export default function LotCardKioskPage() {
     setLotNumber(number);
     setQty('');
     setScrap('');
+    setActiveQty('qty');
+    setMachineId(onlyMachine(waitingLots.find((l) => l.lot_number === number)?.machines));
   }
 
   async function handleSign(e) {
@@ -513,18 +606,21 @@ export default function LotCardKioskPage() {
       const eff = efficiencyOf(qtyNum, goal);
       if (sampleFromMyToday) setSearchParams({}, { replace: true });
       setWorkerToday({ good: qtyNum, goal, entries: 1, efficiency_pct: eff });
+      const rowIndex = isNewLot ? 0 : 1;
       setResult({
-        new_lot: true,
+        new_lot: isNewLot,
         completed_operation: true,
         signature: { id: 'sample', good_qty: qtyNum, scrap_qty: 0 },
-        lot: { lot_number: 'SA200', component_label: component.label, component_number: component.number, next_operation_label: SAMPLE_OPERATIONS[1] },
-        operation_label: component.operation_label,
+        lot: isNewLot
+          ? { lot_number: 'SA200', component_label: component.label, component_number: component.number, next_operation_label: SAMPLE_OPERATIONS[1] }
+          : { lot_number: listedLot.lot_number, component_label: listedLot.component_label, component_number: listedLot.component_number, next_operation_label: SAMPLE_OPERATIONS[2] },
+        operation_label: SAMPLE_OPERATIONS[rowIndex],
         employee: SAMPLE_EMPLOYEE,
         machine_label: machineById[machineId]?.label,
         metrics: { ...measure, efficiency_pct: eff },
         print: {
           card_operations: SAMPLE_OPERATIONS,
-          card_line: { row_index: 0, date: today, operator: SAMPLE_EMPLOYEE.full_name, quantity: qtyNum },
+          card_line: { row_index: rowIndex, date: today, operator: SAMPLE_EMPLOYEE.full_name, quantity: qtyNum },
         },
       });
       setStep('signed');
@@ -535,11 +631,10 @@ export default function LotCardKioskPage() {
     try {
       const { data } = await api.post(`${base}/entries`, {
         worker_token: worker.worker_token,
-        component_id: componentId,
+        ...(isNewLot ? { component_id: componentId } : { lot_number: lotNumber }),
         machine_id: needsMachine ? machineId : undefined,
         good_qty: qtyNum,
         scrap_qty: isInspection ? scrapNum : undefined,
-        lot_number: isNewLot ? undefined : lotNumber,
       });
       setResult(data);
       if (data.worker_today) setWorkerToday(data.worker_today);
@@ -736,107 +831,154 @@ export default function LotCardKioskPage() {
 
           {step === 'entry' ? (
             <form className="kiosk-screen kiosk-entry" onSubmit={handleSign}>
-              {/* 1 — Component */}
+              {/* 1 — Component (first operation here) or lot card (later operation here) */}
               <div className="kiosk-col">
-                <StepTitle n={1}>Component</StepTitle>
+                <StepTitle n={1}>{isNewLot ? 'Component' : 'Lot card'}</StepTitle>
+                {showModeSwitch ? (
+                  <div className="kiosk-mode" role="tablist" aria-label="What are you signing?">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!isNewLot}
+                      className={`kiosk-mode-btn${!isNewLot ? ' is-active' : ''}`}
+                      onClick={() => switchMode('lot')}
+                    >
+                      Lot card
+                      {waitingLots.length ? <span className="kiosk-mode-count">{waitingLots.length}</span> : null}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isNewLot}
+                      className={`kiosk-mode-btn${isNewLot ? ' is-active' : ''}`}
+                      onClick={() => switchMode('new')}
+                    >
+                      New lot
+                    </button>
+                  </div>
+                ) : null}
                 <label className="kiosk-search">
                   <Search size={18} />
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search name or number"
-                    aria-label="Search components"
+                    placeholder={isNewLot ? 'Search name or number' : 'Search lot no. or component'}
+                    aria-label={isNewLot ? 'Search components' : 'Search lot cards'}
                     autoComplete="off"
                   />
                 </label>
                 {!activeCatalog ? (
                   <Skeleton height={200} />
-                ) : !activeCatalog.components.length ? (
-                  <EmptyState
-                    icon={Boxes}
-                    title="Nothing to make here yet"
-                    description="Ask your manager to set cycle times for this work center's machines."
-                  />
+                ) : isNewLot ? (
+                  !activeCatalog.components.length ? (
+                    <EmptyState
+                      icon={Boxes}
+                      title="No lots start here"
+                      description="This work center does not run the first operation of any component."
+                    />
+                  ) : (
+                    <div className="kiosk-pick-list" role="listbox" aria-label="Components">
+                      {filteredComponents.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          role="option"
+                          aria-selected={c.id === componentId}
+                          className={`kiosk-pick${c.id === componentId ? ' is-selected' : ''}`}
+                          onClick={() => pickComponent(c.id)}
+                        >
+                          <span className="kiosk-pick-main">
+                            <strong>{c.label}</strong>
+                            <span>
+                              {[c.number !== c.label ? c.number : null, c.operation_label].filter(Boolean).join(' · ')}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                      {!filteredComponents.length ? <p className="kiosk-hint">No component matches “{search}”.</p> : null}
+                    </div>
+                  )
                 ) : (
-                  <div className="kiosk-pick-list" role="listbox" aria-label="Components">
-                    {filteredComponents.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        role="option"
-                        aria-selected={c.id === componentId}
-                        className={`kiosk-pick${c.id === componentId ? ' is-selected' : ''}`}
-                        onClick={() => pickComponent(c.id)}
-                      >
-                        <span className="kiosk-pick-main">
-                          <strong>{c.label}</strong>
-                          {c.number && c.number !== c.label ? <span>{c.number}</span> : null}
-                        </span>
-                        <span className={`kiosk-pill${c.mode === 'new_lot' ? ' is-new' : ''}`}>
-                          {c.mode === 'new_lot' ? 'New lot' : `${c.waiting_lots} lot${c.waiting_lots === 1 ? '' : 's'}`}
-                        </span>
-                      </button>
-                    ))}
-                    {!filteredComponents.length ? <p className="kiosk-hint">No component matches “{search}”.</p> : null}
+                  <div className="kiosk-lots">
+                    {waitingLots.length ? (
+                      <div className="kiosk-pick-list is-lots" role="listbox" aria-label="Lot cards waiting here">
+                        {filteredLots.map((l) => (
+                          <button
+                            key={l.lot_id}
+                            type="button"
+                            role="option"
+                            aria-selected={l.lot_number === lotNumber}
+                            className={`kiosk-pick${l.lot_number === lotNumber ? ' is-selected' : ''}`}
+                            onClick={() => {
+                              setTypedLot('');
+                              pickLot(l.lot_number);
+                            }}
+                          >
+                            <span className="kiosk-pick-main">
+                              <strong className="kiosk-mono">{l.lot_number}</strong>
+                              <span>{[l.component_label, l.operation_label].filter(Boolean).join(' · ')}</span>
+                            </span>
+                            <span className="kiosk-pick-qty">{l.quantity} pcs</span>
+                          </button>
+                        ))}
+                        {!filteredLots.length ? <p className="kiosk-hint">No lot card matches “{search}”.</p> : null}
+                      </div>
+                    ) : (
+                      <EmptyState
+                        icon={Boxes}
+                        title="No lot cards waiting here"
+                        description="Lots show up once their previous operation is signed. You can still type the lot number."
+                      />
+                    )}
+                    <label className="kiosk-search is-lot">
+                      <input
+                        value={typedLot}
+                        onChange={(e) => {
+                          const v = cleanLotNumber(e.target.value);
+                          setTypedLot(v);
+                          if (LOT_NUMBER_RE.test(v)) pickLot(v);
+                        }}
+                        placeholder="Type lot no. e.g. AB123"
+                        aria-label="Lot card number"
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        maxLength={5}
+                      />
+                    </label>
                   </div>
                 )}
               </div>
 
-              {/* 2 — Machine (and lot card for later operations) */}
+              {/* 2 — Machine */}
               <div className="kiosk-col">
-                <StepTitle n={2}>{isNewLot || !component ? 'Machine' : 'Lot card & machine'}</StepTitle>
-                {!component ? (
-                  <p className="kiosk-hint">Pick the component first.</p>
+                <StepTitle n={2}>{!isNewLot && lotInfo && !needsMachine ? 'Operation' : 'Machine'}</StepTitle>
+                {!picked ? (
+                  <p className="kiosk-hint">{isNewLot ? 'Pick the component first.' : 'Pick the lot card first.'}</p>
                 ) : (
                   <>
-                    {!isNewLot ? (
-                      <div className="kiosk-lots">
-                        {preview?.lots?.length ? (
-                          <div className="kiosk-pick-list is-short" role="listbox" aria-label="Lots waiting here">
-                            {preview.lots.map((l) => (
-                              <button
-                                key={l.lot_id}
-                                type="button"
-                                role="option"
-                                aria-selected={l.lot_number === lotNumber}
-                                className={`kiosk-pick${l.lot_number === lotNumber ? ' is-selected' : ''}`}
-                                onClick={() => pickLot(l.lot_number)}
-                              >
-                                <span className="kiosk-pick-main">
-                                  <strong className="kiosk-mono">{l.lot_number}</strong>
-                                  <span>{l.operation_label || 'Operation'}</span>
-                                </span>
-                                <span className="kiosk-pick-qty">{l.quantity} pcs</span>
-                              </button>
-                            ))}
-                          </div>
-                        ) : previewLoading ? (
-                          <Skeleton height={96} />
-                        ) : (
-                          <p className="kiosk-hint">No lots of this component are waiting here.</p>
-                        )}
-                        <label className="kiosk-search is-lot">
-                          <input
-                            value={typedLot}
-                            onChange={(e) => {
-                              const v = cleanLotNumber(e.target.value);
-                              setTypedLot(v);
-                              if (LOT_NUMBER_RE.test(v)) pickLot(v);
-                            }}
-                            placeholder="Or type lot no. e.g. AB123"
-                            aria-label="Lot card number"
-                            autoComplete="off"
-                            autoCapitalize="characters"
-                            maxLength={5}
-                          />
-                        </label>
+                    {!isNewLot && (lotInfo || listedLot) ? (
+                      <div className="kiosk-lot-facts">
+                        <strong>
+                          {lotInfo?.component_name || listedLot?.component_label || lotInfo?.lot?.component_label || '—'}
+                        </strong>
+                        <span>
+                          {[
+                            lotInfo?.component_number || listedLot?.component_number,
+                            lotInfo?.operation?.label || listedLot?.operation_label,
+                            (lotInfo?.remaining ?? listedLot?.quantity) != null
+                              ? `${lotInfo?.remaining ?? listedLot?.quantity} pcs`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
                       </div>
                     ) : null}
 
                     {needsMachine ? (
-                      componentMachines.length ? (
+                      pickMachines.length ? (
                         <div className="kiosk-chip-grid" role="radiogroup" aria-label="Machine">
-                          {componentMachines.map((m) => (
+                          {pickMachines.map((m) => (
                             <button
                               key={m.machine_id}
                               type="button"
@@ -850,6 +992,8 @@ export default function LotCardKioskPage() {
                             </button>
                           ))}
                         </div>
+                      ) : previewLoading && !lotInfo && !isNewLot ? (
+                        <Skeleton height={96} />
                       ) : (
                         <EmptyState
                           icon={Cog}
@@ -857,8 +1001,8 @@ export default function LotCardKioskPage() {
                           description="No machine here has a cycle time for this component. Ask your manager."
                         />
                       )
-                    ) : !isNewLot && lotInfo ? (
-                      <p className="kiosk-hint">{lotInfo.operation?.label} — no machine needed.</p>
+                    ) : !isNewLot && lotInfo?.can_enter ? (
+                      <p className="kiosk-hint">No machine needed for this operation.</p>
                     ) : null}
                   </>
                 )}
@@ -908,7 +1052,7 @@ export default function LotCardKioskPage() {
                       inputMode="none"
                       autoComplete="off"
                       placeholder="0"
-                      disabled={busy || !component}
+                      disabled={busy || !picked}
                     />
                   </label>
                   {isInspection ? (
@@ -936,7 +1080,7 @@ export default function LotCardKioskPage() {
                   value={activeQty === 'scrap' ? scrap : qty}
                   onChange={(v) => (activeQty === 'scrap' ? setScrap(digitsOnly(v)) : setQty(digitsOnly(v)))}
                   maxLength={7}
-                  disabled={busy || !component}
+                  disabled={busy || !picked}
                 />
                 <button type="submit" className="mes-btn mes-btn-primary kiosk-cta" disabled={!canSign}>
                   {busy ? 'Signing…' : isNewLot ? 'Sign & print lot card' : 'Sign lot card'}

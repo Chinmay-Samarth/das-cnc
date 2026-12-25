@@ -67,6 +67,11 @@ async function componentRoute(workCenterId, componentId) {
   };
 }
 
+function resolveComponentName(id) {
+  const { resolveComponentItemName } = require('./salesInvoiceEngine');
+  return resolveComponentItemName(id).catch(() => null);
+}
+
 async function componentNames(ids) {
   const { resolveComponentItemName } = require('./salesInvoiceEngine');
   const pairs = await Promise.all(
@@ -113,46 +118,96 @@ async function waitingLots(workCenterId, componentId = null) {
     .filter((l) => l.node_work_center_id === workCenterId);
 }
 
-/** Machines on this work center, the components they have cycle times for, and lots waiting here. */
+/**
+ * Which operations of active flows this work center runs.
+ * first_op_components: components whose first schedulable operation is here (the kiosk mints their lots).
+ * runs_later_op: some non-first operation is here (the kiosk signs existing lots).
+ */
+async function workCenterFlowRoles(workCenterId) {
+  const { data: nodes, error } = await supabase
+    .from('activity_flow_nodes')
+    .select('id, flow_version_id')
+    .eq('work_center_id', workCenterId);
+  if (error) throw error;
+  const versionIds = [...new Set((nodes || []).map((n) => n.flow_version_id).filter(Boolean))];
+  if (!versionIds.length) return { first_op_components: [], runs_later_op: false };
+
+  const { data: versions, error: vErr } = await supabase
+    .from('activity_flow_versions')
+    .select('id, master_record_id')
+    .in('id', versionIds)
+    .eq('status', 'active');
+  if (vErr) throw vErr;
+
+  const firstOpComponents = [];
+  let runsLaterOp = false;
+  await Promise.all(
+    (versions || []).map(async (v) => {
+      const first = await resolveFirstSchedulableNode(v.id);
+      const here = nodes.filter((n) => n.flow_version_id === v.id);
+      if (first && first.work_center_id === workCenterId) firstOpComponents.push(v.master_record_id);
+      if (here.some((n) => n.id !== first?.id)) runsLaterOp = true;
+    })
+  );
+  return { first_op_components: firstOpComponents, runs_later_op: runsLaterOp };
+}
+
+function machinesFor(rates, componentId) {
+  return rates
+    .filter((r) => r.component_record_id === componentId)
+    .map((r) => ({ machine_id: r.machine_record_id, cycle_time_seconds: r.cycle_time_seconds }));
+}
+
+/**
+ * What the kiosk offers here: components to start new lots for (first operation here)
+ * and lot cards waiting here for a later operation.
+ */
 async function getKioskCatalog(workCenterId) {
   const machines = await listMachinesForCenter(workCenterId);
-  const rates = await listCycleTimesForMachines(machines.map((m) => m.machine_record_id));
-  const lots = await waitingLots(workCenterId);
+  const [rates, lots, roles] = await Promise.all([
+    listCycleTimesForMachines(machines.map((m) => m.machine_record_id)),
+    waitingLots(workCenterId),
+    workCenterFlowRoles(workCenterId),
+  ]);
 
-  const componentIds = [
-    ...new Set([...rates.map((r) => r.component_record_id), ...lots.map((l) => l.component_id)]),
-  ];
+  const newLotIds = roles.first_op_components;
+  const componentIds = [...new Set([...newLotIds, ...lots.map((l) => l.component_id)])];
   const [labels, names, routes] = await Promise.all([
     labelsFor(componentIds),
     componentNames(componentIds),
-    Promise.all(componentIds.map(async (id) => [id, await componentRoute(workCenterId, id)])),
+    Promise.all(newLotIds.map(async (id) => [id, await componentRoute(workCenterId, id)])),
   ]);
   const routeById = Object.fromEntries(routes);
+  const labelOf = (id) => names[id] || labels[id] || 'Component';
 
-  const components = componentIds.map((id) => {
-    const route = routeById[id];
-    const compLots = lots.filter((l) => l.component_id === id);
-    return {
-      id,
-      number: labels[id] || null,
-      name: names[id] || null,
-      label: names[id] || labels[id] || 'Component',
-      mode: route.mode,
-      has_flow: !!route.flow_version_id,
-      operation_label: route.mode === 'new_lot' ? route.first_node?.label || null : null,
-      is_machining: route.mode === 'new_lot' ? route.first_node?.activity_type === MACHINING : null,
-      machines: rates
-        .filter((r) => r.component_record_id === id)
-        .map((r) => ({ machine_id: r.machine_record_id, cycle_time_seconds: r.cycle_time_seconds })),
-      waiting_lots: compLots.length,
-    };
-  });
-
-  components.sort((a, b) => String(a.label).localeCompare(String(b.label)));
+  const components = newLotIds
+    .map((id) => {
+      const route = routeById[id];
+      return {
+        id,
+        number: labels[id] || null,
+        name: names[id] || null,
+        label: labelOf(id),
+        mode: 'new_lot',
+        has_flow: true,
+        operation_label: route.first_node?.label || null,
+        is_machining: route.first_node?.activity_type === MACHINING,
+        machines: machinesFor(rates, id),
+      };
+    })
+    .sort((a, b) => String(a.label).localeCompare(String(b.label)));
 
   return {
     machines: machines.map((m) => ({ id: m.machine_record_id, label: m.label })),
+    runs_first_op: components.length > 0,
+    runs_later_op: roles.runs_later_op || lots.length > 0,
     components,
+    lots: lots.map((l) => ({
+      ...l,
+      component_label: labelOf(l.component_id),
+      component_number: labels[l.component_id] || null,
+      machines: l.is_machining ? machinesFor(rates, l.component_id) : [],
+    })),
   };
 }
 
@@ -293,30 +348,47 @@ async function workCenterToday(workCenterId) {
 
 async function previewEntry(workCenterId, managerId, body = {}) {
   const worker = verifyWorkerToken(body.worker_token, workCenterId, managerId);
-  const componentId = String(body.component_id || '');
-  if (!componentId) throw httpError('Pick the component');
-  const route = await componentRoute(workCenterId, componentId);
-
-  const result = { mode: route.mode, has_flow: !!route.flow_version_id };
+  let componentId = String(body.component_id || '');
+  let result;
   let isMachining = false;
 
-  if (route.mode === 'new_lot') {
-    result.operation = {
-      label: route.first_node?.label || null,
-      is_machining: route.first_node?.activity_type === MACHINING,
+  if (body.lot_number) {
+    const info = await loadKioskLot(workCenterId, body.lot_number);
+    componentId = info.lot.master_record_id;
+    isMachining = info.operation?.activity_type === MACHINING;
+    const machines = await listMachinesForCenter(workCenterId);
+    const rates = isMachining
+      ? await listCycleTimesForMachines(machines.map((m) => m.machine_record_id))
+      : [];
+    const [labels, name] = await Promise.all([
+      labelsFor([componentId]),
+      resolveComponentName(componentId),
+    ]);
+    result = {
+      mode: 'existing_lot',
+      has_flow: true,
+      lot: {
+        ...info,
+        component_number: labels[componentId] || null,
+        component_name: name || info.lot.component_label || labels[componentId] || null,
+        machines: machinesFor(rates, componentId),
+      },
+    };
+  } else {
+    if (!componentId) throw httpError('Pick the component');
+    const route = await componentRoute(workCenterId, componentId);
+    if (route.mode !== 'new_lot') {
+      throw httpError('This work center does not start lots of this component. Find the lot card instead.', 409);
+    }
+    result = {
+      mode: 'new_lot',
+      has_flow: !!route.flow_version_id,
+      operation: {
+        label: route.first_node?.label || null,
+        is_machining: route.first_node?.activity_type === MACHINING,
+      },
     };
     isMachining = result.operation.is_machining;
-  } else {
-    result.lots = await waitingLots(workCenterId, componentId);
-    if (body.lot_number) {
-      const info = await loadKioskLot(workCenterId, body.lot_number);
-      if (info.lot.master_record_id !== componentId) {
-        info.can_enter = false;
-        info.blocker = `Lot ${info.lot.lot_number} is a different component.`;
-      }
-      result.lot = info;
-      isMachining = info.operation?.activity_type === MACHINING;
-    }
   }
 
   result.needs_machine = isMachining;
@@ -335,16 +407,19 @@ async function requireMeasure(workCenterId, employeeId, machineId, componentId, 
 
 async function recordProductionEntry(workCenterId, managerId, body = {}) {
   const worker = verifyWorkerToken(body.worker_token, workCenterId, managerId);
-  const componentId = String(body.component_id || '');
-  if (!componentId) throw httpError('Pick the component');
+  let componentId = String(body.component_id || '');
   const machineId = body.machine_id ? String(body.machine_id) : null;
   const good = parsePieces(body.good_qty, 'Produced quantity');
-  const route = await componentRoute(workCenterId, componentId);
 
   let result;
   let metrics = null;
 
-  if (route.mode === 'new_lot') {
+  if (!body.lot_number) {
+    if (!componentId) throw httpError('Pick the component');
+    const route = await componentRoute(workCenterId, componentId);
+    if (route.mode !== 'new_lot') {
+      throw httpError('This work center does not start lots of this component. Find the lot card instead.', 409);
+    }
     const node = route.first_node;
     if (!route.flow_version_id || !node) throw httpError('This component has no active activity flow.', 409);
     if (good < 1) throw httpError('A new lot needs at least 1 good piece.');
@@ -402,12 +477,9 @@ async function recordProductionEntry(workCenterId, managerId, body = {}) {
       print: { card_operations: print.card_operations || [], card_line: print.card_line || null },
     };
   } else {
-    if (!body.lot_number) throw httpError('Pick the lot card you worked on.');
     const info = await loadKioskLot(workCenterId, body.lot_number);
     if (!info.can_enter) throw httpError(info.blocker, 409);
-    if (info.lot.master_record_id !== componentId) {
-      throw httpError(`Lot ${info.lot.lot_number} is a different component.`, 409);
-    }
+    componentId = info.lot.master_record_id;
     const isMachining = info.operation?.activity_type === MACHINING;
     const scrap = isMachining ? 0 : parsePieces(body.scrap_qty, 'Rejected quantity');
     if (good + scrap <= 0) throw httpError('Enter the quantity');
@@ -431,8 +503,7 @@ async function recordProductionEntry(workCenterId, managerId, body = {}) {
     workerToday(worker.employeeId),
     labelsFor([componentId, machineId].filter(Boolean)),
   ]);
-  const { resolveComponentItemName } = require('./salesInvoiceEngine');
-  const componentName = await resolveComponentItemName(componentId).catch(() => null);
+  const componentName = await resolveComponentName(componentId);
 
   return {
     ...result,

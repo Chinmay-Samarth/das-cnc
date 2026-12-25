@@ -167,7 +167,7 @@ router.get(
   })
 );
 
-// POST /api/kiosk/:wcId/preview  { worker_token, component_id, machine_id?, lot_number? }
+// POST /api/kiosk/:wcId/preview  { worker_token, component_id | lot_number, machine_id? }
 router.post(
   '/:wcId/preview',
   requireKioskManager,
@@ -208,16 +208,17 @@ router.get(
 );
 
 // POST /api/kiosk/:wcId/entries
-//   { worker_token, component_id, machine_id?, good_qty, scrap_qty?, lot_number? } — kiosk production entry
-//   { worker_token, good_qty, scrap_qty, lot_number | production_card_id }        — legacy
+//   { worker_token, component_id, machine_id?, good_qty }                 — new lot (first operation here)
+//   { worker_token, lot_number, machine_id?, good_qty, scrap_qty? }       — existing lot (later operation)
+//   { worker_token, good_qty, scrap_qty, production_card_id }             — legacy daily-commitment job
 router.post(
   '/:wcId/entries',
   requireKioskManager,
   wrap(async (req, res) => {
     const body = req.body || {};
-    const result = body.component_id
-      ? await recordProductionEntry(req.params.wcId, req.user.sub, body)
-      : await recordEntry(req.params.wcId, req.user.sub, body);
+    const result = body.production_card_id
+      ? await recordEntry(req.params.wcId, req.user.sub, body)
+      : await recordProductionEntry(req.params.wcId, req.user.sub, body);
     emitProductionUpdated({
       action: result.new_lot ? 'kiosk_lot_started' : 'kiosk_entry',
       workCenterId: req.params.wcId,

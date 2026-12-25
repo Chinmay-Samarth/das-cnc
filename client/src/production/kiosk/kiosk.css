@@ -453,8 +453,8 @@
   overscroll-behavior: contain;
 }
 
-.kiosk-pick-list.is-short {
-  max-height: 26dvh;
+.kiosk-pick-list.is-lots {
+  max-height: 44dvh;
 }
 
 .kiosk-lots {
@@ -541,7 +541,6 @@
   letter-spacing: 0.04em;
 }
 
-.kiosk-pill,
 .kiosk-tag {
   display: inline-flex;
   align-items: center;
@@ -555,9 +554,84 @@
   white-space: nowrap;
 }
 
-.kiosk-pill.is-new {
-  background: var(--green-bg);
-  color: var(--green-text);
+/* Lot card / New lot switch (only where a work center runs both first and later operations) */
+.kiosk-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--k-radius);
+  background: var(--bg-raised);
+}
+
+.kiosk-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: calc(var(--k-tap) - 8px);
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--k-radius) - 4px);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--k-text);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.kiosk-mode-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.kiosk-mode-btn.is-active {
+  background: var(--bg-surface);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.kiosk-mode-btn:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
+}
+
+.kiosk-mode-count {
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The picked lot: what it is and where it stands */
+.kiosk-lot-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: var(--k-radius);
+  background: var(--bg-raised);
+  min-width: 0;
+}
+
+.kiosk-lot-facts strong {
+  font-size: var(--k-text);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kiosk-lot-facts span {
+  font-size: var(--k-small);
+  color: var(--text-secondary);
 }
 
 .kiosk-chip-grid {
@@ -1133,6 +1207,7 @@
   .kiosk-numpad-key,
   .kiosk-pick,
   .kiosk-chip,
+  .kiosk-mode-btn,
   .kiosk-launch-tile,
   .kiosk-badge-photo {
     animation: none;
