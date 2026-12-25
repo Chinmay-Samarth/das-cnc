@@ -48,6 +48,21 @@ function journalLedgerName(supplier) {
   return String(supplier?.tally_journal_ledger || '').trim() || null;
 }
 
+/** "<supplier category> No <register serial>", e.g. "Raw Material No Z75". */
+function invoiceNarration(invoice, supplier, kind) {
+  const { expenseTypeLabel, isValidExpenseType } = require('../config/tallyLedgers');
+  const type = [supplier?.tally_expense_ledger_type, invoice?.tally_expense_ledger_type]
+    .map((v) => String(v || '').trim())
+    .find(isValidExpenseType);
+  const category =
+    (type && expenseTypeLabel(type)) ||
+    (kind === 'journal' ? journalLedgerName(supplier) : null) ||
+    'Purchase';
+  const serial =
+    String(invoice?.register_serial || '').trim() || String(invoice?.invoice_number || '').trim();
+  return serial ? `${category} No ${serial}` : category;
+}
+
 function ledgerEntryXml({ ledgerName, isDeemedPositive, amount, billAllocation }) {
   const amt = round2(amount);
   const signed = isDeemedPositive ? -Math.abs(amt) : Math.abs(amt);
@@ -141,7 +156,7 @@ function buildJournalVoucherXml({ invoice, supplier, partyLedgerName }) {
           <VOUCHERNUMBER>${escapeXml(invoiceNumber)}</VOUCHERNUMBER>
           <REFERENCE>${escapeXml(invoiceNumber)}</REFERENCE>
           <PARTYLEDGERNAME>${escapeXml(partyLedger)}</PARTYLEDGERNAME>
-          <NARRATION>${escapeXml(`${supplier?.name || partyLedger} bill ${invoiceNumber}`)}</NARRATION>
+          <NARRATION>${escapeXml(invoiceNarration(invoice, supplier, 'journal'))}</NARRATION>
           ${entriesXml}
         </VOUCHER>
       </TALLYMESSAGE>
@@ -157,5 +172,6 @@ module.exports = {
   invoiceDocumentType,
   resolveTallyVoucherKind,
   journalLedgerName,
+  invoiceNarration,
   buildJournalVoucherXml,
 };

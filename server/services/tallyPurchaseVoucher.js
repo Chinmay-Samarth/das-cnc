@@ -7,6 +7,7 @@ const {
 const { isTallyEnabled, tallyCompany, toTallyDate, postTallyXml } = require('./tallyClient');
 const {
   buildJournalVoucherXml,
+  invoiceNarration,
   journalLedgerName,
   resolveTallyVoucherKind,
 } = require('./tallyJournalVoucher');
@@ -218,7 +219,7 @@ function buildPurchaseVoucherXml({ invoice, supplier, expenseType, partyLedgerNa
     );
   }
 
-  const narration = String(invoiceNumber || '').trim();
+  const narration = invoiceNarration(invoice, { ...supplier, tally_expense_ledger_type: expenseType }, 'purchase');
 
   // Credit (To) first so the party line stays on top in Tally, then debit legs.
   let entriesXml = ledgerEntryXml({
