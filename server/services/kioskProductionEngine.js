@@ -126,11 +126,11 @@ async function waitingLots(workCenterId, componentId = null) {
 async function workCenterFlowRoles(workCenterId) {
   const { data: nodes, error } = await supabase
     .from('activity_flow_nodes')
-    .select('id, flow_version_id')
+    .select('id, flow_version_id, activity_type')
     .eq('work_center_id', workCenterId);
   if (error) throw error;
   const versionIds = [...new Set((nodes || []).map((n) => n.flow_version_id).filter(Boolean))];
-  if (!versionIds.length) return { first_op_components: [], runs_later_op: false };
+  if (!versionIds.length) return { first_op_components: [], runs_later_op: false, runs_operation: false };
 
   const { data: versions, error: vErr } = await supabase
     .from('activity_flow_versions')
@@ -141,15 +141,17 @@ async function workCenterFlowRoles(workCenterId) {
 
   const firstOpComponents = [];
   let runsLaterOp = false;
+  let runsOperation = false;
   await Promise.all(
     (versions || []).map(async (v) => {
       const first = await resolveFirstSchedulableNode(v.id);
       const here = nodes.filter((n) => n.flow_version_id === v.id);
       if (first && first.work_center_id === workCenterId) firstOpComponents.push(v.master_record_id);
       if (here.some((n) => n.id !== first?.id)) runsLaterOp = true;
+      if (here.some((n) => n.activity_type === MACHINING)) runsOperation = true;
     })
   );
-  return { first_op_components: firstOpComponents, runs_later_op: runsLaterOp };
+  return { first_op_components: firstOpComponents, runs_later_op: runsLaterOp, runs_operation: runsOperation };
 }
 
 function machinesFor(rates, componentId) {
@@ -201,6 +203,7 @@ async function getKioskCatalog(workCenterId) {
     machines: machines.map((m) => ({ id: m.machine_record_id, label: m.label })),
     runs_first_op: components.length > 0,
     runs_later_op: roles.runs_later_op || lots.length > 0,
+    runs_operation: roles.runs_operation,
     components,
     lots: lots.map((l) => ({
       ...l,

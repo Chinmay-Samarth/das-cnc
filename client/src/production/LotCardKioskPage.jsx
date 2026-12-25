@@ -41,10 +41,6 @@ function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
 }
 
-function cleanLotNumber(value) {
-  const raw = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return raw.slice(0, 2) + raw.slice(2).replace(/\D/g, '').slice(0, 3);
-}
 
 function formatDuration(seconds) {
   const s = Math.max(0, Math.round(Number(seconds) || 0));
@@ -80,6 +76,7 @@ const SAMPLE_CATALOG = {
   ],
   runs_first_op: true,
   runs_later_op: true,
+  runs_operation: true,
   components: [
     {
       id: 'sample-c1',
@@ -245,7 +242,6 @@ export default function LotCardKioskPage() {
   const [componentId, setComponentId] = useState('');
   const [machineId, setMachineId] = useState('');
   const [lotNumber, setLotNumber] = useState('');
-  const [typedLot, setTypedLot] = useState('');
   const [qty, setQty] = useState('');
   const [scrap, setScrap] = useState('');
   const [activeQty, setActiveQty] = useState('qty');
@@ -317,7 +313,6 @@ export default function LotCardKioskPage() {
     setComponentId('');
     setMachineId('');
     setLotNumber('');
-    setTypedLot('');
     setQty('');
     setScrap('');
     setActiveQty('qty');
@@ -400,6 +395,9 @@ export default function LotCardKioskPage() {
   const mode = entryMode || defaultMode;
   const isNewLot = mode === 'new';
   const showModeSwitch = runsFirstOp && runsLaterOp;
+  // Machines belong to operation (machining) nodes; other work centers never pick one.
+  const runsOperation = !!activeCatalog?.runs_operation;
+  const showMachineCol = isNewLot || runsOperation;
 
   const listedLot = useMemo(
     () => waitingLots.find((l) => l.lot_number === lotNumber) || null,
@@ -415,7 +413,7 @@ export default function LotCardKioskPage() {
 
   const filteredLots = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return waitingLots;
+    if (!q) return [];
     return waitingLots.filter((l) =>
       [l.lot_number, l.component_label, l.component_number, l.operation_label].some((v) =>
         String(v || '').toLowerCase().includes(q)
@@ -465,7 +463,7 @@ export default function LotCardKioskPage() {
   const lotIsMachining = lotInfo
     ? lotInfo.operation?.activity_type === 'machining'
     : !!listedLot?.is_machining;
-  const needsMachine = isNewLot ? !!component?.is_machining : !!lotNumber && lotIsMachining;
+  const needsMachine = isNewLot ? !!component?.is_machining : runsOperation && !!lotNumber && lotIsMachining;
   const isInspection = !isNewLot && !!lotInfo?.operation?.is_inspection;
   const measure = needsMachine ? preview?.measure : null;
 
@@ -572,7 +570,6 @@ export default function LotCardKioskPage() {
     setSearch('');
     setComponentId('');
     setLotNumber('');
-    setTypedLot('');
     setMachineId('');
     setQty('');
     setScrap('');
@@ -595,6 +592,20 @@ export default function LotCardKioskPage() {
     setScrap('');
     setActiveQty('qty');
     setMachineId(onlyMachine(waitingLots.find((l) => l.lot_number === number)?.machines));
+  }
+
+  function handleSearch(value) {
+    setSearch(value);
+    if (isNewLot) return;
+    const compact = value.toUpperCase().replace(/[\s-]/g, '');
+    if (LOT_NUMBER_RE.test(compact)) {
+      if (compact !== lotNumber) pickLot(compact);
+    } else if (lotNumber) {
+      setLotNumber('');
+      setMachineId('');
+      setQty('');
+      setScrap('');
+    }
   }
 
   async function handleSign(e) {
@@ -830,7 +841,7 @@ export default function LotCardKioskPage() {
           ) : null}
 
           {step === 'entry' ? (
-            <form className="kiosk-screen kiosk-entry" onSubmit={handleSign}>
+            <form className={`kiosk-screen kiosk-entry${showMachineCol ? '' : ' is-two'}`} onSubmit={handleSign}>
               {/* 1 — Component (first operation here) or lot card (later operation here) */}
               <div className="kiosk-col">
                 <StepTitle n={1}>{isNewLot ? 'Component' : 'Lot card'}</StepTitle>
@@ -861,10 +872,11 @@ export default function LotCardKioskPage() {
                   <Search size={18} />
                   <input
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={isNewLot ? 'Search name or number' : 'Search lot no. or component'}
-                    aria-label={isNewLot ? 'Search components' : 'Search lot cards'}
+                    onChange={(e) => handleSearch(e.target.value)}
+                    placeholder={isNewLot ? 'Search name or number' : 'Lot no. (e.g. AB123) or component'}
+                    aria-label={isNewLot ? 'Search components' : 'Find lot card'}
                     autoComplete="off"
+                    autoCapitalize={isNewLot ? undefined : 'characters'}
                   />
                 </label>
                 {!activeCatalog ? (
@@ -900,81 +912,72 @@ export default function LotCardKioskPage() {
                   )
                 ) : (
                   <div className="kiosk-lots">
-                    {waitingLots.length ? (
-                      <div className="kiosk-pick-list is-lots" role="listbox" aria-label="Lot cards waiting here">
-                        {filteredLots.map((l) => (
-                          <button
-                            key={l.lot_id}
-                            type="button"
-                            role="option"
-                            aria-selected={l.lot_number === lotNumber}
-                            className={`kiosk-pick${l.lot_number === lotNumber ? ' is-selected' : ''}`}
-                            onClick={() => {
-                              setTypedLot('');
-                              pickLot(l.lot_number);
-                            }}
-                          >
-                            <span className="kiosk-pick-main">
-                              <strong className="kiosk-mono">{l.lot_number}</strong>
-                              <span>{[l.component_label, l.operation_label].filter(Boolean).join(' · ')}</span>
-                            </span>
-                            <span className="kiosk-pick-qty">{l.quantity} pcs</span>
-                          </button>
-                        ))}
-                        {!filteredLots.length ? <p className="kiosk-hint">No lot card matches “{search}”.</p> : null}
-                      </div>
+                    {lotNumber ? (
+                      lotInfo || listedLot ? (
+                        <div className="kiosk-lot-facts" aria-live="polite">
+                          <strong className="kiosk-mono">{lotNumber}</strong>
+                          <span>
+                            {[
+                              lotInfo?.component_name || listedLot?.component_label || lotInfo?.lot?.component_label,
+                              lotInfo?.operation?.label || listedLot?.operation_label,
+                              (lotInfo?.remaining ?? listedLot?.quantity) != null
+                                ? `${lotInfo?.remaining ?? listedLot?.quantity} pcs`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        </div>
+                      ) : previewLoading ? (
+                        <Skeleton height={64} />
+                      ) : null
+                    ) : search.trim() ? (
+                      filteredLots.length ? (
+                        <div className="kiosk-pick-list is-lots" role="listbox" aria-label="Matching lot cards">
+                          {filteredLots.map((l) => (
+                            <button
+                              key={l.lot_id}
+                              type="button"
+                              role="option"
+                              aria-selected={false}
+                              className="kiosk-pick"
+                              onClick={() => {
+                                setSearch(l.lot_number);
+                                pickLot(l.lot_number);
+                              }}
+                            >
+                              <span className="kiosk-pick-main">
+                                <strong className="kiosk-mono">{l.lot_number}</strong>
+                                <span>{[l.component_label, l.operation_label].filter(Boolean).join(' · ')}</span>
+                              </span>
+                              <span className="kiosk-pick-qty">{l.quantity} pcs</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="kiosk-hint">
+                          No lot card waiting here matches “{search.trim()}”. Type the full lot number, e.g. AB123.
+                        </p>
+                      )
                     ) : (
-                      <EmptyState
-                        icon={Boxes}
-                        title="No lot cards waiting here"
-                        description="Lots show up once their previous operation is signed. You can still type the lot number."
-                      />
+                      <p className="kiosk-hint">
+                        {waitingLots.length
+                          ? `${waitingLots.length} lot card${waitingLots.length === 1 ? '' : 's'} waiting here. Type the lot number or component to find it.`
+                          : 'Type the lot number from the card.'}
+                      </p>
                     )}
-                    <label className="kiosk-search is-lot">
-                      <input
-                        value={typedLot}
-                        onChange={(e) => {
-                          const v = cleanLotNumber(e.target.value);
-                          setTypedLot(v);
-                          if (LOT_NUMBER_RE.test(v)) pickLot(v);
-                        }}
-                        placeholder="Type lot no. e.g. AB123"
-                        aria-label="Lot card number"
-                        autoComplete="off"
-                        autoCapitalize="characters"
-                        maxLength={5}
-                      />
-                    </label>
                   </div>
                 )}
               </div>
 
-              {/* 2 — Machine */}
+              {/* 2 — Machine (operation work centers only) */}
+              {showMachineCol ? (
               <div className="kiosk-col">
-                <StepTitle n={2}>{!isNewLot && lotInfo && !needsMachine ? 'Operation' : 'Machine'}</StepTitle>
+                <StepTitle n={2}>Machine</StepTitle>
                 {!picked ? (
-                  <p className="kiosk-hint">{isNewLot ? 'Pick the component first.' : 'Pick the lot card first.'}</p>
+                  <p className="kiosk-hint">{isNewLot ? 'Pick the component first.' : 'Find the lot card first.'}</p>
                 ) : (
                   <>
-                    {!isNewLot && (lotInfo || listedLot) ? (
-                      <div className="kiosk-lot-facts">
-                        <strong>
-                          {lotInfo?.component_name || listedLot?.component_label || lotInfo?.lot?.component_label || '—'}
-                        </strong>
-                        <span>
-                          {[
-                            lotInfo?.component_number || listedLot?.component_number,
-                            lotInfo?.operation?.label || listedLot?.operation_label,
-                            (lotInfo?.remaining ?? listedLot?.quantity) != null
-                              ? `${lotInfo?.remaining ?? listedLot?.quantity} pcs`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      </div>
-                    ) : null}
-
                     {needsMachine ? (
                       pickMachines.length ? (
                         <div className="kiosk-chip-grid" role="radiogroup" aria-label="Machine">
@@ -1007,25 +1010,28 @@ export default function LotCardKioskPage() {
                   </>
                 )}
               </div>
+              ) : null}
 
-              {/* 3 — Quantity */}
+              {/* Quantity */}
               <div className="kiosk-col kiosk-col-qty">
-                <StepTitle n={3}>Quantity</StepTitle>
+                <StepTitle n={showMachineCol ? 3 : 2}>Quantity</StepTitle>
 
-                <dl className="kiosk-summary" aria-live="polite">
-                  <div>
-                    <dt>Worked</dt>
-                    <dd>{measure?.ok ? formatDuration(measure.worked_seconds) : '—'}</dd>
-                  </div>
-                  <div>
-                    <dt>Cycle</dt>
-                    <dd>{measure?.cycle_time_seconds ? `${measure.cycle_time_seconds}s` : '—'}</dd>
-                  </div>
-                  <div>
-                    <dt>Goal</dt>
-                    <dd>{goal ?? '—'}</dd>
-                  </div>
-                </dl>
+                {needsMachine || (isNewLot && !picked) ? (
+                  <dl className="kiosk-summary" aria-live="polite">
+                    <div>
+                      <dt>Worked</dt>
+                      <dd>{measure?.ok ? formatDuration(measure.worked_seconds) : '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Cycle</dt>
+                      <dd>{measure?.cycle_time_seconds ? `${measure.cycle_time_seconds}s` : '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Goal</dt>
+                      <dd>{goal ?? '—'}</dd>
+                    </div>
+                  </dl>
+                ) : null}
                 {measure?.ok && measure.window_start ? (
                   <p className="kiosk-hint">
                     From {formatClock(measure.window_start)}

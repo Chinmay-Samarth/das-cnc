@@ -369,6 +369,11 @@
   align-items: start;
 }
 
+/* Lot card + quantity only (work centers without an operation node) */
+.kiosk-entry.is-two {
+  grid-template-columns: minmax(0, 1fr) var(--k-col);
+}
+
 .kiosk-col {
   min-width: 0;
   min-height: 0;
@@ -431,12 +436,6 @@
   font: inherit;
   font-size: var(--k-text);
   outline: none;
-}
-
-.kiosk-search.is-lot input {
-  padding-left: 16px;
-  font-family: var(--font-mono);
-  letter-spacing: 0.06em;
 }
 
 .kiosk-search input:focus-visible {
@@ -621,7 +620,7 @@
 }
 
 .kiosk-lot-facts strong {
-  font-size: var(--k-text);
+  font-size: calc(var(--k-text) + 4px);
   font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
@@ -1086,7 +1085,7 @@
     grid-template-columns: minmax(0, 1fr) var(--k-col);
   }
 
-  .kiosk-entry > .kiosk-col:nth-child(2) {
+  .kiosk-entry:not(.is-two) > .kiosk-col:nth-child(2) {
     grid-column: 1;
     padding-left: 0;
     border-left: none;
@@ -1094,7 +1093,7 @@
     border-top: 1px solid var(--border-default);
   }
 
-  .kiosk-entry > .kiosk-col-qty {
+  .kiosk-entry:not(.is-two) > .kiosk-col-qty {
     grid-column: 2;
     grid-row: 1 / span 2;
   }
