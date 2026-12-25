@@ -15,10 +15,14 @@ const { isTallyEnabled, tallyUrl, tallyCompany, exportTallyXml } = require('../s
     const res = await exportTallyXml(xml);
     const names = [...res.body.matchAll(/<COMPANY NAME="([^"]*)"/gi)].map((m) => m[1]);
     console.log('reachable: true in', Date.now() - t0, 'ms | loaded companies:', names.length);
+    console.log('companies open in Tally:', JSON.stringify(names));
     const want = tallyCompany();
     console.log('company exact match:', names.includes(want));
     console.log('company case/space-insensitive match:', names.some((n) => n.trim().toLowerCase() === want.trim().toLowerCase()));
     if (!names.length) console.log('raw head:', res.body.slice(0, 300));
+    const lx = `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>L</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${want}</SVCURRENTCOMPANY></STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="L" ISMODIFY="No"><TYPE>Ledger</TYPE><FETCH>NAME</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+    const lr = await exportTallyXml(lx);
+    console.log('ledgers in company:', [...lr.body.matchAll(/<LEDGER NAME="/g)].length);
   } catch (e) {
     console.log('reachable: false | code:', e.code, '| cause:', e.message.replace(/https?:\/\/[^\s]+/g, '<TALLY_URL>'));
   }
