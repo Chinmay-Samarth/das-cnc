@@ -8,6 +8,8 @@ const {
   getComponentPipeline,
 } = require('../services/inventoryQueryEngine');
 const { reconcileAllStockFromLedger } = require('../services/backflushEngine');
+const { getOpeningStock, setOpeningStock } = require('../services/openingStockEngine');
+const { isAdminUser } = require('../utils/accessLevel');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me-in-env';
@@ -75,6 +77,40 @@ router.get('/component/:masterRecordId/pipeline', async (req, res) => {
     if (err.status === 400) return res.status(400).json({ error: err.message });
     console.error('Component pipeline error:', err);
     return res.status(500).json({ error: 'Unable to load component stock pipeline' });
+  }
+});
+
+router.get('/opening-stock/:masterRecordId', async (req, res) => {
+  try {
+    const result = await getOpeningStock({
+      itemCategory: req.query.item_category,
+      masterRecordId: req.params.masterRecordId,
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('Opening stock load error:', err);
+    return res.status(500).json({ error: 'Unable to load initial setup' });
+  }
+});
+
+router.put('/opening-stock/:masterRecordId', async (req, res) => {
+  if (!isAdminUser(req.user)) {
+    return res.status(403).json({ error: 'Only admins can set initial stock' });
+  }
+  try {
+    const result = await setOpeningStock({
+      itemCategory: req.body?.item_category,
+      masterRecordId: req.params.masterRecordId,
+      quantity: req.body?.quantity,
+      note: req.body?.note,
+      user: req.user,
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('Opening stock save error:', err);
+    return res.status(500).json({ error: 'Unable to save initial setup' });
   }
 });
 

@@ -8,6 +8,7 @@ import { BomDrawingTab } from './ActivityBomSection'
 import { isBomsMasterSlug } from './bomsMasterSlugs'
 import RmCommercialRateTracker from './RmCommercialRateTracker'
 import ComponentStockPipeline from './ComponentStockPipeline'
+import InitialStockSetup from './InitialStockSetup'
 import MachineCycleTimesTab from './MachineCycleTimesTab'
 import { isInspectableMasterSlug } from './inspectableMasterSlugs'
 import { isStockableMasterSlug } from './stockableMasterSlugs'
@@ -333,6 +334,7 @@ export default function MasterRecordDetailPage() {
   const [error,      setError]      = useState(null)
   const [recordImage, setRecordImage] = useState(null)
   const [imageOpen,  setImageOpen]  = useState(false)
+  const [stockVersion, setStockVersion] = useState(0)
 
   useEffect(() => {
     setLoading(true)
@@ -586,16 +588,22 @@ export default function MasterRecordDetailPage() {
         </div>
       ) : pageTab === 'stock' ? (
         <div className="card mrd-panel">
+          <InitialStockSetup
+            slug={slug}
+            recordId={id}
+            itemLabel={recordTitle || master.name}
+            onSaved={() => setStockVersion((v) => v + 1)}
+          />
           {slug === 'component' ? (
             <>
               <div className="mrd-section-title">Stock by workflow step</div>
-              <ComponentStockPipeline recordId={id} />
+              <ComponentStockPipeline key={`pipe-${stockVersion}`} recordId={id} />
               <div className="mrd-section-title stock-pipeline-subtitle">Finished stock by lot</div>
             </>
           ) : (
             <div className="mrd-section-title">Stock</div>
           )}
-          <MasterRecordStockTab recordId={id} />
+          <MasterRecordStockTab key={`stock-${stockVersion}`} recordId={id} />
         </div>
       ) : activeSection ? (
         <div className="card mrd-panel">
