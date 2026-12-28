@@ -18,7 +18,7 @@ async function main() {
   console.log(`Kiosk / manual lots: ${bf.lots} (${bf.no_bom} without an active BOM)`);
   console.log(`${dryRun ? 'Would backflush' : 'Backflushed'} ${bf.posted.length} raw material line(s)`);
   for (const p of bf.posted) console.log(`  ${p.lot_number}  ${p.raw_material}  -${p.qty}`);
-  if (bf.counted) console.log(`Skipped ${bf.counted} line(s) already covered by a later opening stock count`);
+  if (bf.counted) console.log(`Skipped ${bf.counted} line(s) made before the month of the latest opening stock count`);
   if (bf.insufficient.length) {
     console.log(`Not enough stock for ${bf.insufficient.length} line(s):`);
     for (const p of bf.insufficient) console.log(`  ${p.lot_number}  ${p.raw_material}  need ${p.qty}, have ${p.available}`);

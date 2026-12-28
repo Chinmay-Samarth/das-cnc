@@ -82,14 +82,29 @@ async function unlottedBalance(rmId) {
   return roundQty((data || []).reduce((s, e) => s + toNumber(e.change_qty), 0));
 }
 
-/** Latest raw material opening stock count per item. */
-async function latestOpeningAt(rmIds) {
+/** 00:00 plant time on the 1st of the month the timestamp falls in. */
+function plantMonthStartMs(value) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(new Date(value));
+  const year = parts.find((p) => p.type === 'year').value;
+  const month = parts.find((p) => p.type === 'month').value;
+  return new Date(`${year}-${month}-01T00:00:00+05:30`).getTime();
+}
+
+/**
+ * Per raw material, the start of the month of its latest opening stock count.
+ * The count stands for stock on the 1st, so only lots made before then are already reflected in it.
+ */
+async function latestOpeningMonthStart(rmIds) {
   const rows = await selectIn('inventory_ledger', 'master_record_id, created_at', 'master_record_id', rmIds, (q) =>
     q.eq('item_category', 'raw_material').eq('reason', 'opening_stock').is('lot_number', null)
   );
   const out = {};
   for (const r of rows) {
-    const t = new Date(r.created_at).getTime();
+    const t = plantMonthStartMs(r.created_at);
     if (!(out[r.master_record_id] >= t)) out[r.master_record_id] = t;
   }
   return out;
@@ -97,8 +112,8 @@ async function latestOpeningAt(rmIds) {
 
 /**
  * Post the raw material backflush that kiosk / manual lots made before backflush existed never got.
- * Idempotent per (lot, raw material). A raw material whose opening stock was counted after the
- * lot was made is skipped: the count already reflects that consumption.
+ * Idempotent per (lot, raw material). Lots made before the month of a raw material's latest
+ * opening stock count are skipped for it: that count already reflects their consumption.
  * Entries that would take stock below zero are left for a later run.
  */
 async function catchUpKioskBackflush({ dryRun = false } = {}) {
@@ -132,13 +147,13 @@ async function catchUpKioskBackflush({ dryRun = false } = {}) {
     }
   }
 
-  const openingAt = await latestOpeningAt(plan.map((p) => p.rm_id));
+  const countedFrom = await latestOpeningMonthStart(plan.map((p) => p.rm_id));
   const balance = {};
   const posted = [];
   const insufficient = [];
   let counted = 0;
   for (const p of plan) {
-    if (openingAt[p.rm_id] >= new Date(p.lot.signed_at).getTime()) {
+    if (countedFrom[p.rm_id] > new Date(p.lot.signed_at).getTime()) {
       counted += 1;
       continue;
     }
