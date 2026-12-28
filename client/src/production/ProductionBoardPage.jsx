@@ -193,7 +193,15 @@ export default function ProductionBoardPage() {
                 {items.map((row) => {
                   const mood = row.efficiency_pct == null ? null : MOOD_META[getGoalMood(row.efficiency_pct, thresholds)];
                   return (
-                    <tr key={row.id}>
+                    <tr
+                      key={row.id}
+                      className="is-clickable"
+                      tabIndex={0}
+                      onClick={() => navigate(`/production/lots/${row.production_lot_id}`)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') navigate(`/production/lots/${row.production_lot_id}`);
+                      }}
+                    >
                       <td>
                         {formatDisplayDate(row.signed_at)}
                         {row.worked_seconds != null ? (

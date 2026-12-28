@@ -29,7 +29,7 @@ function zoneFor(pathname) {
 function parentFor(pathname) {
   const parts = pathname.split('/').filter(Boolean);
   if (parts[0] === 'masters' && parts[2] === 'records') return `/masters/${parts[1]}`;
-  if (parts[0] === 'production' && parts[1] === 'cards') return '/production';
+  if (parts[0] === 'production' && (parts[1] === 'cards' || parts[1] === 'lots')) return '/production';
   if (parts.length >= 2 && (UUID_RE.test(parts[1]) || CREATE_SEGMENTS.has(parts[1]))) {
     return `/${parts[0]}`;
   }

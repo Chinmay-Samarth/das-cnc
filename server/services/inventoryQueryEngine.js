@@ -254,6 +254,18 @@ async function getLedger({ itemCategory, masterRecordId, lotNumber }) {
     cardMap = Object.fromEntries((cards || []).map((c) => [c.id, c.card_number]));
   }
 
+  // Kiosk / manual entry lots backflush against the lot itself rather than a production card.
+  let lotMap = {};
+  const lotIds = cardIds.filter((id) => !cardMap[id]);
+  if (lotIds.length) {
+    const { data: lots, error: lotError } = await supabase
+      .from('production_lots')
+      .select('id, lot_number')
+      .in('id', lotIds);
+    if (lotError) throw lotError;
+    lotMap = Object.fromEntries((lots || []).map((l) => [l.id, l.lot_number]));
+  }
+
   const chronological = [...(entries || [])].reverse();
   let running = 0;
   const withBalance = chronological.map((entry) => {
@@ -268,6 +280,10 @@ async function getLedger({ itemCategory, masterRecordId, lotNumber }) {
       production_card_number:
         entry.reason === 'backflush' && entry.reference_id
           ? cardMap[entry.reference_id] || null
+          : null,
+      production_lot_number:
+        entry.reason === 'backflush' && entry.reference_id
+          ? lotMap[entry.reference_id] || null
           : null,
     };
   });

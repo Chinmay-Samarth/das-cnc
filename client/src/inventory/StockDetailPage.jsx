@@ -136,6 +136,10 @@ export default function StockDetailPage() {
                           <Link to={`/girn/${entry.reference_id}`}>
                             {entry.girn_number || entry.reference_id.slice(0, 8)}
                           </Link>
+                        ) : entry.reason === 'backflush' && entry.production_lot_number ? (
+                          <Link to={`/production/lots/${entry.reference_id}`}>
+                            Lot {entry.production_lot_number}
+                          </Link>
                         ) : entry.reason === 'backflush' ? (
                           <Link to={`/production/cards/${entry.reference_id}`}>
                           {entry.production_card_number || entry.note || 'Backflush'}

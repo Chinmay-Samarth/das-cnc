@@ -316,6 +316,8 @@ setTimeout(() => {
     .catch((err) => console.error('Initial purchase invoice Tally unsynced alert evaluation failed:', err));
   evaluateSalesInvoiceTallyUnsyncedAlerts()
     .catch((err) => console.error('Initial sales invoice Tally unsynced alert evaluation failed:', err));
+  require('./services/kioskLotCatchUp').runKioskCatchUp()
+    .catch((err) => console.error('Kiosk lot catch-up failed:', err));
 }, 8000);
 const PORT = process.env.PORT || 3001;
 // Production behind IIS: HOST=127.0.0.1 so the API is not reachable from the network directly.

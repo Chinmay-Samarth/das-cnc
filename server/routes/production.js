@@ -591,6 +591,14 @@ router.get(
   })
 );
 
+router.get(
+  '/lots/:id/tracking',
+  wrap(async (req, res) => {
+    const { getLotTrackingDetail } = require('../services/lotTrackingEngine');
+    return res.json(await getLotTrackingDetail(req.params.id));
+  })
+);
+
 router.post(
   '/lots/:id/complete',
   wrap(async (req, res) => {

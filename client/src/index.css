@@ -11612,6 +11612,28 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 .prod-lots-eff.is-ok { color: var(--amber-text); }
 .prod-lots-eff.is-low { color: var(--red-text); }
 
+.prod-lots-table tbody tr.is-clickable {
+  cursor: pointer;
+}
+
+.prod-lots-table tbody tr.is-clickable:focus-visible {
+  outline: 2px solid var(--border-strong, var(--border-default));
+  outline-offset: -2px;
+}
+
+.prod-lot-status {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: capitalize;
+  color: var(--text-secondary);
+}
+
 .prod-lots-note {
   margin: 0;
   padding: 10px 16px;

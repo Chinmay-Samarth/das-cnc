@@ -50,6 +50,7 @@ import NotificationsPage from './notifications/NotificationsPage';
 import ProductionBoardPage from './production/ProductionBoardPage';
 import ShopFloorPage from './production/ShopFloorPage';
 import ProductionCardTrackingPage from './production/ProductionCardTrackingPage';
+import ProductionLotTrackingPage from './production/ProductionLotTrackingPage';
 import ReadyForDispatchPage from './production/ReadyForDispatchPage';
 import OutsourcingPage from './production/OutsourcingPage';
 import LeaveRequestPage from './leaveRequests/LeaveRequestPage';
@@ -298,6 +299,7 @@ export default function App() {
               <Route path="/production/outsource" element={<OutsourcingPage />} />
               <Route path="/production" element={<ProductionBoardPage />} />
               <Route path="/production/cards/:id" element={<ProductionCardTrackingPage />} />
+              <Route path="/production/lots/:id" element={<ProductionLotTrackingPage />} />
               <Route path="/production/commitments/:id" element={<CommitmentToCardRedirect />} />
               </Route>
             </Route>
