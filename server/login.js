@@ -41,8 +41,8 @@ function issueToken(employee) {
   );
 }
 
-// Users on the default welcome*1* password must change it before using the app.
-const ENFORCE_DEFAULT_PASSWORD_CHANGE = true;
+// Users with an admin-set custom password must change it before using the app.
+const ENFORCE_PASSWORD_CHANGE = true;
 
 function employeePublicPayload(employee) {
   return {
@@ -52,7 +52,7 @@ function employeePublicPayload(employee) {
     job_description: employee.job_description,
     access_level: computeAccessLevel(employee.job_description),
     is_active: employee.is_active !== false,
-    must_change_password: ENFORCE_DEFAULT_PASSWORD_CHANGE && Boolean(employee.must_change_password),
+    must_change_password: ENFORCE_PASSWORD_CHANGE && Boolean(employee.must_change_password),
     department: employee.departments?.name || employee.department || null,
     shift_name: employee.shifts?.name || employee.shift_name || null,
   };
@@ -108,14 +108,14 @@ router.post('/login', authSensitiveLimiter, async (req, res) => {
 
     await lazyUpgradePlaintextPassword(employee, password);
 
-    // Still on the default welcome password → must change before using the app.
+    // The default welcome password may be kept; only admin-set custom passwords force a change.
     let mustChange = Boolean(employee.must_change_password);
-    if (ENFORCE_DEFAULT_PASSWORD_CHANGE && isDefaultEmployeePassword(password)) {
-      mustChange = true;
-      if (!employee.must_change_password) {
+    if (isDefaultEmployeePassword(password)) {
+      mustChange = false;
+      if (employee.must_change_password) {
         await supabase
           .from('employees')
-          .update({ must_change_password: true })
+          .update({ must_change_password: false })
           .eq('id', employee.id);
       }
     }

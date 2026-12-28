@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { computeWorkWindow, goalFor, efficiencyFor, parsePlantTime } = require('./kioskWorkWindow');
+const {
+  computeWorkWindow,
+  manualWorkWindow,
+  goalFor,
+  efficiencyFor,
+  parsePlantTime,
+} = require('./kioskWorkWindow');
 
 const at = (hhmm) => new Date(`2026-12-24T${hhmm}:00+05:30`);
 const attendance = { punched_in_at: '2026-12-24 08:00:00' };
@@ -110,4 +116,23 @@ test('after punch-out: blocked once grace is over', () => {
 test('efficiency is good / goal', () => {
   assert.equal(efficiencyFor(288, 320), 90);
   assert.equal(efficiencyFor(10, 0), null);
+});
+
+test('manual entry: shift starts 08:00 IST and lasts the entered hours', () => {
+  const r = manualWorkWindow('2026-12-01', 8.5, at('12:00'));
+  assert.equal(r.ok, true);
+  assert.equal(r.window_start, '2026-12-01T02:30:00.000Z');
+  assert.equal(r.window_end, '2026-12-01T11:00:00.000Z');
+  assert.equal(r.worked_seconds, 8.5 * 3600);
+  assert.equal(goalFor(r.worked_seconds, 60), 510);
+});
+
+test('manual entry rejects bad dates, bad hours and future windows', () => {
+  const now = at('12:00');
+  assert.equal(manualWorkWindow('01-12-2026', 8, now).ok, false);
+  assert.equal(manualWorkWindow('2026-02-30', 8, now).ok, false);
+  assert.equal(manualWorkWindow('2026-12-01', 0, now).ok, false);
+  assert.equal(manualWorkWindow('2026-12-01', 25, now).ok, false);
+  assert.equal(manualWorkWindow('2026-12-24', 8, now).ok, false);
+  assert.equal(manualWorkWindow('2026-12-24', 3, now).ok, true);
 });

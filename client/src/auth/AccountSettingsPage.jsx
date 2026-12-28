@@ -135,7 +135,7 @@ export default function AccountSettingsPage() {
         title="Account Settings"
         subtitle={
           mustChange
-            ? 'Change the default welcome password before continuing'
+            ? 'Change the password set by your administrator before continuing'
             : 'Manage your sign-in password'
         }
         actions={null}
@@ -145,8 +145,7 @@ export default function AccountSettingsPage() {
           <h2 className="account-settings-heading">Change password</h2>
           {mustChange ? (
             <AlertBanner tone="amber">
-              Your account still uses the default password <strong>welcome*1*</strong>. Set a
-              new password to continue.
+              Your password was set by an administrator. Set a new password to continue.
             </AlertBanner>
           ) : (
             <p className="muted account-settings-hint">

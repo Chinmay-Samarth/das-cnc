@@ -127,6 +127,33 @@ function computeWorkWindow({
   };
 }
 
+const MANUAL_SHIFT_START = '08:00:00';
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Work window for a manually entered past day: the shift is taken to start at 08:00 plant time
+ * and to last `hours`. Returns { ok, window_start, window_end, worked_seconds } or { ok: false, error }.
+ */
+function manualWorkWindow(date, hours, now = new Date()) {
+  const day = String(date || '').trim();
+  if (!DATE_RE.test(day)) return { ok: false, error: 'Enter the date as YYYY-MM-DD' };
+  const start = new Date(`${day}T${MANUAL_SHIFT_START}${PLANT_UTC_OFFSET}`);
+  if (Number.isNaN(start.getTime()) || start.toISOString().slice(0, 10) !== day) {
+    return { ok: false, error: 'Enter a real date' };
+  }
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0 || h > 24) return { ok: false, error: 'Hours must be more than 0 and at most 24' };
+  const workedSeconds = Math.round(h * 3600);
+  const end = new Date(start.getTime() + workedSeconds * 1000);
+  if (end > toDate(now)) return { ok: false, error: 'This date and hours end in the future' };
+  return {
+    ok: true,
+    window_start: start.toISOString(),
+    window_end: end.toISOString(),
+    worked_seconds: workedSeconds,
+  };
+}
+
 function goalFor(workedSeconds, cycleTimeSeconds) {
   const cycle = Number(cycleTimeSeconds);
   if (!(cycle > 0)) return 0;
@@ -143,6 +170,7 @@ module.exports = {
   parsePlantTime,
   plantClock,
   computeWorkWindow,
+  manualWorkWindow,
   goalFor,
   efficiencyFor,
 };

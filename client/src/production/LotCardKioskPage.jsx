@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Boxes,
   CheckCircle2,
+  ClipboardPen,
   Clock3,
   Cog,
   Factory,
@@ -25,6 +26,7 @@ import {
   appConfirm,
 } from '../components/mes';
 import { formatDisplayDate } from '../utils/dateFormat';
+import KioskManualEntry from './kiosk/KioskManualEntry';
 import KioskNumPad from './kiosk/KioskNumPad';
 import KioskWorkerCard from './kiosk/KioskWorkerCard';
 import './kiosk/kiosk.css';
@@ -236,7 +238,7 @@ export default function LotCardKioskPage() {
     window.addEventListener('pointerdown', touch);
     window.addEventListener('keydown', touch);
     const id = setInterval(() => {
-      if (step === 'code' || step === 'signed' || printOpen) return;
+      if (step === 'code' || step === 'signed' || step === 'manual' || printOpen) return;
       const idle = Date.now() - lastActivityRef.current > IDLE_RESET_MS;
       const expired = worker?.expiresAt && Date.now() > worker.expiresAt;
       if (idle || expired) resetFlow();
@@ -260,7 +262,7 @@ export default function LotCardKioskPage() {
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape' && !printOpen && step !== 'code') resetFlow();
+      if (e.key === 'Escape' && !printOpen && step !== 'code' && step !== 'manual') resetFlow();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -602,6 +604,20 @@ export default function LotCardKioskPage() {
             <Clock3 size={16} />
             {now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
           </span>
+          {catalog?.runs_first_op && step !== 'manual' ? (
+            <button
+              type="button"
+              className="mes-btn mes-btn-secondary"
+              onClick={() => {
+                resetFlow();
+                setStep('manual');
+              }}
+              aria-label="Manual entry"
+            >
+              <ClipboardPen size={16} />
+              <span className="kiosk-btn-label">Manual entry</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="mes-btn mes-btn-secondary"
@@ -638,6 +654,18 @@ export default function LotCardKioskPage() {
             <p className="kiosk-error" role="alert">
               {error}
             </p>
+          ) : null}
+
+          {step === 'manual' ? (
+            <KioskManualEntry
+              base={base}
+              catalog={catalog}
+              onClose={resetFlow}
+              onRecorded={() => {
+                loadBoard();
+                loadCatalog();
+              }}
+            />
           ) : null}
 
           {step === 'code' ? (

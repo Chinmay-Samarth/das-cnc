@@ -2,7 +2,13 @@ const { getDb } = require('../lib/db');
 const { listMachinesForCenter } = require('./workCenterEngine');
 const { getCycleTime, listCycleTimesForMachines, labelsFor } = require('./machineCycleTimeEngine');
 const { getKioskSettings, loadShiftAttendance, plantDate } = require('./kioskSettingsEngine');
-const { computeWorkWindow, goalFor, efficiencyFor, parsePlantTime } = require('./kioskWorkWindow');
+const {
+  computeWorkWindow,
+  manualWorkWindow,
+  goalFor,
+  efficiencyFor,
+  parsePlantTime,
+} = require('./kioskWorkWindow');
 const { resolveFirstSchedulableNode } = require('./activityFlowRoute');
 const { mintLotFromKiosk, lotCardLine } = require('./lotTravelerEngine');
 const {
@@ -11,6 +17,7 @@ const {
   signEntry,
   recordLotEntry,
   employeeNames,
+  findEmployeeByCode,
 } = require('./kioskEngine');
 
 const supabase = getDb();
@@ -532,7 +539,140 @@ async function recordProductionEntry(workCenterId, managerId, body = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Manual entry: past production recorded from paper (one employee, component and machine)
+// ---------------------------------------------------------------------------
+
+const MANUAL_MAX_ROWS = 100;
+const MANUAL_LOT_RE = /^[A-Z0-9]{2}\d{3}$/;
+
+async function lookupEmployee(rawCode) {
+  const code = String(rawCode || '').trim();
+  if (!code) throw httpError('Enter the employee code');
+  const employee = await findEmployeeByCode(code);
+  if (!employee) throw httpError(`No active employee with code ${code}`, 404);
+  return { id: employee.id, full_name: employee.full_name, employee_code: employee.employee_code };
+}
+
+async function recordManualEntries(workCenterId, managerId, body = {}) {
+  const employee = await lookupEmployee(body.employee_code);
+  const componentId = String(body.component_id || '');
+  const machineId = String(body.machine_id || '');
+  if (!componentId) throw httpError('Pick the component');
+  if (!machineId) throw httpError('Pick the machine');
+
+  const route = await componentRoute(workCenterId, componentId);
+  if (route.mode !== 'new_lot' || !route.first_node) {
+    throw httpError('This work center does not start lots of this component.', 409);
+  }
+  const machines = await listMachinesForCenter(workCenterId);
+  if (!machines.some((m) => m.machine_record_id === machineId)) {
+    throw httpError('This machine is not on this work center.', 409);
+  }
+  const cycle = await getCycleTime(machineId, componentId);
+  if (!cycle) throw httpError('No cycle time set for this machine and component; set it on the machine first.', 409);
+
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  if (!rows.length) throw httpError('Add at least one row');
+  if (rows.length > MANUAL_MAX_ROWS) throw httpError(`At most ${MANUAL_MAX_ROWS} rows at a time`);
+
+  const node = route.first_node;
+  const isMachining = node.activity_type === MACHINING;
+  const seen = new Set();
+  const results = [];
+
+  for (const row of rows) {
+    const lotNumber = String(row?.lot_number || '').trim().toUpperCase().replace(/\s+/g, '');
+    try {
+      if (!MANUAL_LOT_RE.test(lotNumber)) throw httpError('Lot no. must be 2 letters or digits, then 3 digits (e.g. AB123)');
+      if (seen.has(lotNumber)) throw httpError('This lot no. is repeated in the list');
+      seen.add(lotNumber);
+      const good = parsePieces(row.good_qty, 'Produced qty');
+      if (good < 1) throw httpError('Produced qty must be at least 1');
+      const win = manualWorkWindow(row.date, row.hours);
+      if (!win.ok) throw httpError(win.error);
+
+      const { data: existing, error: exErr } = await supabase
+        .from('production_lots')
+        .select('id')
+        .eq('lot_number', lotNumber)
+        .maybeSingle();
+      if (exErr) throw exErr;
+      if (existing) throw httpError(`Lot ${lotNumber} already exists`, 409);
+
+      const goal = goalFor(win.worked_seconds, cycle);
+      const efficiency = efficiencyFor(good, goal);
+      const minted = await mintLotFromKiosk({
+        masterRecordId: componentId,
+        flowVersionId: route.flow_version_id,
+        sourceNodeId: node.id,
+        workCenterId,
+        quantity: good,
+        actorEmployeeId: employee.id,
+        lotNumber,
+        completedAt: win.window_end,
+      });
+      const lot = minted.lot;
+      try {
+        await signEntry({
+          production_lot_id: lot.id,
+          lot_number: lot.lot_number,
+          entry_kind: 'first_op',
+          activity_flow_node_id: node.id,
+          operation_label: node.label,
+          work_center_id: workCenterId,
+          employee_id: employee.id,
+          kiosk_manager_id: managerId,
+          attendance_record_id: null,
+          production_card_id: null,
+          production_op_card_id: null,
+          good_qty: good,
+          scrap_qty: 0,
+          signed_at: win.window_end,
+          component_record_id: componentId,
+          ...(isMachining
+            ? {
+                machine_record_id: machineId,
+                cycle_time_seconds: cycle,
+                window_start: win.window_start,
+                window_end: win.window_end,
+                worked_seconds: win.worked_seconds,
+                goal_qty: goal,
+                efficiency_pct: efficiency,
+              }
+            : {}),
+        });
+      } catch (err) {
+        await supabase.from('production_lot_op_completions').delete().eq('production_lot_id', lot.id);
+        await supabase.from('production_lots').delete().eq('id', lot.id);
+        throw err;
+      }
+      results.push({
+        ok: true,
+        lot_number: lot.lot_number,
+        date: row.date,
+        good_qty: good,
+        goal_qty: isMachining ? goal : null,
+        efficiency_pct: isMachining ? efficiency : null,
+        next_operation_label: minted.ready_for_dispatch ? 'Ready for dispatch' : minted.next_node?.label || null,
+      });
+    } catch (err) {
+      results.push({ ok: false, lot_number: lotNumber || null, date: row?.date || null, error: err.message });
+    }
+  }
+
+  return {
+    employee,
+    cycle_time_seconds: cycle,
+    recorded: results.filter((r) => r.ok).length,
+    failed: results.filter((r) => !r.ok).length,
+    results,
+  };
+}
+
 module.exports = {
+  lookupEmployee,
+  recordManualEntries,
   getKioskCatalog,
   previewEntry,
   recordProductionEntry,

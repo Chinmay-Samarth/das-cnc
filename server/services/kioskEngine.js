@@ -592,7 +592,7 @@ async function signEntry(fields) {
 
   const row = {
     ...fields,
-    signed_at: new Date().toISOString(),
+    signed_at: fields.signed_at || new Date().toISOString(),
     prev_hash: prev?.entry_hash || null,
   };
   row.entry_hash = entryHash(row);
@@ -958,6 +958,7 @@ module.exports = {
   signEntry,
   recordLotEntry,
   identifyWorker,
+  findEmployeeByCode,
   verifyWorkerToken,
   loadKioskLot,
   listFirstOpJobs,

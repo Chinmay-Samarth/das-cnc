@@ -14,6 +14,8 @@ const {
   getKioskCatalog,
   previewEntry,
   recordProductionEntry,
+  lookupEmployee,
+  recordManualEntries,
 } = require('../services/kioskProductionEngine');
 const { getKioskSettings, updateKioskSettings } = require('../services/kioskSettingsEngine');
 const { getLotNumberSeries, updateLotNumberSeries } = require('../services/componentLotEngine');
@@ -164,6 +166,29 @@ router.get(
   requireKioskManager,
   wrap(async (req, res) => {
     res.json(await getKioskCatalog(req.params.wcId));
+  })
+);
+
+// GET /api/kiosk/:wcId/employee?code=0273  (manual entry: who the past production belongs to)
+router.get(
+  '/:wcId/employee',
+  requireKioskManager,
+  wrap(async (req, res) => {
+    res.json({ employee: await lookupEmployee(req.query.code) });
+  })
+);
+
+// POST /api/kiosk/:wcId/manual-entries
+//   { employee_code, component_id, machine_id, rows: [{ date: 'YYYY-MM-DD', lot_number, hours, good_qty }] }
+router.post(
+  '/:wcId/manual-entries',
+  requireKioskManager,
+  wrap(async (req, res) => {
+    const result = await recordManualEntries(req.params.wcId, req.user.sub, req.body || {});
+    if (result.recorded) {
+      emitProductionUpdated({ action: 'kiosk_manual_entries', workCenterId: req.params.wcId });
+    }
+    res.json(result);
   })
 );
 

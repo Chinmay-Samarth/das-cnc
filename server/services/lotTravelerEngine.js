@@ -195,7 +195,7 @@ async function recordLotOpCompletion(lot, snapshot = {}) {
       employee_id: employeeId,
       good_qty: goodQty,
       scrap_qty: scrapQty,
-      completed_at: new Date().toISOString(),
+      completed_at: snapshot.completed_at || new Date().toISOString(),
     })
     .select('*')
     .single();
@@ -607,6 +607,8 @@ async function mintLotFromKiosk({
   workCenterId,
   quantity,
   actorEmployeeId,
+  lotNumber: givenLotNumber = null,
+  completedAt = null,
 } = {}) {
   const qty = toNumber(quantity);
   if (!(qty > 0)) throw httpError('Lot quantity must be > 0');
@@ -614,7 +616,7 @@ async function mintLotFromKiosk({
   if (!flowVersionId || !sourceNodeId) throw httpError('This component has no active activity flow');
 
   const next = await resolveNextTravelerNode(flowVersionId, sourceNodeId);
-  const lotNumber = await generateProductionLotNumber();
+  const lotNumber = givenLotNumber || (await generateProductionLotNumber());
   const { data: lot, error } = await supabase
     .from('production_lots')
     .insert({
@@ -641,6 +643,7 @@ async function mintLotFromKiosk({
     good_qty: qty,
     scrap_qty: 0,
     work_center_id: workCenterId || null,
+    completed_at: completedAt,
   });
 
   const shouldPark =
