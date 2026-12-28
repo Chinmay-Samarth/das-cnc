@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Check, LayoutGrid, Pencil, Printer, RefreshCw } from 'lucide-react';
+import { Check, LayoutGrid, Pencil, RefreshCw } from 'lucide-react';
 import { AlertBanner, PageHeader, SkeletonDashboard } from '../../components/mes';
 import { formatDisplayDate } from '../../utils/dateFormat';
 import useFactoryDashboard from './useFactoryDashboard';
@@ -10,11 +9,8 @@ import DeliveryTimelinePanel from './DeliveryTimelinePanel';
 import DelayedOperationsPanel from './DelayedOperationsPanel';
 import LiveActivityPanel from './LiveActivityPanel';
 import QuickAccessRow from './QuickAccessRow';
-import { useAuth } from '../../auth/authContext';
 
 export default function FactoryDashboardPage() {
-  const navigate = useNavigate();
-  const { isAdmin } = useAuth();
   const { data, loading, error, reload } = useFactoryDashboard();
   const [layout, setLayout] = useState(readLayout);
   const [editing, setEditing] = useState(false);
@@ -73,16 +69,6 @@ export default function FactoryDashboardPage() {
               >
                 <LayoutGrid size={16} />
                 Reset layout
-              </button>
-            ) : null}
-            {isAdmin() && !editing ? (
-              <button
-                type="button"
-                className="mes-btn mes-btn-secondary"
-                onClick={() => navigate('/home/sample-cards')}
-              >
-                <Printer size={16} />
-                Sample cards
               </button>
             ) : null}
             {!editing ? (

@@ -12,6 +12,7 @@ const {
   normalizeTaxKind,
   isTaxOptionalDocument,
   keepsNamedTaxKinds,
+  invoiceDocumentType,
   hasPrintedTax,
 } = require('./invoiceFuelLine');
 
@@ -283,7 +284,7 @@ function normalizeLineItems(ocrResult) {
 }
 
 function normalizeTaxItems(ocrResult) {
-  const documentType = ocrResult?.document_type;
+  const documentType = invoiceDocumentType(ocrResult);
   const taxOptional = isTaxOptionalDocument(documentType) || isFuelDocument(ocrResult);
   // Electricity "Electricity Tax", slip "VAT"/"Cess": keep the printed name.
   const namedKinds = keepsNamedTaxKinds(documentType) || taxOptional;

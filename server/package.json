@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "nodemon index.js",
     "start": "node index.js",
-    "test": "node --test services/kioskWorkWindow.test.js"
+    "test": "node --test services/kioskWorkWindow.test.js services/tallyPartyDetails.test.js"
   },
   "dependencies": {
     "@supabase/postgrest-js": "2.106.2",

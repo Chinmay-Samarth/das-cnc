@@ -651,12 +651,6 @@
   font-weight: 600;
 }
 
-.kiosk-chip span {
-  font-size: var(--k-small);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
 /* Live goal strip */
 .kiosk-summary {
   display: grid;

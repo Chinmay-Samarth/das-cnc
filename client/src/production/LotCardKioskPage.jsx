@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Boxes,
@@ -64,105 +64,6 @@ function efficiencyOf(good, goal) {
   return Math.round((Number(good) / goal) * 1000) / 10;
 }
 
-// ---------------------------------------------------------------------------
-// Sample mode (practice only — nothing reaches the server)
-// ---------------------------------------------------------------------------
-
-const SAMPLE_EMPLOYEE = { id: 'sample-worker', full_name: 'Sample Worker', employee_code: '000', job_description: 'CNC Operator' };
-const SAMPLE_CATALOG = {
-  machines: [
-    { id: 'sample-m1', label: 'CNC-01' },
-    { id: 'sample-m2', label: 'CNC-02' },
-  ],
-  runs_first_op: true,
-  runs_later_op: true,
-  runs_operation: true,
-  components: [
-    {
-      id: 'sample-c1',
-      label: 'Sample Flange 40 mm',
-      number: 'B004',
-      mode: 'new_lot',
-      has_flow: true,
-      operation_label: 'CNC Turning',
-      is_machining: true,
-      machines: [
-        { machine_id: 'sample-m1', cycle_time_seconds: 45 },
-        { machine_id: 'sample-m2', cycle_time_seconds: 60 },
-      ],
-    },
-  ],
-  lots: [
-    {
-      lot_id: 'sample-l1',
-      lot_number: 'SA150',
-      component_id: 'sample-c1',
-      component_label: 'Sample Flange 40 mm',
-      component_number: 'B004',
-      quantity: 120,
-      operation_label: 'Drilling',
-      activity_type: 'machining',
-      is_machining: true,
-      machines: [{ machine_id: 'sample-m2', cycle_time_seconds: 30 }],
-    },
-  ],
-};
-const SAMPLE_OPERATIONS = ['CNC Turning', 'Drilling', 'Deburring', 'Final Inspection', 'Packing'];
-
-function samplePunchIn() {
-  const d = new Date();
-  d.setHours(8, 0, 0, 0);
-  return d;
-}
-
-function samplePreview({ componentId, lotNumber, machineId }) {
-  const lot = lotNumber ? SAMPLE_CATALOG.lots.find((l) => l.lot_number === lotNumber) : null;
-  const component = SAMPLE_CATALOG.components.find((c) => c.id === (lot ? lot.component_id : componentId));
-  const machines = lot ? lot.machines : component?.machines || [];
-  const rate = machines.find((m) => m.machine_id === machineId);
-  const result = lot
-    ? {
-        mode: 'existing_lot',
-        has_flow: true,
-        lot: {
-          lot: { lot_number: lot.lot_number, master_record_id: lot.component_id, quantity: lot.quantity },
-          component_name: lot.component_label,
-          component_number: lot.component_number,
-          operation: { label: lot.operation_label, activity_type: lot.activity_type, is_inspection: false },
-          remaining: lot.quantity,
-          must_enter_whole_lot: true,
-          can_enter: true,
-          blocker: null,
-          machines: lot.machines,
-        },
-      }
-    : {
-        mode: 'new_lot',
-        has_flow: true,
-        operation: { label: component?.operation_label, is_machining: true },
-      };
-  result.needs_machine = true;
-  if (lotNumber && !lot) {
-    result.lot = { lot: { lot_number: lotNumber }, can_enter: false, blocker: `Lot ${lotNumber} was not found`, machines: [] };
-    result.needs_machine = false;
-  }
-  if (rate) {
-    const start = samplePunchIn();
-    const worked = Math.max(0, Math.floor((Date.now() - start.getTime()) / 1000));
-    result.measure = {
-      ok: true,
-      cycle_time_seconds: rate.cycle_time_seconds,
-      window_start: start.toISOString(),
-      worked_seconds: worked,
-      break_seconds: 0,
-      goal_qty: Math.floor(worked / rate.cycle_time_seconds),
-    };
-  }
-  return result;
-}
-
-// ---------------------------------------------------------------------------
-
 function useClock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -219,8 +120,6 @@ function StepTitle({ n, children }) {
 export default function LotCardKioskPage() {
   const { wcId } = useParams();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const sampleFromMyToday = searchParams.get('sample') === '1';
   const { subscribe, connected, joinWorkCenterRoom, leaveWorkCenterRoom } = useSocket();
   const now = useClock();
 
@@ -231,7 +130,6 @@ export default function LotCardKioskPage() {
   const [step, setStep] = useState('code');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [sample, setSample] = useState(false);
 
   const [code, setCode] = useState('');
   const [worker, setWorker] = useState(null);
@@ -260,7 +158,7 @@ export default function LotCardKioskPage() {
   const previewSeq = useRef(0);
 
   const base = `/kiosk/${wcId}`;
-  const activeCatalog = sample ? SAMPLE_CATALOG : catalog;
+  const activeCatalog = catalog;
 
   const loadBoard = useCallback(async () => {
     try {
@@ -328,16 +226,7 @@ export default function LotCardKioskPage() {
     setResult(null);
     setPrintOpen(false);
     setError('');
-    setSample(false);
   }, [clearEntry]);
-
-  function startSample() {
-    resetFlow();
-    setSample(true);
-    setWorker({ employee: SAMPLE_EMPLOYEE, worker_token: null, expiresAt: null });
-    setWorkerToday({ good: 0, goal: 0, entries: 0, efficiency_pct: null });
-    setStep('entry');
-  }
 
   // Idle reset + worker token expiry.
   useEffect(() => {
@@ -429,12 +318,6 @@ export default function LotCardKioskPage() {
       setPreview(null);
       return undefined;
     }
-    if (sample) {
-      setPreview(
-        samplePreview(isNewLot ? { componentId, machineId } : { lotNumber, machineId })
-      );
-      return undefined;
-    }
     const seq = ++previewSeq.current;
     setPreviewLoading(true);
     const timer = setTimeout(async () => {
@@ -457,7 +340,7 @@ export default function LotCardKioskPage() {
       }
     }, 150);
     return () => clearTimeout(timer);
-  }, [step, sample, base, worker, picked, isNewLot, componentId, machineId, lotNumber, resetFlow]);
+  }, [step, base, worker, picked, isNewLot, componentId, machineId, lotNumber, resetFlow]);
 
   const lotInfo = !isNewLot ? preview?.lot || null : null;
   const lotIsMachining = lotInfo
@@ -535,15 +418,6 @@ export default function LotCardKioskPage() {
   async function handleIdentify(e) {
     e?.preventDefault();
     if (!code.trim() || busy) return;
-    if (sampleFromMyToday) {
-      if (code.trim() !== SAMPLE_EMPLOYEE.employee_code) {
-        setError(`Sample: enter punching code ${SAMPLE_EMPLOYEE.employee_code} (Sample Worker).`);
-        setCode('');
-        return;
-      }
-      startSample();
-      return;
-    }
     setBusy(true);
     setError('');
     try {
@@ -612,32 +486,6 @@ export default function LotCardKioskPage() {
     e?.preventDefault();
     if (!canSign) return;
     setError('');
-    if (sample) {
-      const today = new Date().toISOString().slice(0, 10);
-      const eff = efficiencyOf(qtyNum, goal);
-      if (sampleFromMyToday) setSearchParams({}, { replace: true });
-      setWorkerToday({ good: qtyNum, goal, entries: 1, efficiency_pct: eff });
-      const rowIndex = isNewLot ? 0 : 1;
-      setResult({
-        new_lot: isNewLot,
-        completed_operation: true,
-        signature: { id: 'sample', good_qty: qtyNum, scrap_qty: 0 },
-        lot: isNewLot
-          ? { lot_number: 'SA200', component_label: component.label, component_number: component.number, next_operation_label: SAMPLE_OPERATIONS[1] }
-          : { lot_number: listedLot.lot_number, component_label: listedLot.component_label, component_number: listedLot.component_number, next_operation_label: SAMPLE_OPERATIONS[2] },
-        operation_label: SAMPLE_OPERATIONS[rowIndex],
-        employee: SAMPLE_EMPLOYEE,
-        machine_label: machineById[machineId]?.label,
-        metrics: { ...measure, efficiency_pct: eff },
-        print: {
-          card_operations: SAMPLE_OPERATIONS,
-          card_line: { row_index: rowIndex, date: today, operator: SAMPLE_EMPLOYEE.full_name, quantity: qtyNum },
-        },
-      });
-      setStep('signed');
-      setPrintOpen(true);
-      return;
-    }
     setBusy(true);
     try {
       const { data } = await api.post(`${base}/entries`, {
@@ -664,10 +512,6 @@ export default function LotCardKioskPage() {
   async function handleUndo() {
     const sig = result?.signature;
     if (!sig?.id) return;
-    if (sample) {
-      resetFlow();
-      return;
-    }
     setUndoing(true);
     const ok = await appConfirm({
       title: 'Undo this entry?',
@@ -790,21 +634,6 @@ export default function LotCardKioskPage() {
             </div>
           ) : null}
 
-          {sample || sampleFromMyToday ? (
-            <p className="kiosk-sample-banner">
-              <strong>Sample mode</strong> — practice only, nothing is saved.
-              <button
-                type="button"
-                onClick={() => {
-                  if (sampleFromMyToday) setSearchParams({}, { replace: true });
-                  resetFlow();
-                }}
-              >
-                End sample
-              </button>
-            </p>
-          ) : null}
-
           {error ? (
             <p className="kiosk-error" role="alert">
               {error}
@@ -814,11 +643,7 @@ export default function LotCardKioskPage() {
           {step === 'code' ? (
             <form className="kiosk-screen kiosk-screen-center" onSubmit={handleIdentify}>
               <h2 className="kiosk-title">Enter your punching code</h2>
-              <p className="kiosk-sub">
-                {sampleFromMyToday
-                  ? `Sample: enter ${SAMPLE_EMPLOYEE.employee_code} (Sample Worker).`
-                  : 'The same code you use on the biometric machine.'}
-              </p>
+              <p className="kiosk-sub">The same code you use on the biometric machine.</p>
               <input
                 ref={codeRef}
                 className="kiosk-input kiosk-input-code"
@@ -833,9 +658,6 @@ export default function LotCardKioskPage() {
               <KioskNumPad value={code} onChange={setCode} maxLength={12} disabled={busy} />
               <button type="submit" className="mes-btn mes-btn-primary kiosk-cta" disabled={!code.trim() || busy}>
                 {busy ? 'Checking…' : 'Continue'}
-              </button>
-              <button type="button" className="kiosk-sample-link" onClick={startSample} disabled={busy}>
-                Try a sample entry (nothing is saved)
               </button>
             </form>
           ) : null}
@@ -991,7 +813,6 @@ export default function LotCardKioskPage() {
                               onClick={() => setMachineId(m.machine_id)}
                             >
                               <strong>{m.label}</strong>
-                              <span>{m.cycle_time_seconds} s / pc</span>
                             </button>
                           ))}
                         </div>

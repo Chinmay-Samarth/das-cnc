@@ -16,7 +16,9 @@ import InvoiceRecheckLineTable from './InvoiceRecheckLineTable';
 import InvoiceRecheckTaxTable, { recalcTax, taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
 import { repairInvoiceDraft } from './invoiceReviewAutofix';
 import {
+  invoiceDocumentType,
   isFuelLineDescription,
+  isGstTaxKind,
   isTaxOptionalDocument,
   keepsNamedTaxKinds,
   normalizeTaxKind,
@@ -250,11 +252,7 @@ function applyReviewPayload(data, setters) {
       supplierStateCode: inv.suppliers?.state || suggested?.state || suggested?.billing_state || '',
       companyStateCode: '29',
       companyGstin: '29AADCD1594JIZC',
-      documentType:
-        inv.document_type ||
-        inv.raw_ocr_response?.document_type ||
-        data.review?.document_type ||
-        '',
+      documentType: invoiceDocumentType(inv, suggested) || data.review?.document_type || '',
     },
   });
   // Prefer repaired grand total (base + untaxed + tax + signed round_off) when parts are known.
@@ -590,8 +588,7 @@ export default function InvoiceOcrReviewPage() {
   }, [expectedGrandTotal, header.total_amount]);
 
   const effectiveCreditDays = supplierCreditDays ?? DEFAULT_CREDIT_DAYS;
-  const documentType =
-    invoice?.document_type || invoice?.raw_ocr_response?.document_type || '';
+  const documentType = invoiceDocumentType(invoice, suggestedSupplier);
   const namedTaxKinds = keepsNamedTaxKinds(documentType);
 
   const reviewIssues = useMemo(
@@ -642,8 +639,7 @@ export default function InvoiceOcrReviewPage() {
           '',
         companyStateCode: '29',
         companyGstin: '29AADCD1594JIZC',
-        documentType:
-          invoice?.document_type || invoice?.raw_ocr_response?.document_type || '',
+        documentType,
       },
     });
     if (!repaired.changed || repairKeyRef.current === repaired.signature) return;
@@ -651,7 +647,7 @@ export default function InvoiceOcrReviewPage() {
     setLines(repaired.lines);
     setTaxes(repaired.taxes);
     setHeader(repaired.header);
-  }, [loading, lines, taxes, header, invoice, suggestedSupplier]);
+  }, [loading, lines, taxes, header, invoice, suggestedSupplier, documentType]);
 
   const hasIgst = taxes.some((tax) => String(tax?.kind || '').toUpperCase() === 'IGST');
   const reviewingNew =
@@ -765,6 +761,8 @@ export default function InvoiceOcrReviewPage() {
   function applyCalculatedFromLines(nextLines, nextTaxes = taxes, { preserveTotal = false } = {}) {
     const taxedTotal = sumTaxedLineTotal(nextLines);
     const taxesWithBase = nextTaxes.map((tax) => {
+      // Printed bill taxes (e.g. BESCOM "Tax") are a fixed amount with no base.
+      if (!isGstTaxKind(tax.kind)) return tax;
       const next = recalcTax({ ...tax, base: taxedTotal });
       if (!(taxedTotal > 0)) return { ...next, amount: 0 };
       return next;
@@ -890,7 +888,7 @@ export default function InvoiceOcrReviewPage() {
     // Changing taxable base should update every tax line base + amount (rate × base).
     if (field === 'base_amount') {
       setTaxes((prev) => {
-        const nextTaxes = prev.map((t) => recalcTax({ ...t, base: value }));
+        const nextTaxes = prev.map((t) => (isGstTaxKind(t.kind) ? recalcTax({ ...t, base: value }) : t));
         setHeader((h) => syncHeaderTotal({ ...h, base_amount: value }, nextTaxes));
         return nextTaxes;
       });
@@ -1010,7 +1008,9 @@ export default function InvoiceOcrReviewPage() {
   function handleTaxChange(idx, field, value) {
     setTaxes((prev) => {
       if (field === 'base') {
-        const next = prev.map((tax) => recalcTax({ ...tax, base: value }));
+        const next = prev.map((tax) =>
+          isGstTaxKind(tax.kind) ? recalcTax({ ...tax, base: value }) : tax
+        );
         setHeader((h) => syncHeaderTotal({ ...h, base_amount: value }, next));
         return next;
       }

@@ -76,8 +76,12 @@ export default function InvoiceRecheckTaxTable({
           <tr>
             <th className="col-sno">#</th>
             <th>Kind</th>
-            <th>Rate %</th>
-            <th>Taxable base</th>
+            {namedKinds ? null : (
+              <>
+                <th>Rate %</th>
+                <th>Taxable base</th>
+              </>
+            )}
             <th>Tax amount</th>
             <th aria-label="Actions" />
           </tr>
@@ -85,7 +89,7 @@ export default function InvoiceRecheckTaxTable({
         <tbody>
           {taxes.length === 0 ? (
             <tr>
-              <td colSpan={6} className="invoice-recheck-empty">
+              <td colSpan={namedKinds ? 4 : 6} className="invoice-recheck-empty">
                 {taxOptional
                   ? 'No tax lines. Tax is optional here; add one only if the bill prints it.'
                   : 'No tax lines. Add CGST/SGST or IGST if this invoice has GST.'}
@@ -136,43 +140,47 @@ export default function InvoiceRecheckTaxTable({
                     </select>
                   )}
                 </td>
+                {namedKinds ? null : (
+                  <>
+                    <td>
+                      <input
+                        type="number"
+                        min="0"
+                        max="28"
+                        step="any"
+                        className={fieldClass(
+                          'invoice-recheck-input invoice-recheck-input-num',
+                          issue.rate,
+                          sev
+                        )}
+                        value={tax.rate ?? ''}
+                        onChange={(e) => onChange(idx, 'rate', e.target.value)}
+                        aria-label={`Tax rate for row ${idx + 1}`}
+                        aria-invalid={Boolean(issue.rate)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        className={fieldClass(
+                          'invoice-recheck-input invoice-recheck-input-num',
+                          issue.base,
+                          sev
+                        )}
+                        value={tax.base ?? ''}
+                        onChange={(e) => onChange(idx, 'base', e.target.value)}
+                        aria-label={`Taxable base for row ${idx + 1}`}
+                        aria-invalid={Boolean(issue.base)}
+                      />
+                    </td>
+                  </>
+                )}
                 <td>
                   <input
                     type="number"
-                    min="0"
-                    max="28"
-                    step="any"
-                    className={fieldClass(
-                      'invoice-recheck-input invoice-recheck-input-num',
-                      issue.rate,
-                      sev
-                    )}
-                    value={tax.rate ?? ''}
-                    onChange={(e) => onChange(idx, 'rate', e.target.value)}
-                    aria-label={`Tax rate for row ${idx + 1}`}
-                    aria-invalid={Boolean(issue.rate)}
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    className={fieldClass(
-                      'invoice-recheck-input invoice-recheck-input-num',
-                      issue.base,
-                      sev
-                    )}
-                    value={tax.base ?? ''}
-                    onChange={(e) => onChange(idx, 'base', e.target.value)}
-                    aria-label={`Taxable base for row ${idx + 1}`}
-                    aria-invalid={Boolean(issue.base)}
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    min="0"
+                    min={namedKinds ? undefined : '0'}
                     step="any"
                     className={fieldClass(
                       'invoice-recheck-input invoice-recheck-input-num',

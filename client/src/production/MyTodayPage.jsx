@@ -202,67 +202,6 @@ function KioskNote({ kioskPath, navigate, children }) {
 const COMMITMENT_NOTE =
   'Workers under this work center pick this commitment at the lot card kiosk with their punching code, enter how many they made, and print the lot card.';
 
-/** Practice walkthrough: the manager's daily commitment → worker at the kiosk (sample mode, nothing saved). */
-function SampleLotFlow({ kioskWcId, navigate, onClose }) {
-  return (
-    <section className="mt-sample" aria-label="Sample walkthrough">
-      <div className="mt-sample-head">
-        <div>
-          <p className="mt-sample-eyebrow">Sample · nothing is saved</p>
-          <h3>How My Today feeds the lot card system</h3>
-        </div>
-        <button type="button" className="mes-btn mes-btn-secondary" onClick={onClose}>
-          Close sample
-        </button>
-      </div>
-      <ol className="mt-sample-steps">
-        <li className="is-done">
-          <b>1</b> You (WC manager) receive today&apos;s daily commitment here.
-        </li>
-        <li className="is-current">
-          <b>2</b> A worker under this work center enters their punching code at the kiosk and sees it under
-          &quot;Start a new lot&quot;.
-        </li>
-        <li>
-          <b>3</b> They enter how many they made — a lot card is created and printed, and moves to the next operation.
-        </li>
-      </ol>
-
-      <MyTodayJobCard
-        cardNumber="JOB-SAMPLE-01"
-        componentLabel="Sample Flange 40 mm (B004)"
-        operationLabel="CNC Turning"
-        todayGoal={300}
-        goodSoFar={120}
-        isActive
-        actions={
-          <div className="mt-job-session">
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              {COMMITMENT_NOTE}
-            </p>
-            <div className="mt-job-session-actions">
-              <button
-                type="button"
-                className="mes-btn mes-btn-primary"
-                disabled={!kioskWcId}
-                onClick={() => navigate(`/production/kiosk/${kioskWcId}?sample=1`)}
-              >
-                <Monitor size={16} />
-                Try it as the worker at the kiosk
-              </button>
-            </div>
-            {!kioskWcId ? (
-              <p className="muted" style={{ margin: '8px 0 0', fontSize: 13 }}>
-                Select a work center above to open its kiosk.
-              </p>
-            ) : null}
-          </div>
-        }
-      />
-    </section>
-  );
-}
-
 /** Collapsed summary for a completed daily card */
 function CompletedCardCollapsed({ card, lotNumber, onOpenTracking }) {
   const Tag = onOpenTracking ? 'button' : 'div';
@@ -794,7 +733,6 @@ function ManagerMyToday({ floorOnly, navigate }) {
   const [justCompletedCard, setJustCompletedCard] = useState(null);
   const [kioskJobs, setKioskJobs] = useState([]);
   const [incomingJobs, setIncomingJobs] = useState([]);
-  const [showSample, setShowSample] = useState(false);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     const wcId = searchParams.get('wc') || selectedWc;
@@ -990,14 +928,6 @@ function ManagerMyToday({ floorOnly, navigate }) {
             <button
               type="button"
               className="mes-btn mes-btn-secondary"
-              onClick={() => setShowSample((v) => !v)}
-            >
-              <Monitor size={16} />
-              {showSample ? 'Hide sample' : 'Sample: lot card flow'}
-            </button>
-            <button
-              type="button"
-              className="mes-btn mes-btn-secondary"
               onClick={() => load()}
               disabled={loading}
             >
@@ -1007,14 +937,6 @@ function ManagerMyToday({ floorOnly, navigate }) {
           </>
         }
       />
-
-      {showSample ? (
-        <SampleLotFlow
-          kioskWcId={selectedWc || managedWcs[0]?.id || ''}
-          navigate={navigate}
-          onClose={() => setShowSample(false)}
-        />
-      ) : null}
 
       <div className="mes-filters" style={{ marginBottom: 16 }}>
         <label className="prod-filter-wc">

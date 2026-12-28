@@ -155,8 +155,7 @@ function untaxedLineTotal(lines) {
 
 /** Fuel slips, thermal receipts and electricity bills may legitimately carry no tax. */
 function taxMayBeZero(invoice, lines) {
-  const documentType = invoice?.document_type || invoice?.raw_ocr_response?.document_type || '';
-  if (isTaxOptionalDocument(documentType)) return true;
+  if (isTaxOptionalDocument(invoiceDocumentType(invoice))) return true;
   const active = (Array.isArray(lines) ? lines : []).filter(isActiveLine);
   return active.length > 0 && active.every((line) => line?.taxable === false);
 }

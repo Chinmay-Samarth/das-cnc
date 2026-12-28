@@ -48,6 +48,33 @@ function keepsNamedTaxKinds(documentType) {
   return String(documentType || '').toLowerCase() === 'electricity_bill';
 }
 
+const BESCOM_GSTIN = '29AACCB1412G1Z5';
+const BESCOM_NAME_RE = /bescom|bangalore\s*electricity\s*supply/i;
+
+function isBescomSupplier(supplier) {
+  const gstin = String(supplier?.GSTIN || supplier?.gstin || '')
+    .replace(/\s+/g, '')
+    .toUpperCase();
+  if (gstin === BESCOM_GSTIN) return true;
+  return BESCOM_NAME_RE.test(String(supplier?.name || ''));
+}
+
+/** OCR document type; a BESCOM bill is always an electricity bill even when OCR did not tag it. */
+function invoiceDocumentType(invoice) {
+  const dt = String(
+    invoice?.document_type || invoice?.raw_ocr_response?.document_type || ''
+  ).toLowerCase();
+  if (dt === 'electricity_bill') return dt;
+  if (
+    isBescomSupplier(invoice?.suppliers) ||
+    isBescomSupplier(invoice?.supplier) ||
+    isBescomSupplier(invoice?.raw_ocr_response?.supplier)
+  ) {
+    return 'electricity_bill';
+  }
+  return dt;
+}
+
 function hasPrintedTax(taxes) {
   return (Array.isArray(taxes) ? taxes : []).some((tax) => Math.abs(Number(tax?.amount) || 0) > 0.005);
 }
@@ -73,5 +100,7 @@ module.exports = {
   normalizeTaxKind,
   isTaxOptionalDocument,
   keepsNamedTaxKinds,
+  isBescomSupplier,
+  invoiceDocumentType,
   hasPrintedTax,
 };

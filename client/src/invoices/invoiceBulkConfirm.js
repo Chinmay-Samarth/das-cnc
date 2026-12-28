@@ -2,6 +2,7 @@
  * Build confirm-review payload from GET /invoices/:id/review response.
  * Used by the bulk review window for a fast confirm without the full editor.
  */
+import { isGstTaxKind, normalizeTaxKind } from './invoiceFuelLine';
 
 function round2(value) {
   const n = Number(value);
@@ -12,12 +13,13 @@ function round2(value) {
 function normalizeTaxes(taxItems = [], baseAmount) {
   return (Array.isArray(taxItems) ? taxItems : [])
     .map((t) => {
-      const kind = String(t?.kind || '').toUpperCase();
+      const kind = normalizeTaxKind(t?.kind, 'GST');
       let rate = Number(t?.rate);
       if (Number.isFinite(rate) && rate > 0 && rate <= 1) rate *= 100;
+      // Printed bill taxes (e.g. BESCOM "Tax") carry only an amount, never the invoice base.
       const base =
         t?.base === '' || t?.base == null
-          ? baseAmount == null || baseAmount === ''
+          ? baseAmount == null || baseAmount === '' || !isGstTaxKind(kind)
             ? null
             : Number(baseAmount)
           : Number(t.base);
@@ -32,7 +34,7 @@ function normalizeTaxes(taxItems = [], baseAmount) {
         amount = round2(base * (rate / 100));
       }
       return {
-        kind: ['CGST', 'SGST', 'IGST', 'UTGST'].includes(kind) ? kind : kind || 'GST',
+        kind,
         rate: Number.isFinite(rate) ? rate : null,
         base: Number.isFinite(base) ? base : null,
         amount: Number.isFinite(amount) ? amount : null,

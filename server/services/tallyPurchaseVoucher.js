@@ -11,6 +11,7 @@ const {
   journalLedgerName,
   resolveTallyVoucherKind,
 } = require('./tallyJournalVoucher');
+const { resolvePartyDetails, partyDetailsXml } = require('./tallyPartyDetails');
 
 function round2(value) {
   return Math.round(Number(value) * 100) / 100;
@@ -220,6 +221,10 @@ function buildPurchaseVoucherXml({ invoice, supplier, expenseType, partyLedgerNa
   }
 
   const narration = invoiceNarration(invoice, { ...supplier, tally_expense_ledger_type: expenseType }, 'purchase');
+  const partyXml = partyDetailsXml(resolvePartyDetails(supplier, invoice), {
+    partyName: String(supplier?.name || '').trim() || partyLedger,
+    escapeXml,
+  });
 
   // Credit (To) first so the party line stays on top in Tally, then debit legs.
   let entriesXml = ledgerEntryXml({
@@ -268,6 +273,7 @@ function buildPurchaseVoucherXml({ invoice, supplier, expenseType, partyLedgerNa
           <VOUCHERNUMBER>${escapeXml(invoiceNumber)}</VOUCHERNUMBER>
           <REFERENCE>${escapeXml(invoiceNumber)}</REFERENCE>
           <PARTYLEDGERNAME>${escapeXml(partyLedger)}</PARTYLEDGERNAME>
+          ${partyXml}
           <NARRATION>${escapeXml(narration)}</NARRATION>
           ${entriesXml}
         </VOUCHER>

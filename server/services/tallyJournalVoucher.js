@@ -5,6 +5,7 @@
  */
 
 const { tallyCompany, toTallyDate } = require('./tallyClient');
+const { invoiceDocumentType } = require('./invoiceFuelLine');
 
 const VOUCHER_TYPES = ['purchase', 'journal'];
 
@@ -19,12 +20,6 @@ function escapeXml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
-}
-
-function invoiceDocumentType(invoice) {
-  return String(
-    invoice?.document_type || invoice?.raw_ocr_response?.document_type || ''
-  ).toLowerCase();
 }
 
 /** Thermal slips (fuel, restaurant, utility) and electricity bills are journal expenses. */

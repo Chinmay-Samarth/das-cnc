@@ -19,7 +19,7 @@ import {
   formatMoneyInr,
 } from './invoiceBulkConfirm';
 import { repairInvoiceDraft } from './invoiceReviewAutofix';
-import { isFuelDocument, isTaxOptionalDocument } from './invoiceFuelLine';
+import { invoiceDocumentType, isFuelDocument, isTaxOptionalDocument } from './invoiceFuelLine';
 import { taxRowsFromInvoice } from './InvoiceRecheckTaxTable';
 import {
   buildInvoiceReviewIssues,
@@ -92,7 +92,7 @@ function taxContextFromInvoice(inv = {}, suggested = null) {
       inv.suppliers?.state || suggested?.state || suggested?.billing_state || '',
     companyStateCode: '29',
     companyGstin: '29AADCD1594JIZC',
-    documentType: inv.document_type || inv.raw_ocr_response?.document_type || '',
+    documentType: invoiceDocumentType(inv),
   };
 }
 
@@ -186,7 +186,7 @@ function reviewHasBlockingErrors(reviewData, row = {}) {
       expectedGrandTotal,
       totalsBalanced,
       ocrWarnings: reviewData.review?.ocr_warnings || inv.ocr_warnings || [],
-      documentType: inv.document_type || inv.raw_ocr_response?.document_type || '',
+      documentType: invoiceDocumentType(inv),
     });
     // Missing supplier / invoice # are "needs attention" (amber), not red errors.
     const softIds = new Set(['supplier', 'invoice_number']);
@@ -1114,7 +1114,7 @@ export default function InvoiceBulkReviewPage() {
       const taxTotal = round2(
         repaired.taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
       );
-      const documentType = inv.document_type || inv.raw_ocr_response?.document_type || '';
+      const documentType = invoiceDocumentType(inv);
       const taxMayBeZero =
         isTaxOptionalDocument(documentType) ||
         isFuelDocument(repaired.lines, documentType) ||

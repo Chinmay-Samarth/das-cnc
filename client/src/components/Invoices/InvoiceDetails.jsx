@@ -17,6 +17,7 @@ import { mediaUrl } from "../../utils/mediaUrl";
 import { formatDisplayDate, formatDisplayDateTime, toISODateString } from '../../utils/dateFormat';
 import { useAuth } from '../../auth/authContext';
 import { SkeletonInvoiceDetails } from '../../components/mes';
+import { invoiceDocumentType, keepsNamedTaxKinds } from '../../invoices/invoiceFuelLine';
 
 const STATUS_STYLES = {
   paid:       { bg: '#f0fdf4', color: '#16a34a', label: 'PAID' },
@@ -214,6 +215,11 @@ export default function InvoiceDetails() {
         setLineItems(data.line_items ?? []);
 
         const storedTaxes = Array.isArray(data.tax_items) ? data.tax_items : [];
+        if (keepsNamedTaxKinds(invoiceDocumentType(data))) {
+          // Electricity bills list every printed tax row as-is; never invent CGST/SGST.
+          setTaxLines(storedTaxes.filter((t) => Math.abs(Number(t?.amount) || 0) > 0.005));
+          return;
+        }
         const usableTaxes = storedTaxes.filter((t) => {
           const amount = taxLineAmount(t, data.base_amount);
           const pct = taxRatePercent(t?.rate);
@@ -259,9 +265,8 @@ export default function InvoiceDetails() {
     invoice.status === 'cancelled' ||
     invoice.review_status === 'superseded';
   const canSyncPurchaseTally = !isReviewDraft && invoice.tally_sync_status !== 'synced';
-  const documentType = String(
-    invoice.document_type || invoice.raw_ocr_response?.document_type || ''
-  ).toLowerCase();
+  const documentType = invoiceDocumentType(invoice);
+  const namedTaxKinds = keepsNamedTaxKinds(documentType);
   const isJournalBill =
     supplier.tally_voucher_type === 'journal' ||
     (!supplier.tally_voucher_type &&
@@ -813,15 +818,22 @@ export default function InvoiceDetails() {
                 <table style={styles.table}>
                   <thead style={styles.thead}>
                     <tr>
-                      {['#', 'Kind', 'Rate', 'Amount (₹)'].map((h) => (
+                      {(namedTaxKinds
+                        ? ['#', 'Kind', 'Amount (₹)']
+                        : ['#', 'Kind', 'Rate', 'Amount (₹)']
+                      ).map((h) => (
                         <th key={h} style={h === '#' ? styles.thSno : styles.th}>{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {taxLines.map((tax, i) => {
-                      const kind = resolveTaxKind(tax, i, taxLines.length);
-                      const badge = taxKindBadge(kind);
+                      const kind = namedTaxKinds
+                        ? String(tax?.kind || '').trim() || 'Tax'
+                        : resolveTaxKind(tax, i, taxLines.length);
+                      const badge = namedTaxKinds
+                        ? { ...taxKindBadge(''), label: kind }
+                        : taxKindBadge(kind);
                       return (
                         <tr key={i}>
                           <td style={styles.tdSno}>{i + 1}</td>
@@ -832,12 +844,14 @@ export default function InvoiceDetails() {
                                 background: badge.bg,
                                 color: badge.color,
                               }}
-                              title={taxLabel(tax, i, taxLines.length)}
+                              title={namedTaxKinds ? kind : taxLabel(tax, i, taxLines.length)}
                             >
                               {badge.label}
                             </span>
                           </td>
-                          <td style={{ ...styles.td, ...styles.tdNum }}>{taxRateDisplay(tax)}</td>
+                          {namedTaxKinds ? null : (
+                            <td style={{ ...styles.td, ...styles.tdNum }}>{taxRateDisplay(tax)}</td>
+                          )}
                           <td style={{ ...styles.td, ...styles.tdNum, fontWeight: 600 }}>
                             {fmtMoney(taxLineAmount(tax, invoice.base_amount))}
                           </td>
@@ -848,7 +862,9 @@ export default function InvoiceDetails() {
                 </table>
                 <div style={styles.dottedDivider} />
                 <div style={styles.summaryLine}>
-                  <span style={styles.totalGstLabel}>Total GST ({combinedGstRate}%)</span>
+                  <span style={styles.totalGstLabel}>
+                    {namedTaxKinds ? 'Total tax' : `Total GST (${combinedGstRate}%)`}
+                  </span>
                   <span style={styles.totalGstValue}>₹{fmtMoney(totalGst || invoice.tax_amount)}</span>
                 </div>
               </section>

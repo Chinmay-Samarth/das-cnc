@@ -41,9 +41,8 @@ function issueToken(employee) {
   );
 }
 
-// Temporarily off: users on the default welcome*1* password are not forced to change it.
-// Set back to true to re-enable the forced change.
-const ENFORCE_DEFAULT_PASSWORD_CHANGE = false;
+// Users on the default welcome*1* password must change it before using the app.
+const ENFORCE_DEFAULT_PASSWORD_CHANGE = true;
 
 function employeePublicPayload(employee) {
   return {
