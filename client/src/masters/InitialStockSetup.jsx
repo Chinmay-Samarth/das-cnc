@@ -177,18 +177,15 @@ function InitialStockDialog({ itemLabel, info, onClose, onSaved }) {
 function MonthlyOpeningDialog({ itemLabel, info, onClose, onSaved }) {
   const titleId = useId()
   const inputRef = useRef(null)
-  const [value, setValue] = useState(info.is_set ? String(info.opening_qty) : '')
+  const [value, setValue] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const monthStart = formatDisplayDate(info.period_start)
   const num = Number(value)
   const valid = value !== '' && Number.isFinite(num) && num >= 0
-  const delta = valid ? Math.round((num - info.opening_qty) * 10000) / 10000 : 0
-  const variance = valid ? Math.round((num - info.book_opening_qty) * 10000) / 10000 : 0
-  const projected = Math.round((info.total_on_hand + delta) * 10000) / 10000
-  const unchanged = info.is_set && delta === 0
+  const change = valid ? Math.round((num - info.total_on_hand) * 10000) / 10000 : 0
+  const unchanged = info.is_set && info.lot_count === 0 && valid && num === info.unlotted_on_hand
 
   useEffect(() => {
     const t = setTimeout(() => inputRef.current?.focus(), 0)
@@ -245,17 +242,17 @@ function MonthlyOpeningDialog({ itemLabel, info, onClose, onSaved }) {
 
         <dl className="initial-stock-facts">
           <div>
-            <dt>Book stock on {monthStart}</dt>
-            <dd>{fmt(info.book_opening_qty)} {info.unit}</dd>
-          </div>
-          <div>
             <dt>On hand now</dt>
             <dd>{fmt(info.total_on_hand)} {info.unit}</dd>
+          </div>
+          <div>
+            <dt>Recorded this month</dt>
+            <dd>{info.is_set ? `${fmt(info.opening_qty)} ${info.unit}` : 'Not recorded'}</dd>
           </div>
         </dl>
 
         <label className="app-dialog-field initial-stock-field">
-          <span className="app-dialog-field-label">Counted quantity on {monthStart}</span>
+          <span className="app-dialog-field-label">Counted quantity</span>
           <div className="initial-stock-qty">
             <input
               ref={inputRef}
@@ -287,9 +284,10 @@ function MonthlyOpeningDialog({ itemLabel, info, onClose, onSaved }) {
 
         {valid ? (
           <p className="initial-stock-preview">
-            Variance vs book <strong>{variance > 0 ? '+' : ''}{fmt(variance)} {info.unit}</strong>
-            {delta !== 0 ? (
-              <> · on hand becomes <strong>{fmt(projected)} {info.unit}</strong></>
+            Stock will be set to <strong>{fmt(num)} {info.unit}</strong>
+            {' '}({change > 0 ? '+' : ''}{fmt(change)})
+            {info.lot_count > 0 ? (
+              <>. {fmt(info.lot_on_hand)} {info.unit} across {info.lot_count} lot{info.lot_count === 1 ? '' : 's'} will be cleared.</>
             ) : null}
           </p>
         ) : null}
@@ -355,7 +353,7 @@ export default function InitialStockSetup({ slug, recordId, itemLabel, onSaved }
           ) : info?.is_set ? (
             <>
               Opening stock {info.period_label} <strong>{fmt(info.opening_qty)} {info.unit}</strong>
-              <span> · as of {formatDisplayDate(info.period_start)}</span>
+              {info.last_set_at ? <span> · recorded {formatDisplayDate(info.last_set_at)}</span> : null}
             </>
           ) : info ? (
             <span>Opening stock for {info.period_label} not recorded</span>
