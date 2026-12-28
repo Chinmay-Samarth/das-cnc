@@ -11581,6 +11581,45 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   outline-offset: 1px;
 }
 
+.prod-lots-table th.num,
+.prod-lots-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.prod-lots-lot {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.prod-lots-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.prod-lots-goal {
+  color: var(--text-secondary);
+}
+
+.prod-lots-eff {
+  font-weight: 600;
+}
+
+.prod-lots-eff.is-good { color: var(--green-text); }
+.prod-lots-eff.is-ok { color: var(--amber-text); }
+.prod-lots-eff.is-low { color: var(--red-text); }
+
+.prod-lots-note {
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-default);
+}
+
 .mes-filters label.prod-filter-wc {
   min-width: 280px;
   flex: 1 1 280px;

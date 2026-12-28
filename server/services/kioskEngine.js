@@ -894,6 +894,16 @@ async function voidEntry(workCenterId, managerId, signatureId, reason = '') {
     .select('*')
     .single();
   if (vErr) throw vErr;
+
+  if (sig.goal_qty != null) {
+    const { signatureWorkDate, trySyncKioskEfficiency } = require('./kioskEfficiencySync');
+    await trySyncKioskEfficiency({
+      employeeId: sig.employee_id,
+      workCenterId: sig.work_center_id,
+      workDate: await signatureWorkDate(sig),
+      actorId: managerId,
+    });
+  }
   return voided;
 }
 

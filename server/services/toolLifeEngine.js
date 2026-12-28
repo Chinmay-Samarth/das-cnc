@@ -172,9 +172,12 @@ async function decrementToolLife({
 async function backflushToolLifeFromBom({
   bomVersionId,
   deltaGood,
-  productionCardId,
+  productionCardId = null,
   parentMasterRecordId,
   cardNumber = null,
+  sourceType = null,
+  sourceId = null,
+  note = null,
 }) {
   const { loadBomEdges, enrichEdges } = require('./bomEngine');
   const delta = toNumber(deltaGood);
@@ -193,9 +196,9 @@ async function backflushToolLifeFromBom({
     const updated = await decrementToolLife({
       masterRecordId: edge.child_element_id,
       consumeQty: need,
-      sourceType: 'production_card',
-      sourceId: productionCardId,
-      note: cardNumber ? `Backflush ${cardNumber}` : `Production card ${productionCardId}`,
+      sourceType: sourceType || 'production_card',
+      sourceId: sourceId || productionCardId,
+      note: note || (cardNumber ? `Backflush ${cardNumber}` : `Production card ${productionCardId}`),
     });
     if (updated) {
       lines.push({

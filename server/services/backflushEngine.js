@@ -86,10 +86,13 @@ async function syncStockFromLedger(itemCategory, masterRecordId, lotNumber = nul
 async function backflushRawMaterials({
   bomVersionId,
   deltaGood,
-  productionCardId,
+  productionCardId = null,
   parentMasterRecordId,
   cardNumber = null,
+  referenceId = null,
+  note = null,
 }) {
+  const refId = referenceId || productionCardId;
   const delta = toNumber(deltaGood);
   if (delta <= 0) return { lines: [] };
   if (!bomVersionId) throw httpError('No BOM version to backflush against');
@@ -137,10 +140,10 @@ async function backflushRawMaterials({
           lot_number: null,
           change_qty: -need,
           reason: 'backflush',
-          reference_id: productionCardId,
-          note: cardNumber
-            ? `Backflush ${cardNumber}`
-            : `Backflush for production card ${productionCardId}`,
+          reference_id: refId,
+          note:
+            note ||
+            (cardNumber ? `Backflush ${cardNumber}` : `Backflush for production card ${productionCardId}`),
         })
         .select('id')
         .single();
@@ -158,7 +161,7 @@ async function backflushRawMaterials({
         stockId: synced?.id || null,
         itemCategory: 'raw_material',
         masterRecordId: edge.child_element_id,
-        referenceId: productionCardId,
+        referenceId: refId,
       });
 
       lines.push({
@@ -193,9 +196,12 @@ async function backflushRawMaterials({
 async function backflushTools({
   bomVersionId,
   deltaGood,
-  productionCardId,
+  productionCardId = null,
   parentMasterRecordId,
   cardNumber = null,
+  sourceType = null,
+  sourceId = null,
+  note = null,
 }) {
   const { backflushToolLifeFromBom } = require('./toolLifeEngine');
   return backflushToolLifeFromBom({
@@ -204,7 +210,27 @@ async function backflushTools({
     productionCardId,
     parentMasterRecordId,
     cardNumber,
+    sourceType,
+    sourceId,
+    note,
   });
+}
+
+/** Undo the RM backflush posted against one reference (e.g. a lot whose entry was rolled back). */
+async function reverseBackflush(referenceId) {
+  if (!referenceId) return;
+  const { data: rows, error } = await supabase
+    .from('inventory_ledger')
+    .select('id, master_record_id')
+    .eq('reason', 'backflush')
+    .eq('reference_id', referenceId);
+  if (error) throw error;
+  if (!rows?.length) return;
+  const { error: delErr } = await supabase.from('inventory_ledger').delete().in('id', rows.map((r) => r.id));
+  if (delErr) throw delErr;
+  for (const id of new Set(rows.map((r) => r.master_record_id))) {
+    await syncStockFromLedger('raw_material', id, null);
+  }
 }
 
 /** One-shot repair: align all inventory_stock rows to their ledger sums. */
@@ -229,6 +255,7 @@ async function reconcileAllStockFromLedger() {
 module.exports = {
   backflushRawMaterials,
   backflushTools,
+  reverseBackflush,
   syncStockFromLedger,
   reconcileAllStockFromLedger,
 };

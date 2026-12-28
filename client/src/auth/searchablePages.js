@@ -41,9 +41,9 @@ export const SEARCHABLE_PAGES = [
   {
     id: 'page-production',
     title: 'Production',
-    subtitle: 'Production board',
+    subtitle: 'Produced lot cards',
     path: '/production',
-    keywords: ['production', 'shop floor'],
+    keywords: ['production', 'shop floor', 'lots produced', 'lot cards'],
   },
   {
     id: 'page-customers',

@@ -19,6 +19,7 @@ const {
   employeeNames,
   findEmployeeByCode,
 } = require('./kioskEngine');
+const { signatureWorkDate, trySyncKioskEfficiency } = require('./kioskEfficiencySync');
 
 const supabase = getDb();
 
@@ -72,6 +73,43 @@ async function componentRoute(workCenterId, componentId) {
     first_node: firstNode,
     mode: isFirstHere ? 'new_lot' : 'existing_lot',
   };
+}
+
+/**
+ * Raw materials (and tool life) for a newly made lot, from the component's active BOM.
+ * Throws when raw material stock is short so the entry can be rolled back.
+ */
+async function backflushLot(lot, componentId, goodQty) {
+  const { getActiveBomVersionId } = require('./blanketPosEngine');
+  const { backflushRawMaterials, backflushTools } = require('./backflushEngine');
+  const bomVersionId = await getActiveBomVersionId(componentId);
+  if (!bomVersionId) return { skipped: 'no_active_bom', lines: [] };
+  const note = `Backflush lot ${lot.lot_number}`;
+  const rm = await backflushRawMaterials({
+    bomVersionId,
+    deltaGood: goodQty,
+    parentMasterRecordId: componentId,
+    referenceId: lot.id,
+    note,
+  });
+  await backflushTools({
+    bomVersionId,
+    deltaGood: goodQty,
+    parentMasterRecordId: componentId,
+    sourceType: 'production_lot',
+    sourceId: lot.id,
+    note,
+  });
+  return { lines: rm.lines || [] };
+}
+
+/** Remove a lot that was minted but could not be signed or backflushed. */
+async function discardMintedLot(lotId) {
+  const { reverseBackflush } = require('./backflushEngine');
+  await reverseBackflush(lotId).catch(() => {});
+  await supabase.from('lot_card_signatures').delete().eq('production_lot_id', lotId);
+  await supabase.from('production_lot_op_completions').delete().eq('production_lot_id', lotId);
+  await supabase.from('production_lots').delete().eq('id', lotId);
 }
 
 function resolveComponentName(id) {
@@ -448,6 +486,7 @@ async function recordProductionEntry(workCenterId, managerId, body = {}) {
     const lot = minted.lot;
 
     let signature;
+    let backflush;
     try {
       signature = await signEntry({
         production_lot_id: lot.id,
@@ -465,10 +504,10 @@ async function recordProductionEntry(workCenterId, managerId, body = {}) {
         scrap_qty: 0,
         ...(metrics ? signatureMetrics(metrics) : { component_record_id: componentId }),
       });
+      backflush = await backflushLot(lot, componentId, good);
     } catch (err) {
-      // An unsigned lot must not exist; drop the freshly minted one.
-      await supabase.from('production_lot_op_completions').delete().eq('production_lot_id', lot.id);
-      await supabase.from('production_lots').delete().eq('id', lot.id);
+      // An unsigned or un-backflushed lot must not exist; drop the freshly minted one.
+      await discardMintedLot(lot.id);
       throw err;
     }
     const print = await lotCardLine(lot, node.id);
@@ -477,6 +516,7 @@ async function recordProductionEntry(workCenterId, managerId, body = {}) {
       new_lot: true,
       completed_operation: true,
       signature,
+      backflush,
       lot: {
         id: lot.id,
         lot_number: lot.lot_number,
@@ -506,6 +546,15 @@ async function recordProductionEntry(workCenterId, managerId, body = {}) {
       metrics ? signatureMetrics(metrics) : { component_record_id: componentId },
       info
     );
+  }
+
+  if (metrics && result.signature) {
+    await trySyncKioskEfficiency({
+      employeeId: worker.employeeId,
+      workCenterId,
+      workDate: await signatureWorkDate(result.signature),
+      actorId: managerId,
+    });
   }
 
   const [names, today, labels] = await Promise.all([
@@ -642,9 +691,9 @@ async function recordManualEntries(workCenterId, managerId, body = {}) {
               }
             : {}),
         });
+        await backflushLot(lot, componentId, good);
       } catch (err) {
-        await supabase.from('production_lot_op_completions').delete().eq('production_lot_id', lot.id);
-        await supabase.from('production_lots').delete().eq('id', lot.id);
+        await discardMintedLot(lot.id);
         throw err;
       }
       results.push({
@@ -658,6 +707,13 @@ async function recordManualEntries(workCenterId, managerId, body = {}) {
       });
     } catch (err) {
       results.push({ ok: false, lot_number: lotNumber || null, date: row?.date || null, error: err.message });
+    }
+  }
+
+  if (isMachining) {
+    const days = [...new Set(results.filter((r) => r.ok).map((r) => String(r.date).trim()))];
+    for (const workDate of days) {
+      await trySyncKioskEfficiency({ employeeId: employee.id, workCenterId, workDate, actorId: managerId });
     }
   }
 

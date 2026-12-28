@@ -17,6 +17,7 @@ const {
   lookupEmployee,
   recordManualEntries,
 } = require('../services/kioskProductionEngine');
+const { listProducedLots } = require('../services/producedLotsEngine');
 const { getKioskSettings, updateKioskSettings } = require('../services/kioskSettingsEngine');
 const { getLotNumberSeries, updateLotNumberSeries } = require('../services/componentLotEngine');
 const { assertEffectiveWCManager } = require('../services/wcContingencyEngine');
@@ -110,6 +111,21 @@ router.patch(
       next_value: req.body?.next_value,
     });
     res.json({ series });
+  })
+);
+
+// GET /api/kiosk/produced-lots?from=YYYY-MM-DD&to=YYYY-MM-DD&work_center_id=&search=
+router.get(
+  '/produced-lots',
+  wrap(async (req, res) => {
+    res.json(
+      await listProducedLots({
+        from: req.query.from || undefined,
+        to: req.query.to || undefined,
+        work_center_id: req.query.work_center_id || undefined,
+        search: req.query.search || undefined,
+      })
+    );
   })
 );
 
