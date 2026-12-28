@@ -90,13 +90,13 @@ router.get('/opening-stock/:masterRecordId', async (req, res) => {
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     console.error('Opening stock load error:', err);
-    return res.status(500).json({ error: 'Unable to load initial setup' });
+    return res.status(500).json({ error: 'Unable to load opening stock' });
   }
 });
 
 router.put('/opening-stock/:masterRecordId', async (req, res) => {
   if (!isAdminUser(req.user)) {
-    return res.status(403).json({ error: 'Only admins can set initial stock' });
+    return res.status(403).json({ error: 'Only admins can set opening stock' });
   }
   try {
     const result = await setOpeningStock({
@@ -110,7 +110,7 @@ router.put('/opening-stock/:masterRecordId', async (req, res) => {
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     console.error('Opening stock save error:', err);
-    return res.status(500).json({ error: 'Unable to save initial setup' });
+    return res.status(500).json({ error: 'Unable to save opening stock' });
   }
 });
 

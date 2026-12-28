@@ -128,7 +128,9 @@ export default function StockDetailPage() {
                         {Number(entry.change_qty) >= 0 ? '+' : ''}{fmt(entry.change_qty)}
                       </td>
                       <td>{fmt(entry.balance_after)}</td>
-                      <td>{entry.reason === 'opening_stock' ? 'Initial setup' : entry.reason}</td>
+                      <td>{entry.reason === 'opening_stock'
+                        ? (entry.item_category === 'raw_material' ? 'Opening stock' : 'Initial setup')
+                        : entry.reason}</td>
                       <td className='neutral-button' style={{color: ' blue'}}>
                         {entry.reason === 'girn' && entry.reference_id ? (
                           <Link to={`/girn/${entry.reference_id}`}>
