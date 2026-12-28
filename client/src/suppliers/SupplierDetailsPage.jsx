@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client';
 import ImageLightbox from '../components/shared/ImageLightBox';
+import FormSearchSelect from '../components/shared/FormSearchSelect';
 import { mediaUrl } from '../utils/mediaUrl';
 import { Banknote, Pencil, Trash2 } from 'lucide-react';
 import { formatDisplayDate } from '../utils/dateFormat';
@@ -21,7 +22,6 @@ import {
 } from '../invoices/purchasePaymentDialog';
 
 const EXPENSE_TYPE_OPTIONS = [
-  { value: '', label: 'Select type' },
   { value: 'labour', label: 'Labour' },
   { value: 'labour_service', label: 'Labour Service' },
   { value: 'consumable', label: 'Consumable' },
@@ -332,9 +332,9 @@ export default function SupplierDetailsPage() {
     }
   };
 
-  const handleChangeExpenseType = async (event) => {
+  const handleChangeExpenseType = async (next) => {
     if (!supplier || expenseTypeSaving) return;
-    const next = event.target.value;
+    if ((next || null) === (supplier.tally_expense_ledger_type || null)) return;
     setExpenseTypeSaving(true);
     try {
       const { data } = await api.patch(`/suppliers/${id}/expense-type`, {
@@ -572,18 +572,15 @@ export default function SupplierDetailsPage() {
                       <DetailItem label="Ledger name" value={supplier.ledger_name} />
                       <div>
                         <p className="employee-detail-label">Product / service type</p>
-                        <select
+                        <FormSearchSelect
+                          className="supplier-type-select"
                           value={supplier.tally_expense_ledger_type || ''}
                           onChange={handleChangeExpenseType}
+                          options={EXPENSE_TYPE_OPTIONS}
+                          placeholder="Select type"
                           disabled={expenseTypeSaving}
-                          aria-label="Product / service type"
-                        >
-                          {EXPENSE_TYPE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          clearable={false}
+                        />
                       </div>
                       <DetailItem
                         label="Tally voucher"
@@ -846,7 +843,9 @@ export default function SupplierDetailsPage() {
 
             <div className="form-page-grid">
             <label htmlFor="name">
-              Supplier Name <span style={{ color: '#b91c1c' }}>*</span>
+              <span className="field-label">
+                Supplier name<span className="required-mark">*</span>
+              </span>
               <input
                 id="name"
                 type="text"
@@ -902,7 +901,9 @@ export default function SupplierDetailsPage() {
             ) : null}
 
             <label htmlFor="GSTIN">
-              GSTIN <span style={{ color: '#b91c1c' }}>*</span>
+              <span className="field-label">
+                GSTIN<span className="required-mark">*</span>
+              </span>
               <input
                 id="GSTIN"
                 type="text"
@@ -1000,17 +1001,21 @@ export default function SupplierDetailsPage() {
               </select>
             </label>
 
-            <label htmlFor="tds" className="master-field-checkbox" style={{ alignSelf: 'end' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <input
+            <label htmlFor="tds">
+              <span className="field-label">TDS</span>
+              <span className="emp-active-toggle">
+                <span className="emp-active-toggle-label">{formData.tds ? 'Yes' : 'No'}</span>
+                <button
                   id="tds"
-                  type="checkbox"
-                  name="tds"
-                  checked={Boolean(formData.tds)}
-                  onChange={handleChange}
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(formData.tds)}
+                  className={`emp-switch${formData.tds ? ' is-on' : ''}`}
+                  onClick={() => setFormData((current) => ({ ...current, tds: !current.tds }))}
                   disabled={submitting}
-                />
-                TDS
+                >
+                  <span className="emp-switch-thumb" />
+                </button>
               </span>
             </label>
 

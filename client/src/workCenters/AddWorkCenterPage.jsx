@@ -76,11 +76,11 @@ export default function AddWorkCenterPage() {
       <form onSubmit={handleSubmit}>
         <div className="form-page-grid">
           <label htmlFor="name">
-            Name <span className="required-mark">*</span>
+            <span className="field-label">Name<span className="required-mark">*</span></span>
             <input id="name" type="text" name="name" value={formData.name} onChange={handleChange} placeholder="e.g., Cutting Center" required disabled={submitting} />
           </label>
           <label htmlFor="code">
-            Code <span className="required-mark">*</span>
+            <span className="field-label">Code<span className="required-mark">*</span></span>
             <input id="code" type="text" name="code" value={formData.code} onChange={handleChange} placeholder="e.g., CUT-01" required disabled={submitting} />
           </label>
           <label htmlFor="department_id">

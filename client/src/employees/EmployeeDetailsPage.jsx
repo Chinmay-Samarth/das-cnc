@@ -1280,15 +1280,15 @@ export default function EmployeeDetailsPage() {
                   </div>
 
                   <label htmlFor="employee_code">
-                    Employee code <span className="required-mark">*</span>
+                    <span className="field-label">Employee code<span className="required-mark">*</span></span>
                     <input id="employee_code" type="text" name="employee_code" value={formData.employee_code} onChange={handleChange} required disabled={submitting} />
                   </label>
                   <label htmlFor="full_name">
-                    Full name <span className="required-mark">*</span>
+                    <span className="field-label">Full name<span className="required-mark">*</span></span>
                     <input id="full_name" type="text" name="full_name" value={formData.full_name} onChange={handleChange} required disabled={submitting} />
                   </label>
                   <label htmlFor="job_description">
-                    Job description <span className="required-mark">*</span>
+                    <span className="field-label">Job description<span className="required-mark">*</span></span>
                     <FormSearchSelect
                       value={formData.job_description}
                       onChange={setFieldValue('job_description')}

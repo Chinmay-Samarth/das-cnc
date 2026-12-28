@@ -4276,6 +4276,16 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   cursor: not-allowed;
 }
 
+.supplier-type-select {
+  max-width: 260px;
+  margin: 4px 0 0;
+}
+
+.supplier-type-select .form-search-select-trigger {
+  min-height: 36px;
+  background: #fff;
+}
+
 .form-search-select-inline {
   cursor: text;
 }

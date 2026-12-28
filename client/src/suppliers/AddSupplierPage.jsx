@@ -75,7 +75,7 @@ export default function AddSupplierPage() {
       <form onSubmit={handleSubmit}>
         <div className="form-page-grid">
           <label htmlFor="name">
-            Supplier name <span className="required-mark">*</span>
+            <span className="field-label">Supplier name<span className="required-mark">*</span></span>
             <input id="name" type="text" name="name" value={formData.name} onChange={handleChange} placeholder="e.g., ABC Engineering" required disabled={submitting} />
           </label>
           <label htmlFor="ledger_name">
@@ -108,7 +108,7 @@ export default function AddSupplierPage() {
             </select>
           </label>
           <label htmlFor="GSTIN">
-            GSTIN <span className="required-mark">*</span>
+            <span className="field-label">GSTIN<span className="required-mark">*</span></span>
             <input id="GSTIN" type="text" name="GSTIN" value={formData.GSTIN} onChange={handleChange} placeholder="e.g., 29ABCDE1234F1Z5" required disabled={submitting} />
           </label>
           <label htmlFor="PAN_no">

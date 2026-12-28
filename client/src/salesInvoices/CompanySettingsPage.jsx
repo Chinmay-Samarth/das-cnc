@@ -213,8 +213,10 @@ export default function CompanySettingsPage() {
           <div className="form-page-grid">
             {FIELDS.map(([key, label, required]) => (
               <label key={key} className={key.startsWith('address') ? 'form-span-2' : undefined}>
-                {label}
-                {required ? <span className="required-mark"> *</span> : null}
+                <span className="field-label">
+                  {label}
+                  {required ? <span className="required-mark">*</span> : null}
+                </span>
                 <input
                   value={form[key] ?? ''}
                   onChange={(e) =>
@@ -250,7 +252,7 @@ export default function CompanySettingsPage() {
         {lotError ? <p className="error-message">{lotError}</p> : null}
         <div className="form-page-grid">
           <label>
-            Prefix<span className="required-mark"> *</span>
+            <span className="field-label">Prefix<span className="required-mark">*</span></span>
             <input
               value={lotSeries.prefix}
               onChange={(e) =>
@@ -267,7 +269,7 @@ export default function CompanySettingsPage() {
             />
           </label>
           <label>
-            Next number<span className="required-mark"> *</span>
+            <span className="field-label">Next number<span className="required-mark">*</span></span>
             <input
               type="number"
               min="1"

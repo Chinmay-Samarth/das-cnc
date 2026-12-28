@@ -61,7 +61,7 @@ export default function AddCustomerPage() {
       <form onSubmit={handleSubmit}>
         <div className="form-page-grid">
           <label htmlFor="name">
-            Customer name <span className="required-mark">*</span>
+            <span className="field-label">Customer name<span className="required-mark">*</span></span>
             <input id="name" type="text" name="name" value={formData.name} onChange={handleChange} placeholder="e.g., ABC Industries" required disabled={submitting} />
           </label>
           <label htmlFor="ledger_name">

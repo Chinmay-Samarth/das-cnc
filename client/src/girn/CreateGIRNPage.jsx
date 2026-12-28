@@ -164,7 +164,7 @@ function ReceiptEssentials({
 
       <div className="girn-review-essential-grid">
         <label>
-          Received date <ReqMark />
+          <span className="field-label">Received date<ReqMark /></span>
           <DateInput
            
             className="date-bar"
@@ -390,7 +390,7 @@ function HeaderReview({
         {supplierOpen && !supplierLocked ? (
           <div className="form-page-grid girn-review-fields girn-review-optional">
             <label>
-              Supplier name <ReqMark />
+              <span className="field-label">Supplier name<ReqMark /></span>
               <input
                 type="text"
                 name="supplier_name"
@@ -549,7 +549,7 @@ function ItemsReview({ items, onItemChange, onMasterSelect, onCategoryChange, on
 
                   {!isOther && cfg.masterSlug ? (
                     <label className="girn-review-match">
-                      Match {cfg.label.toLowerCase()} <ReqMark />
+                      <span className="field-label">Match {cfg.label.toLowerCase()}<ReqMark /></span>
                       <MasterItemSelect
                         masterSlug={cfg.masterSlug}
                         category={item.item_category}
@@ -562,7 +562,7 @@ function ItemsReview({ items, onItemChange, onMasterSelect, onCategoryChange, on
 
                   {isOther ? (
                     <label className="girn-review-match">
-                      Description <ReqMark />
+                      <span className="field-label">Description<ReqMark /></span>
                       <input
                         type="text"
                         value={item.item_description}
@@ -574,7 +574,7 @@ function ItemsReview({ items, onItemChange, onMasterSelect, onCategoryChange, on
 
                   <div className="girn-review-qty-row">
                     <label>
-                      Qty <ReqMark />
+                      <span className="field-label">Qty<ReqMark /></span>
                       <input
                         type="number"
                         min="0"
