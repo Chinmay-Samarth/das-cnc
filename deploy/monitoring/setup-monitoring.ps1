@@ -129,7 +129,7 @@ Install-MonitorService `
 Install-MonitorService `
   -Name 'DasCncPrometheus' `
   -Exe $prometheus `
-  -Args "--config.file=`"$promCfg`" --storage.tsdb.path=`"$promData`" --storage.tsdb.retention.time=$Retention --web.listen-address=127.0.0.1:9090" `
+  -Args "--config.file=$promCfg --storage.tsdb.path=$promData --storage.tsdb.retention.time=$Retention --web.listen-address=127.0.0.1:9090" `
   -WorkDir (Split-Path $prometheus -Parent)
 
 # 5. Auto-provision Grafana datasources & dashboard
