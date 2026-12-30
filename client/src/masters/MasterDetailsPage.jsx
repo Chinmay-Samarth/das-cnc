@@ -14,6 +14,8 @@ import api from '../api/client'
 import { formatDisplayDate } from '../utils/dateFormat'
 import { mediaUrl, mediaFileEntry } from '../utils/mediaUrl'
 import { SkeletonDetail } from '../components/mes'
+import ImageLightbox from '../components/shared/ImageLightBox'
+import AttachmentPreviewCard, { AttachmentPreviewGrid } from '../components/shared/AttachmentPreviewCard'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -51,35 +53,45 @@ function formatValue(field, cell) {
 // ─── Cell renderer ────────────────────────────────────────────────────────────
 
 function CellValue({ formatted }) {
+  const [lightBox, setLightBox] = useState(null)
+
   if (typeof formatted === 'string' || formatted === '—') {
     return <span className={formatted === '—' ? 'md-empty' : ''}>{formatted}</span>
   }
 
-  if (formatted.type === 'image') {
+  if (formatted.type === 'image' || formatted.type === 'file') {
     return (
-      <a href={formatted.url} target="_blank" rel="noreferrer">
-        <img src={formatted.url} alt="attachment" className="md-thumb" />
-      </a>
-    )
-  }
-
-  if (formatted.type === 'file') {
-    return (
-      <a href={formatted.url} target="_blank" rel="noreferrer" className="md-file-link">
-        <i className="ti ti-file-download" /> {formatted.name}
-      </a>
+      <>
+        <AttachmentPreviewCard
+          file={{ url: formatted.url, name: formatted.name }}
+          onImageClick={(img) => setLightBox(img)}
+        />
+        {lightBox ? (
+          <ImageLightbox
+            src={lightBox.src}
+            alt={lightBox.alt}
+            onClose={() => setLightBox(null)}
+          />
+        ) : null}
+      </>
     )
   }
 
   if (formatted.type === 'multi_file') {
     return (
-      <div className="md-file-list">
-        {formatted.files.map((f, i) => (
-          <a key={i} href={f.url} target="_blank" rel="noreferrer" className="md-file-link">
-            <i className="ti ti-file-download" /> {f.name || `File ${i + 1}`}
-          </a>
-        ))}
-      </div>
+      <>
+        <AttachmentPreviewGrid
+          files={formatted.files}
+          onImageClick={(img) => setLightBox(img)}
+        />
+        {lightBox ? (
+          <ImageLightbox
+            src={lightBox.src}
+            alt={lightBox.alt}
+            onClose={() => setLightBox(null)}
+          />
+        ) : null}
+      </>
     )
   }
 
