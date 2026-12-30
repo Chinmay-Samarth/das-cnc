@@ -88,13 +88,14 @@ Copy-Item (Join-Path $here 'prometheus.yml') $promCfg -Force
 Copy-Item (Join-Path $here 'dascnc-dashboard.json') (Join-Path $dashDir 'dascnc-dashboard.json') -Force
 
 # Helper to install/replace an NSSM service at below-normal priority
-function Install-MonitorService([string]$Name, [string]$Exe, [string]$Args, [string]$WorkDir, [string[]]$EnvExtra = @()) {
+function Install-MonitorService([string]$Name, [string]$Exe, [string]$Arguments, [string]$WorkDir, [string[]]$EnvExtra = @()) {
   $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
   if ($svc) {
     Stop-Service $Name -Force -ErrorAction SilentlyContinue
     & $NssmExe remove $Name confirm | Out-Null
   }
-  & $NssmExe install $Name $Exe $Args | Out-Null
+  & $NssmExe install $Name $Exe | Out-Null
+  & $NssmExe set $Name AppParameters $Arguments | Out-Null
   & $NssmExe set $Name AppDirectory $WorkDir | Out-Null
   & $NssmExe set $Name AppStdout (Join-Path $logDir "$Name-stdout.log") | Out-Null
   & $NssmExe set $Name AppStderr (Join-Path $logDir "$Name-stderr.log") | Out-Null
@@ -116,20 +117,20 @@ $dsn = "DATA_SOURCE_NAME=postgresql://grafana_ro:${grafanaPw}@127.0.0.1:5432/das
 Install-MonitorService `
   -Name 'DasCncPgExporter' `
   -Exe $pgExporter `
-  -Args '--web.listen-address=127.0.0.1:9187' `
+  -Arguments '--web.listen-address=127.0.0.1:9187' `
   -WorkDir (Split-Path $pgExporter -Parent) `
   -EnvExtra @($dsn)
 
 Install-MonitorService `
   -Name 'DasCncWinExporter' `
   -Exe $winExporter `
-  -Args "--web.listen-address=127.0.0.1:9182 --collectors.enabled=cpu,logical_disk,memory,os,service,textfile --collector.textfile.directories=$metricsDir" `
+  -Arguments "--web.listen-address=127.0.0.1:9182 --collectors.enabled=cpu,logical_disk,memory,os,service,textfile --collector.textfile.directories=$metricsDir" `
   -WorkDir (Split-Path $winExporter -Parent)
 
 Install-MonitorService `
   -Name 'DasCncPrometheus' `
   -Exe $prometheus `
-  -Args "--config.file=$promCfg --storage.tsdb.path=$promData --storage.tsdb.retention.time=$Retention --web.listen-address=127.0.0.1:9090" `
+  -Arguments "--config.file=$promCfg --storage.tsdb.path=$promData --storage.tsdb.retention.time=$Retention --web.listen-address=127.0.0.1:9090" `
   -WorkDir (Split-Path $prometheus -Parent)
 
 # 5. Auto-provision Grafana datasources & dashboard
