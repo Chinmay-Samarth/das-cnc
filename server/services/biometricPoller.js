@@ -2,9 +2,9 @@
  * Two-phase node-cron biometric attendance sync (plant timezone, default Asia/Kolkata).
  *
  * Phase 1 — Busy hours (every 2 minutes):
- *   - 08:00 – 10:00 (morning shift punch-in)
- *   - 13:00 – 14:00 (lunch punch-out / punch-in)
- *   - 18:30 – 20:00 (evening punch-out)
+ *   - 07:30 – 09:30 (morning shift punch-in)
+ *   - 12:30 – 14:30 (lunch punch-out / punch-in)
+ *   - 18:30 – 20:30 (evening / shift handover punch-out)
  *
  * Phase 2 — Silent hours (every 15 minutes):
  *   - All remaining hours of the day
@@ -33,9 +33,9 @@ const INOUT_RECHECK_MS = envInt('BIOMETRIC_INOUT_RECHECK_MS', 10 * 60_000);
 
 /** Busy windows in minutes since midnight (plant local time): [startMin, endMin). */
 const BUSY_WINDOWS = [
-  { label: '08:00–10:00', startMin: 8 * 60, endMin: 10 * 60 },
-  { label: '13:00–14:00', startMin: 13 * 60, endMin: 14 * 60 },
-  { label: '18:30–20:00', startMin: 18 * 60 + 30, endMin: 20 * 60 },
+  { label: '07:30–09:30', startMin: 7 * 60 + 30, endMin: 9 * 60 + 30 },
+  { label: '12:30–14:30', startMin: 12 * 60 + 30, endMin: 14 * 60 + 30 },
+  { label: '18:30–20:30', startMin: 18 * 60 + 30, endMin: 20 * 60 + 30 },
 ];
 
 let running = false;

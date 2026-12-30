@@ -188,7 +188,7 @@ cron.schedule('5 0 * * 1', async () => {
 });
 
 // Two-phase node-cron biometric sync (Asia/Kolkata):
-// Busy hours (08:00–10:00, 13:00–14:00, 18:30–20:00) → every 2 min; silent hours → every 15 min.
+// Busy hours (07:30–09:30, 12:30–14:30, 18:30–20:30) → every 2 min; silent hours → every 15 min.
 startBiometricPoller();
 
 // Opened/dismissed notifications older than 30 days — 1st of each month 03:15 plant time
