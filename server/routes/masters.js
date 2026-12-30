@@ -224,6 +224,47 @@ async function uploadFile(file, masterSlug) {
   return { url, name: file.originalname, size: file.size }
 }
 
+// Multi-file entries are plain URL strings or legacy `{ url, name, size }` objects
+function storedFileUrl(entry) {
+  if (!entry) return null
+  return typeof entry === 'string' ? entry : entry.url || null
+}
+
+function urlSet(list) {
+  return new Set((Array.isArray(list) ? list : []).map(storedFileUrl).filter(Boolean))
+}
+
+// Append an uploaded URL to the one multi_file cell for this field
+function addMultiFileCell(cells, rowId, fieldId, url) {
+  const existing = cells.find((c) => c.field_id === fieldId)
+  if (existing) existing.file_urls.push(url)
+  else cells.push({ row_id: rowId, field_id: fieldId, file_urls: [url] })
+}
+
+// Files already stored per field in one repeatable section: { field_id: Map(url -> entry) }
+async function loadSectionFiles(recordId, section) {
+  const byField = {}
+  if (!section.fields.some((f) => f.field_type === 'file' || f.field_type === 'multi_file')) return byField
+  const { data, error } = await supabase
+    .from('record_section_rows')
+    .select('id, record_section_values(field_id, file_url, file_urls)')
+    .eq('record_id', recordId)
+    .eq('section_id', section.id)
+  if (error) throw { status: 500, message: error.message }
+  for (const row of data || []) {
+    for (const cell of row.record_section_values || []) {
+      const entries = [cell.file_url, ...(Array.isArray(cell.file_urls) ? cell.file_urls : [])]
+      for (const entry of entries) {
+        const url = storedFileUrl(entry)
+        if (!url) continue
+        if (!byField[cell.field_id]) byField[cell.field_id] = new Map()
+        byField[cell.field_id].set(url, entry)
+      }
+    }
+  }
+  return byField
+}
+
 const RECORD_IMAGE_FIELD = 'record_image'
 
 async function recordImageUpdate(files, body, masterSlug) {
@@ -685,10 +726,10 @@ router.post('/:slug/records', upload.any(), wrap(async (req, res) => {
  
         if (field.field_type === 'file') {
           cell.file_url = uploaded.url
+          cellInserts.push(cell)
         } else {
-          cell.file_urls = [uploaded]
+          addMultiFileCell(cellInserts, sectionRow.id, field.id, uploaded.url)
         }
-        cellInserts.push(cell)
       }
  
       if (cellInserts.length) {
@@ -766,21 +807,34 @@ for (const file of files) {
   filesByField[field.id].urls.push(uploaded.url)
 }
 
+// removed_files: { section_slug: { field_slug: [url, ...] } } for flat multi_file fields
+for (const [sectionSlug, fields] of Object.entries(body.removed_files || {})) {
+  for (const [fieldSlug, list] of Object.entries(fields || {})) {
+    const field = fieldMap[`${sectionSlug}__${fieldSlug}`]
+    if (field?.field_type !== 'multi_file') continue
+    const removed = urlSet(list)
+    if (!removed.size) continue
+    if (!filesByField[field.id]) filesByField[field.id] = { field, urls: [] }
+    filesByField[field.id].removed = removed
+  }
+}
+
 // Now one upsert row per field
-for (const [fieldId, { field, urls }] of Object.entries(filesByField)) {
+for (const [fieldId, { field, urls, removed }] of Object.entries(filesByField)) {
   const row = { record_id: id, field_id: fieldId }
   if (field.field_type === 'file') {
     // single file — last upload wins
     row.file_url = urls[urls.length - 1]
   } else {
-    // multi_file — fetch once, append all new urls together
-    const { data: existingVal } = await supabase
+    // multi_file — fetch once, drop removed files, append all new urls together
+    const { data: existingVal, error: existingErr } = await supabase
       .from('record_values')
       .select('file_urls')
       .eq('record_id', id)
       .eq('field_id', fieldId)
-      .single()
-    const preserved = existingVal?.file_urls || []
+      .maybeSingle()
+    if (existingErr) throw { status: 500, message: existingErr.message }
+    const preserved = (existingVal?.file_urls || []).filter((entry) => !removed?.has(storedFileUrl(entry)))
     row.file_urls = [...preserved, ...urls]
   }
   flatUpserts.push(row)
@@ -794,6 +848,15 @@ for (const [fieldId, { field, urls }] of Object.entries(filesByField)) {
   }
 
   // ── Repeatable rows — wipe only sections being sent, reinsert ────────────
+  // kept_row_files: { section_slug: { row_index: { field_slug: [url, ...] } } }
+  const keptRowFiles = body.kept_row_files || {}
+  const storedRowFiles = {}
+  for (const sectionSlug of Object.keys(repeatData)) {
+    const section = sectionMap[sectionSlug]
+    if (!section?.is_repeatable || !keptRowFiles[sectionSlug]) continue
+    storedRowFiles[sectionSlug] = await loadSectionFiles(id, section)
+  }
+
   for (const sectionSlug of Object.keys(repeatData)) {
     const section = sectionMap[sectionSlug]
     if (!section?.is_repeatable) continue
@@ -832,6 +895,20 @@ for (const [fieldId, { field, urls }] of Object.entries(filesByField)) {
         cellInserts.push(cell)
       }
 
+      // Carry over saved files; only URLs this record already held are accepted
+      for (const [fieldSlug, list] of Object.entries(keptRowFiles[sectionSlug]?.[rowIndex] || {})) {
+        const field = fieldMap[`${sectionSlug}__${fieldSlug}`]
+        const stored = field && storedRowFiles[sectionSlug]?.[field.id]
+        if (!stored) continue
+        const kept = [...urlSet(list)].filter((url) => stored.has(url))
+        if (!kept.length) continue
+        if (field.field_type === 'file') {
+          cellInserts.push({ row_id: sectionRow.id, field_id: field.id, file_url: kept[0] })
+        } else if (field.field_type === 'multi_file') {
+          cellInserts.push({ row_id: sectionRow.id, field_id: field.id, file_urls: kept.map((url) => stored.get(url)) })
+        }
+      }
+
       for (const file of files) {
         const parts = file.fieldname.split('__')
         if (parts.length !== 4) continue
@@ -840,10 +917,13 @@ for (const [fieldId, { field, urls }] of Object.entries(filesByField)) {
         const field = fieldMap[`${sectionSlug}__${fF}`]
         if (!field) continue
         const uploaded = await uploadFile(file, master.slug)
-        const cell = { row_id: sectionRow.id, field_id: field.id }
-        if (field.field_type === 'file') cell.file_url = uploaded.url
-        else cell.file_urls = [uploaded.url] // new row, no existing to preserve
-        cellInserts.push(cell)
+        if (field.field_type === 'file') {
+          const kept = cellInserts.find((c) => c.field_id === field.id)
+          if (kept) kept.file_url = uploaded.url
+          else cellInserts.push({ row_id: sectionRow.id, field_id: field.id, file_url: uploaded.url })
+        } else {
+          addMultiFileCell(cellInserts, sectionRow.id, field.id, uploaded.url)
+        }
       }
 
       if (cellInserts.length) {

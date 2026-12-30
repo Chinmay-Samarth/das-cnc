@@ -44,6 +44,7 @@ try {
   Write-Log ("Offsite archive written to {0}" -f (Join-Path $Target (Split-Path $localTmp -Leaf)))
 
   Remove-OldItems $Target 'dascnc_offsite_*.7z' $Backup.KeepOffsite
+  Write-BackupMetric 'offsite'
   Write-Log '=== offsite copy done ==='
 } catch {
   if ($localTmp -and (Test-Path $localTmp)) { Remove-Item -LiteralPath $localTmp -Force }

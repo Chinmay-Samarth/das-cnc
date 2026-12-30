@@ -48,6 +48,7 @@ try {
   }
 
   Set-Content -Path (Join-Path $Backup.Root 'last-nightly-success.txt') -Value (Get-Date -Format o)
+  Write-BackupMetric 'nightly'
   Write-Log '=== nightly backup done ==='
 } catch {
   Write-BackupFailure $_.Exception.Message

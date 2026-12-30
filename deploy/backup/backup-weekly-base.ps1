@@ -40,6 +40,7 @@ try {
     Write-Log "Removed $(@($stale).Count) archived WAL file(s) older than $cutoff"
   }
 
+  Write-BackupMetric 'weekly_base'
   Write-Log '=== weekly base backup done ==='
 } catch {
   Write-BackupFailure $_.Exception.Message

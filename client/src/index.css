@@ -10846,6 +10846,9 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
   --mes-space-4: 16px;
   --mes-space-5: 24px;
   --mes-space-6: 32px;
+  --mes-text-xs: 12px;
+  --mes-text-sm: 13px;
+  --mes-text-md: 14px;
   --green-bg: rgba(16, 185, 129, 0.12);
   --green-text: #047857;
   --amber-bg: rgba(245, 158, 11, 0.14);
@@ -11364,6 +11367,30 @@ button.insp-icon-btn-danger:hover:not(:disabled) {
 
 .mes-btn-secondary:hover:not(:disabled) {
   background: var(--bg-hover);
+}
+
+.mes-btn-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+}
+
+.mes-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mes-btn-ghost.is-danger:hover:not(:disabled) {
+  background: var(--red-bg);
+  color: var(--red-text);
+}
+
+.mes-btn-icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  flex-shrink: 0;
 }
 
 .mes-badge {
@@ -21188,9 +21215,20 @@ button.mrd-record-image:hover:not(:disabled) {
   color: #b91c1c;
 }
 
+.mf-wizard .bpo-panel h2 {
+  margin-bottom: var(--mes-space-5);
+}
+
+.mf-wizard .bpo-step.is-active {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  box-shadow: inset 0 -2px 0 var(--brand-500);
+}
+
 .mf-upload {
   display: grid;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mes-space-2);
 }
 
 .mf-dropzone {
@@ -21198,23 +21236,26 @@ button.mrd-record-image:hover:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 22px 16px;
-  border: 1.5px dashed #cbd5e1;
-  border-radius: 14px;
-  background: #f8fafc;
-  color: var(--text-secondary, #64748b);
+  gap: var(--mes-space-1);
+  padding: var(--mes-space-5) var(--mes-space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   text-align: center;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease-out, background-color 0.15s ease-out;
 }
 
-.mf-dropzone:hover,
-.mf-dropzone:focus-visible,
+.mf-dropzone:hover:not(.is-disabled),
 .mf-dropzone.is-dragging {
-  border-color: #3b82f6;
-  background: #eff6ff;
-  outline: none;
+  border-color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.mf-dropzone:focus-visible {
+  outline: 2px solid var(--brand-400);
+  outline-offset: 2px;
 }
 
 .mf-dropzone.is-disabled {
@@ -21224,64 +21265,65 @@ button.mrd-record-image:hover:not(:disabled) {
 
 .mf-dropzone.is-compact {
   flex-direction: row;
-  padding: 10px 14px;
+  gap: var(--mes-space-2);
+  padding: var(--mes-space-2) var(--mes-space-3);
 }
 
 .mf-dropzone-icon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 999px;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  color: #2563eb;
-}
-
-.mf-dropzone.is-compact .mf-dropzone-icon {
-  width: 30px;
-  height: 30px;
+  color: var(--text-secondary);
 }
 
 .mf-dropzone-text {
-  font-size: 14px;
+  font-size: var(--mes-text-md);
 }
 
 .mf-dropzone-text strong {
-  color: #1d4ed8;
-  font-weight: 650;
+  color: var(--brand-500);
+  font-weight: 600;
 }
 
 .mf-dropzone-hint {
-  font-size: 12px;
-  color: #94a3b8;
+  font-size: var(--mes-text-xs);
+  color: var(--text-secondary);
 }
 
 .mf-file-list {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
 }
 
 .mf-file-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #fff;
+  gap: var(--mes-space-3);
+  padding: var(--mes-space-2) var(--mes-space-3);
+}
+
+.mf-file-row + .mf-file-row {
+  border-top: 1px solid var(--border-default);
+}
+
+.mf-upload > .mf-file-row {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
 }
 
 .mf-file-row-thumb {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   overflow: hidden;
-  border-radius: 8px;
-  background: #f1f5f9;
-  color: #64748b;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
 }
 
 .mf-file-row-thumb img {
@@ -21292,15 +21334,15 @@ button.mrd-record-image:hover:not(:disabled) {
 
 .mf-file-row-body {
   display: grid;
-  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   min-width: 0;
 }
 
 .mf-file-row-name {
   overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--mes-text-md);
+  font-weight: 500;
   color: var(--text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -21308,57 +21350,33 @@ button.mrd-record-image:hover:not(:disabled) {
 
 .mf-file-row-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: #94a3b8;
+  gap: var(--mes-space-2);
+  font-size: var(--mes-text-xs);
+  color: var(--text-secondary);
 }
 
-.mf-file-row-tag {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  font-weight: 600;
+.mf-file-row-meta .mes-badge {
+  padding: 0 var(--mes-space-2);
+  font-weight: 500;
+  text-transform: none;
 }
 
-.mf-file-row-tag.is-saved {
-  background: #f0fdf4;
-  color: #15803d;
+.mf-file-row.is-removed .mf-file-row-thumb {
+  opacity: 0.5;
+}
+
+.mf-file-row.is-removed .mf-file-row-name {
+  color: var(--text-secondary);
+  text-decoration: line-through;
 }
 
 .mf-file-row-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--mes-space-1);
   flex-shrink: 0;
-}
-
-.mf-file-row-btn {
-  display: inline-grid;
-  place-items: center;
-  min-width: 32px;
-  height: 32px;
-  margin: 0;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: #64748b;
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.mf-file-row-btn:hover:not(:disabled) {
-  background: #f1f5f9 !important;
-  color: #0f172a !important;
-}
-
-.mf-file-row-btn.is-danger:hover:not(:disabled) {
-  background: #fef2f2 !important;
-  color: #b91c1c !important;
 }
 
 .mf-record-image {

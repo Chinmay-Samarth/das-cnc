@@ -61,6 +61,7 @@ try {
   if ($problems) { throw ($problems -join '; ') }
 
   Set-Content -Path (Join-Path $Backup.Root 'last-restore-test-success.txt') -Value "$(Get-Date -Format o) $DumpFile"
+  Write-BackupMetric 'restore_test'
   Write-Log '=== restore test passed ==='
 } catch {
   Write-BackupFailure "restore test: $($_.Exception.Message)"

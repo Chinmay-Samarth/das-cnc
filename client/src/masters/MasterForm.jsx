@@ -12,10 +12,11 @@
 // =============================================================================
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { Plus, X, Check, ImageIcon, UploadCloud, FileText, ExternalLink } from 'lucide-react'
+import { Plus, X, Check, ImageIcon, UploadCloud, FileText, ExternalLink, Trash2, Undo2 } from 'lucide-react'
 import api from '../api/client'   // your existing axios instance
 import { mediaUrl } from '../utils/mediaUrl'
 import { PageHeader, AlertBanner, SkeletonForm, SlidingPillBar, FilePicker } from '../components/mes'
+import StatusBadge from '../components/mes/StatusBadge'
 import FormSearchSelect from '../components/shared/FormSearchSelect'
 import DateInput from '../components/mes/DateInput';
 
@@ -41,7 +42,7 @@ function RecordImageField({ file, existingUrl, onPick, onRemove, disabled }) {
             onChange={onPick}
           />
           {shown ? (
-            <button type="button" className="cancel-button" disabled={disabled} onClick={onRemove}>
+            <button type="button" className="mes-btn mes-btn-ghost mes-btn-sm is-danger" disabled={disabled} onClick={onRemove}>
               Remove
             </button>
           ) : null}
@@ -177,7 +178,7 @@ function UploadDropzone({ multiple, disabled, compact, onFiles, accept }) {
         if (!disabled) take(e.dataTransfer.files)
       }}
     >
-      <span className="mf-dropzone-icon" aria-hidden="true"><UploadCloud size={compact ? 18 : 22} /></span>
+      <span className="mf-dropzone-icon" aria-hidden="true"><UploadCloud size={compact ? 16 : 20} strokeWidth={1.75} /></span>
       <span className="mf-dropzone-text">
         <strong>{multiple ? 'Add files' : 'Upload a file'}</strong>
         <span> or drag and drop</span>
@@ -199,7 +200,34 @@ function UploadDropzone({ multiple, disabled, compact, onFiles, accept }) {
   )
 }
 
-function FileRow({ file, url, name, status, onRemove, onReplace, disabled }) {
+function keptFileUrls(existing, removed = []) {
+  if (!Array.isArray(existing)) return []
+  return existing.map(storedFileUrl).filter((url) => url && !removed.includes(url))
+}
+
+function queuedFiles(value) {
+  if (value instanceof File) return [value]
+  return Array.isArray(value) ? value.filter((f) => f instanceof File) : []
+}
+
+// Drop one row from an index-keyed map and shift the later rows up
+function shiftOutRow(byRow, rowIdx) {
+  if (!byRow) return byRow
+  const next = {}
+  for (const [key, val] of Object.entries(byRow)) {
+    const idx = Number(key)
+    if (idx < rowIdx) next[idx] = val
+    else if (idx > rowIdx) next[idx - 1] = val
+  }
+  return next
+}
+
+const FILE_STATUS = {
+  new: { tone: 'assigned', label: 'Ready to upload' },
+  removed: { tone: 'cancelled', label: 'Deletes on save' },
+}
+
+function FileRow({ file, url, name, status, onRemove, onUndo, onReplace, disabled }) {
   const previewUrl = useMemo(
     () => (file && String(file.type || '').startsWith('image/') ? URL.createObjectURL(file) : null),
     [file]
@@ -208,35 +236,62 @@ function FileRow({ file, url, name, status, onRemove, onReplace, disabled }) {
   const href = url ? mediaUrl(url) : null
   const thumb = previewUrl || (href && IMAGE_EXT.test(url) ? href : null)
   const displayName = file?.name || name
+  const badge = FILE_STATUS[status]
+  const removeLabel = status === 'saved' ? 'Delete' : 'Remove'
 
   return (
-    <div className="mf-file-row">
+    <div className={`mf-file-row${status === 'removed' ? ' is-removed' : ''}`}>
       <span className="mf-file-row-thumb">
-        {thumb ? <img src={thumb} alt="" /> : <FileText size={18} aria-hidden="true" />}
+        {thumb ? <img src={thumb} alt="" /> : <FileText size={16} strokeWidth={1.75} aria-hidden="true" />}
       </span>
       <span className="mf-file-row-body">
         <span className="mf-file-row-name" title={displayName}>{displayName}</span>
         <span className="mf-file-row-meta">
-          <span className={`mf-file-row-tag${status === 'saved' ? ' is-saved' : ''}`}>
-            {status === 'saved' ? 'Saved' : 'Ready to upload'}
-          </span>
+          {badge ? <StatusBadge status={badge.tone}>{badge.label}</StatusBadge> : null}
           {file ? <span>{formatBytes(file.size)}</span> : <span>{fileExtLabel(url)}</span>}
         </span>
       </span>
       <span className="mf-file-row-actions">
-        {href ? (
-          <a className="mf-file-row-btn" href={href} target="_blank" rel="noreferrer" title="Open file">
-            <ExternalLink size={15} />
+        {href && !onUndo ? (
+          <a
+            className="mes-btn mes-btn-ghost mes-btn-icon"
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            title="Open file"
+            aria-label={`Open ${displayName}`}
+          >
+            <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" />
           </a>
         ) : null}
         {onReplace ? (
-          <button type="button" className="mf-file-row-btn is-text" disabled={disabled} onClick={onReplace}>
+          <button type="button" className="mes-btn mes-btn-ghost mes-btn-sm" disabled={disabled} onClick={onReplace}>
             Replace
           </button>
         ) : null}
-        {onRemove ? (
-          <button type="button" className="mf-file-row-btn is-danger" disabled={disabled} onClick={onRemove} title="Remove">
-            <X size={15} />
+        {onUndo ? (
+          <button
+            key="toggle"
+            type="button"
+            className="mes-btn mes-btn-ghost mes-btn-sm"
+            disabled={disabled}
+            onClick={onUndo}
+            aria-label={`Undo delete ${displayName}`}
+          >
+            <Undo2 size={16} strokeWidth={1.75} aria-hidden="true" />
+            Undo
+          </button>
+        ) : onRemove ? (
+          <button
+            key="toggle"
+            type="button"
+            className="mes-btn mes-btn-ghost mes-btn-icon is-danger"
+            disabled={disabled}
+            onClick={onRemove}
+            title={`${removeLabel} file`}
+            aria-label={`${removeLabel} ${displayName}`}
+          >
+            <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>
         ) : null}
       </span>
@@ -263,7 +318,7 @@ function FileField({ field, value, onChange, disabled, existingUrl }) {
       ) : savedUrl ? (
         <FileRow
           url={savedUrl}
-          name={`${field.label} · ${fileExtLabel(savedUrl)}`}
+          name={field.label}
           status="saved"
           disabled={disabled}
           onReplace={pickReplace}
@@ -285,24 +340,31 @@ function FileField({ field, value, onChange, disabled, existingUrl }) {
   )
 }
 
-// Multi-file field — saved files plus new files queued for upload
-function MultiFileField({ field, value = [], onChange, disabled, existingUrls = [] }) {
-  const saved = existingUrls.map(storedFileUrl).filter(Boolean)
+// Multi-file field — saved files plus new files queued for upload.
+// Deleted saved files stay listed with Undo until the form is saved.
+function MultiFileField({ field, value = [], onChange, disabled, existingUrls = [], removedUrls = [], onRemovedChange }) {
+  const saved = existingUrls.filter((entry) => storedFileUrl(entry))
   const hasAny = saved.length > 0 || value.length > 0
 
   return (
     <div className="mf-upload">
       {hasAny ? (
         <div className="mf-file-list">
-          {saved.map((url, i) => (
-            <FileRow
-              key={`saved-${url}`}
-              url={url}
-              name={`${field.label} ${i + 1} · ${fileExtLabel(url)}`}
-              status="saved"
-              disabled={disabled}
-            />
-          ))}
+          {saved.map((entry, i) => {
+            const url = storedFileUrl(entry)
+            const removed = removedUrls.includes(url)
+            return (
+              <FileRow
+                key={`saved-${url}-${i}`}
+                url={url}
+                name={entry.name || `${field.label} ${i + 1}`}
+                status={removed ? 'removed' : 'saved'}
+                disabled={disabled}
+                onRemove={onRemovedChange ? () => onRemovedChange([...removedUrls, url]) : undefined}
+                onUndo={removed ? () => onRemovedChange(removedUrls.filter((u) => u !== url)) : undefined}
+              />
+            )
+          })}
           {value.map((file, i) => (
             <FileRow
               key={`new-${file.name}-${i}`}
@@ -325,7 +387,7 @@ function MultiFileField({ field, value = [], onChange, disabled, existingUrls = 
 }
 
 // Single field renderer — dispatches to the right input type
-function FieldInput({ field, value, onChange, disabled, existingFile, inputId }) {
+function FieldInput({ field, value, onChange, disabled, existingFile, removedFiles, onRemovedChange, inputId }) {
   switch (field.field_type) {
     case 'textarea':
       return (
@@ -399,6 +461,8 @@ function FieldInput({ field, value, onChange, disabled, existingFile, inputId })
           onChange={onChange}
           disabled={disabled}
           existingUrls={Array.isArray(existingFile) ? existingFile : []}
+          removedUrls={removedFiles || []}
+          onRemovedChange={onRemovedChange}
         />
       )
     default:
@@ -425,7 +489,7 @@ function FieldLabel({ field, htmlFor }) {
 }
 
 // Flat section — 2-col grid of labelled fields, matching the other add/edit pages
-function FlatSection({ section, values, onChange, disabled, existingFiles, errors, idPrefix }) {
+function FlatSection({ section, values, onChange, disabled, existingFiles, removedFiles, onRemovedChange, errors, idPrefix }) {
   return (
     <div className="mf-flat-section">
       {section.fields.map(field => {
@@ -444,6 +508,8 @@ function FlatSection({ section, values, onChange, disabled, existingFiles, error
               onChange={val => onChange(section.slug, field.slug, val)}
               disabled={disabled}
               existingFile={existingFiles?.[field.slug]}
+              removedFiles={removedFiles?.[field.slug]}
+              onRemovedChange={(urls) => onRemovedChange(section.slug, field.slug, urls)}
             />
             {error ? <p className="mf-field-error">{error}</p> : null}
           </div>
@@ -461,7 +527,7 @@ function isCompactCommercialSection(section) {
 }
 
 // Repeatable section — compact table for commercials, cards otherwise
-function RepeatableSection({ section, rows, onRowChange, onAddRow, onRemoveRow, disabled, existingFiles }) {
+function RepeatableSection({ section, rows, onRowChange, onAddRow, onRemoveRow, disabled, existingFiles, removedFiles, onRemovedChange }) {
   const singular = section.name.replace(/s$/i, '') || section.name
   const compact = isCompactCommercialSection(section)
 
@@ -470,9 +536,6 @@ function RepeatableSection({ section, rows, onRowChange, onAddRow, onRemoveRow, 
       {rows.length === 0 ? (
         <div className="mf-repeat-empty">
           <p className="mf-repeat-empty-title">No {section.name.toLowerCase()} yet</p>
-          <p className="mf-repeat-empty-desc">
-            Add a {singular.toLowerCase()} using the same fields as a new record.
-          </p>
         </div>
       ) : compact ? (
         <div className="mf-commercial-table-wrap">
@@ -498,6 +561,8 @@ function RepeatableSection({ section, rows, onRowChange, onAddRow, onRemoveRow, 
                         onChange={(val) => onRowChange(section.slug, rowIdx, field.slug, val)}
                         disabled={disabled}
                         existingFile={existingFiles?.[rowIdx]?.[field.slug]}
+                        removedFiles={removedFiles?.[rowIdx]?.[field.slug]}
+                        onRemovedChange={(urls) => onRemovedChange(section.slug, rowIdx, field.slug, urls)}
                       />
                     </td>
                   ))}
@@ -545,6 +610,8 @@ function RepeatableSection({ section, rows, onRowChange, onAddRow, onRemoveRow, 
                 onChange={(_sSlug, fieldSlug, val) => onRowChange(section.slug, rowIdx, fieldSlug, val)}
                 disabled={disabled}
                 existingFiles={existingFiles?.[rowIdx]}
+                removedFiles={removedFiles?.[rowIdx]}
+                onRemovedChange={(_sSlug, fieldSlug, urls) => onRemovedChange(section.slug, rowIdx, fieldSlug, urls)}
               />
             </article>
           ))}
@@ -566,11 +633,13 @@ function RepeatableSection({ section, rows, onRowChange, onAddRow, onRemoveRow, 
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-function formatReviewValue(field, value, existingUrl) {
-  if (value instanceof File) return value.name
-  if (Array.isArray(value) && value[0] instanceof File) {
-    return `${value.length} file(s)`
+function formatReviewValue(field, value, existingUrl, removed = []) {
+  if (field.field_type === 'multi_file') {
+    const total = keptFileUrls(existingUrl, removed).length + queuedFiles(value).length
+    const summary = total ? `${total} file${total === 1 ? '' : 's'}` : '—'
+    return removed.length ? `${total ? summary : 'No files'} (${removed.length} deleted)` : summary
   }
+  if (value instanceof File) return value.name
   if (field.field_type === 'file' || field.field_type === 'multi_file') {
     if (existingUrl) {
       if (Array.isArray(existingUrl)) return `${existingUrl.length} existing file(s)`
@@ -591,9 +660,9 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
   const [step, setStep] = useState(1)
   const [flat, setFlat] = useState({})     // { section_slug: { field_slug: value } }
   const [repeatable, setRepeatable] = useState({})     // { section_slug: [ rowObj ] }
-  const [fileMap, setFileMap] = useState({})     // { section_slug: { field_slug: File } }
-  // or { section_slug: { rowIdx: { field_slug: File } } }
   const [existingFiles, setExistingFiles] = useState({})
+  // Saved multi-file URLs to delete on save, shaped like existingFiles
+  const [removedFiles, setRemovedFiles] = useState({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState({})
@@ -676,6 +745,7 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
       setFlat(flatState)
       setRepeatable(repState)
       setExistingFiles({ ...existingF, ...existingR })
+      setRemovedFiles({})
       setName(recordName)
     })
   }, [isEdit, recordId, schema])
@@ -686,13 +756,20 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
       ...prev,
       [sectionSlug]: { ...prev[sectionSlug], [fieldSlug]: value }
     }))
-    // if it's a File object, stash in fileMap
-    if (value instanceof File || (Array.isArray(value) && value[0] instanceof File)) {
-      setFileMap(prev => ({
-        ...prev,
-        [sectionSlug]: { ...(prev[sectionSlug] || {}), [fieldSlug]: value }
-      }))
-    }
+  }, [])
+
+  const handleFlatRemoved = useCallback((sectionSlug, fieldSlug, urls) => {
+    setRemovedFiles(prev => ({
+      ...prev,
+      [sectionSlug]: { ...prev[sectionSlug], [fieldSlug]: urls }
+    }))
+  }, [])
+
+  const handleRowRemoved = useCallback((sectionSlug, rowIdx, fieldSlug, urls) => {
+    setRemovedFiles(prev => {
+      const sec = prev[sectionSlug] || {}
+      return { ...prev, [sectionSlug]: { ...sec, [rowIdx]: { ...sec[rowIdx], [fieldSlug]: urls } } }
+    })
   }, [])
 
   const handleRowChange = useCallback((sectionSlug, rowIdx, fieldSlug, value) => {
@@ -701,13 +778,6 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
       rows[rowIdx] = { ...rows[rowIdx], [fieldSlug]: value }
       return { ...prev, [sectionSlug]: rows }
     })
-    if (value instanceof File || (Array.isArray(value) && value[0] instanceof File)) {
-      setFileMap(prev => {
-        const sec = { ...(prev[sectionSlug] || {}) }
-        sec[`${rowIdx}__${fieldSlug}`] = value
-        return { ...prev, [sectionSlug]: sec }
-      })
-    }
   }, [])
 
   const handleAddRow = useCallback((sectionSlug, fields) => {
@@ -723,6 +793,11 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
       rows.splice(rowIdx, 1)
       return { ...prev, [sectionSlug]: rows }
     })
+    const shift = prev => (prev[sectionSlug]
+      ? { ...prev, [sectionSlug]: shiftOutRow(prev[sectionSlug], rowIdx) }
+      : prev)
+    setExistingFiles(shift)
+    setRemovedFiles(shift)
   }, [])
 
   // ── Validation ──────────────────────────────────────────────────────────────
@@ -732,9 +807,16 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
     for (const field of section.fields) {
       if (!field.is_required) continue
       const val = flat[section.slug]?.[field.slug]
+      if (field.field_type === 'multi_file') {
+        const kept = keptFileUrls(existingFiles[section.slug]?.[field.slug], removedFiles[section.slug]?.[field.slug])
+        if (!kept.length && !queuedFiles(val).length) {
+          errs[`${section.slug}__${field.slug}`] = `${field.label} is required`
+        }
+        continue
+      }
       const hasExisting =
         existingFiles[section.slug]?.[field.slug] != null
-      if (field.field_type === 'file' || field.field_type === 'multi_file') {
+      if (field.field_type === 'file') {
         if (!val && !hasExisting) {
           errs[`${section.slug}__${field.slug}`] = `${field.label} is required`
         }
@@ -760,7 +842,6 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
     const sectionSteps = schema.sections.map((section, idx) => ({
       id: idx + 1,
       title: section.name,
-      hint: section.is_repeatable ? 'Add one or more rows' : 'Fill required fields',
       sectionIndex: idx,
       isReview: false,
     }))
@@ -769,7 +850,6 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
       {
         id: sectionSteps.length + 1,
         title: 'Review',
-        hint: isEdit ? 'Confirm before saving' : 'Confirm before creating',
         sectionIndex: null,
         isReview: true,
       },
@@ -843,33 +923,44 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
         })
       }
 
+      // Flat fields list what to delete; repeatable rows are rebuilt, so they list what to keep
+      const removedFlat = {}
+      const keptRows = {}
+      for (const [sSlug, saved] of Object.entries(existingFiles)) {
+        const removed = removedFiles[sSlug] || {}
+        if (repeatable[sSlug]) {
+          keptRows[sSlug] = {}
+          for (const [rowIdx, fields] of Object.entries(saved)) {
+            keptRows[sSlug][rowIdx] = {}
+            for (const [fSlug, entry] of Object.entries(fields)) {
+              keptRows[sSlug][rowIdx][fSlug] = keptFileUrls(Array.isArray(entry) ? entry : [entry], removed[rowIdx]?.[fSlug])
+            }
+          }
+        } else if (removedFiles[sSlug]) {
+          removedFlat[sSlug] = removed
+        }
+      }
+
       formData.append('data', JSON.stringify({
         flat: flatPayload,
         repeatable: repPayload,
         remove_image: removeImage && !imageFile,
+        ...(isEdit ? { removed_files: removedFlat, kept_row_files: keptRows } : {}),
       }))
       if (imageFile) formData.append('record_image', imageFile)
 
-      // Attach files — flat: file__sectionSlug__fieldSlug
-      for (const [sSlug, fields] of Object.entries(fileMap)) {
-        for (const [key, fileVal] of Object.entries(fields)) {
-          if (key.includes('__')) {
-            // repeatable: key = "rowIdx__fieldSlug"
-            const [rowIdx, fSlug] = key.split('__')
-            if (Array.isArray(fileVal)) {
-              fileVal.forEach(f => formData.append(`file__${sSlug}__${rowIdx}__${fSlug}`, f))
-            } else if (fileVal) {
-              formData.append(`file__${sSlug}__${rowIdx}__${key.split('__')[1]}`, fileVal)
-            }
-          } else {
-            // flat
-            if (Array.isArray(fileVal)) {
-              fileVal.forEach(f => formData.append(`file__${sSlug}__${key}`, f))
-            } else if (fileVal) {
-              formData.append(`file__${sSlug}__${key}`, fileVal)
-            }
-          }
+      // Attach files — flat: file__sectionSlug__fieldSlug, repeatable: file__sectionSlug__rowIdx__fieldSlug
+      for (const [sSlug, fields] of Object.entries(flat)) {
+        for (const [fSlug, val] of Object.entries(fields)) {
+          queuedFiles(val).forEach(f => formData.append(`file__${sSlug}__${fSlug}`, f))
         }
+      }
+      for (const [sSlug, rows] of Object.entries(repeatable)) {
+        rows.forEach((row, rowIdx) => {
+          for (const [fSlug, val] of Object.entries(row)) {
+            queuedFiles(val).forEach(f => formData.append(`file__${sSlug}__${rowIdx}__${fSlug}`, f))
+          }
+        })
       }
 
       if (isEdit) {
@@ -928,6 +1019,8 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
           onRemoveRow={handleRemoveRow}
           disabled={saving}
           existingFiles={existingFiles[section.slug]}
+          removedFiles={removedFiles[section.slug]}
+          onRemovedChange={handleRowRemoved}
         />
       )
     }
@@ -939,6 +1032,8 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
           onChange={handleFlatChange}
           disabled={saving}
           existingFiles={existingFiles[section.slug]}
+          removedFiles={removedFiles[section.slug]}
+          onRemovedChange={handleFlatRemoved}
           errors={errors}
         />
       </>
@@ -952,14 +1047,11 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
       current?.sectionIndex != null ? sections[current.sectionIndex] : null
     const isReview = !!current?.isReview
     const pageTitle = isEdit ? `Edit ${master.name}` : `New ${master.name}`
-    const reviewAction = isEdit
-      ? `Confirm the details, then save changes to this ${master.name.toLowerCase()}.`
-      : `Confirm the details, then create this ${master.name.toLowerCase()}.`
     const submitLabel = isEdit ? 'Save changes' : `Create ${master.name}`
     const submittingLabel = isEdit ? 'Saving…' : 'Creating…'
 
     return (
-      <main className="mes-shell bpo-setup-page">
+      <main className="mes-shell bpo-setup-page mf-wizard">
         <PageHeader
           title={pageTitle}
           subtitle={isEdit && name ? name : undefined}
@@ -982,7 +1074,6 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
               </span>
               <span className="bpo-step-text">
                 <strong>{s.title}</strong>
-                <small>{s.hint}</small>
               </span>
             </button>
           ))}
@@ -996,11 +1087,6 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
           {!isReview && currentSection ? (
             <div className="bpo-panel">
               <h2>{currentSection.name}</h2>
-              <p className="muted bpo-lead">
-                {currentSection.is_repeatable
-                  ? 'Add rows as needed, then continue.'
-                  : 'Complete the fields below to continue.'}
-              </p>
               {current.sectionIndex === 0 ? imageField : null}
               {renderSectionBody(currentSection)}
             </div>
@@ -1009,9 +1095,6 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
           {isReview ? (
             <div className="bpo-panel mf-review">
               <h2>Review</h2>
-              <p className="muted bpo-lead">
-                {reviewAction}
-              </p>
               {imageField}
               {sections.map((section) => (
                 <div key={section.id} className="mf-review-block">
@@ -1033,7 +1116,8 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
                                   {formatReviewValue(
                                     field,
                                     row[field.slug],
-                                    existingFiles[section.slug]?.[rowIdx]?.[field.slug]
+                                    existingFiles[section.slug]?.[rowIdx]?.[field.slug],
+                                    removedFiles[section.slug]?.[rowIdx]?.[field.slug]
                                   )}
                                 </dd>
                               </div>
@@ -1051,7 +1135,8 @@ export default function MasterForm({ slug, recordId, onSave, onCancel, variant }
                             {formatReviewValue(
                               field,
                               flat[section.slug]?.[field.slug],
-                              existingFiles[section.slug]?.[field.slug]
+                              existingFiles[section.slug]?.[field.slug],
+                              removedFiles[section.slug]?.[field.slug]
                             )}
                           </dd>
                         </div>

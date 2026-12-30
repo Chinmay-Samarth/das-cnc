@@ -57,3 +57,11 @@ function Remove-OldItems([string]$Dir, [string]$Filter, [int]$Keep) {
       Remove-Item -LiteralPath $_.FullName -Recurse -Force
     }
 }
+
+# Optional Prometheus/Grafana metric hook (no-op if monitoring is not installed)
+function Write-BackupMetric([string]$Job) {
+  $marker = Join-Path (Split-Path -Parent $PSScriptRoot) 'monitoring\mark-backup-metric.ps1'
+  if (Test-Path $marker) {
+    try { & $marker -Job $Job } catch { Write-Log "Metric write skipped ($Job): $($_.Exception.Message)" }
+  }
+}

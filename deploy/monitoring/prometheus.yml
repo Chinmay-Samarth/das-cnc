@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: postgres
+    static_configs:
+      - targets: ['127.0.0.1:9187']
+        labels:
+          instance: 'dascnc-server'
+
+  - job_name: windows
+    static_configs:
+      - targets: ['127.0.0.1:9182']
+        labels:
+          instance: 'dascnc-server'
+      # Phase 2 (uncomment when Backup PC joins the LAN with windows_exporter on :9182):
+      # - targets: ['BACKUP_IP_HERE:9182']
+      #   labels:
+      #     instance: 'dascnc-backup-pc'
