@@ -28,6 +28,7 @@ import {
   isInboxInvoice,
   isConfirmedApInvoice,
   isGirnDue,
+  isOutsourcingInvoice,
   isTallyUnsynced,
   matchesInboxChip,
   matchesRegisterChip,
@@ -103,11 +104,17 @@ function SourceLabel({ invoice }) {
 
 function RegisterStatusCell({ invoice }) {
   const badge = registerPaymentBadge(invoice);
+  const outsourcing = isOutsourcingInvoice(invoice);
   return (
     <div className="invoice-status-stack">
       <StatusBadge status={badge.tone}>{badge.label}</StatusBadge>
       <div className="invoice-status-tags">
         {isGirnDue(invoice) ? <span className="invoice-soft-tag">GIRN due</span> : null}
+        {outsourcing ? (
+          <span className="invoice-soft-tag is-muted">
+            {invoice?.has_girn ? 'Outsource GIRN' : 'Outsourcing'}
+          </span>
+        ) : null}
         {isTallyUnsynced(invoice) ? (
           <span className="invoice-soft-tag is-muted">
             Tally {String(invoice.tally_sync_status || 'pending').replace(/_/g, ' ')}

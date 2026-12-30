@@ -19,6 +19,9 @@ jwt-secret-is-base64 = false
 server-host = "127.0.0.1"
 server-port = 3010
 
-# Count rows only when the client asks (count: 'exact')
+# Cache prepared query plans per connection for faster repeated queries
+db-prepared-statements = true
+
+# Safety ceiling for bulk exports/lookups; list endpoints should still paginate with .range()/.limit()
 db-max-rows = 50000
 log-level = "warn"

@@ -51,10 +51,18 @@ function normalizeOcrGirnItems(lineItems = [], taxItems = []) {
   });
 }
 
+const EXPENSE_TYPE_DEFAULT_GIRN_CATEGORY = {
+  raw_material: 'raw_material',
+  spares_and_tools: 'tool',
+  consumable: 'oil',
+};
+
 async function buildDraftGirnFromInvoice(invoice, employeeId) {
   const supplierFields = supplierPayloadFromInvoice(invoice);
   const baseItems = normalizeOcrGirnItems(invoice.line_items || [], invoice.tax_items || []);
   const supplierId = invoice.supplier_id || supplierFields.supplier_id || null;
+  const supplierExpType = String(invoice.suppliers?.tally_expense_ledger_type || '').trim();
+  const defaultCategory = EXPENSE_TYPE_DEFAULT_GIRN_CATEGORY[supplierExpType] || 'other';
 
   const classifications = await classifyLineItems(
     baseItems.map((item) => ({
@@ -67,7 +75,13 @@ async function buildDraftGirnFromInvoice(invoice, employeeId) {
   const items = baseItems.map((item, idx) => {
     const cls = classifications[idx] || {};
     const fromInvoice = invoice.line_items?.[idx] || {};
-    const category = fromInvoice.item_category || cls.item_category || 'other';
+    const explicitCategory =
+      fromInvoice.item_category && fromInvoice.item_category !== 'other'
+        ? fromInvoice.item_category
+        : null;
+    const classifiedCategory =
+      cls.item_category && cls.item_category !== 'other' ? cls.item_category : null;
+    const category = explicitCategory || classifiedCategory || defaultCategory;
     const cfg = getCategoryConfig(category);
 
     return {
@@ -78,6 +92,7 @@ async function buildDraftGirnFromInvoice(invoice, employeeId) {
       item_code: cls.item_code || item.rm_id || '',
       item_description: fromInvoice.scanned_description || cls.item_description || item.rm_code || '',
       quantity_type: cls.quantity_type || cfg.quantityType,
+      unit: item.unit || (cfg.quantityType === 'kg' ? 'kg' : 'nos'),
       match_confidence: fromInvoice.match_confidence || cls.match_confidence || 'none',
     };
   });

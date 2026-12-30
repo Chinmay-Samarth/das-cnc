@@ -1,23 +1,21 @@
 /**
- * Near-realtime biometric sync without a device push/webhook API.
+ * Two-phase node-cron biometric attendance sync (plant timezone, default Asia/Kolkata).
  *
- * Approach: adaptive polling of DownloadLastPunchData (old live path).
- * - Plant hours: fast poll (default 30s) so punches appear within ~one interval
- * - Off hours: slow poll (default 5 min) to spare the vendor API
- * - Overlap lock: never run two syncs at once
- * - Boot: sync once immediately after start
- * - Slower DownloadInOutPunchData double-check for punch-out + lunch only
+ * Phase 1 — Busy hours (every 2 minutes):
+ *   - 08:00 – 10:00 (morning shift punch-in)
+ *   - 13:00 – 14:00 (lunch punch-out / punch-in)
+ *   - 18:30 – 20:00 (evening punch-out)
  *
- * Env:
- *   BIOMETRIC_SYNC_INTERVAL_MS       plant-hours interval (default 30000)
- *   BIOMETRIC_SYNC_OFFHOURS_MS       off-hours interval (default 300000)
- *   BIOMETRIC_INOUT_RECHECK_MS       INOUT double-check interval (default 600000)
- *   BIOMETRIC_INOUT_REFRESH_MS       min gap between full INOUT re-reads inside the poll (default 180000)
- *   BIOMETRIC_SYNC_PLANT_START_HOUR  local hour inclusive (default 6)
- *   BIOMETRIC_SYNC_PLANT_END_HOUR    local hour exclusive (default 22)
- *   TIMEZONE                         plant timezone (default Asia/Kolkata)
+ * Phase 2 — Silent hours (every 15 minutes):
+ *   - All remaining hours of the day
+ *
+ * Also retains:
+ *   - Overlap lock: never runs two syncs at once
+ *   - Boot catch-up: syncs once immediately after server start
+ *   - DownloadInOutPunchData double-check for punch-out + lunch
  */
 
+const cron = require('node-cron');
 const { syncBiometricData, recheckInOutPunchData } = require('./biometricSync');
 
 const TZ = process.env.TIMEZONE || 'Asia/Kolkata';
@@ -27,14 +25,22 @@ function envInt(name, fallback) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
-const PLANT_INTERVAL_MS = envInt('BIOMETRIC_SYNC_INTERVAL_MS', 30_000);
-const OFFHOURS_INTERVAL_MS = envInt('BIOMETRIC_SYNC_OFFHOURS_MS', 5 * 60_000);
+const BUSY_INTERVAL_MIN = envInt('BIOMETRIC_BUSY_INTERVAL_MIN', 2);
+const SILENT_INTERVAL_MIN = envInt('BIOMETRIC_SILENT_INTERVAL_MIN', 15);
+const BUSY_INTERVAL_MS = BUSY_INTERVAL_MIN * 60_000;
+const SILENT_INTERVAL_MS = SILENT_INTERVAL_MIN * 60_000;
 const INOUT_RECHECK_MS = envInt('BIOMETRIC_INOUT_RECHECK_MS', 10 * 60_000);
-const PLANT_START_HOUR = envInt('BIOMETRIC_SYNC_PLANT_START_HOUR', 6);
-const PLANT_END_HOUR = envInt('BIOMETRIC_SYNC_PLANT_END_HOUR', 22);
+
+/** Busy windows in minutes since midnight (plant local time): [startMin, endMin). */
+const BUSY_WINDOWS = [
+  { label: '08:00–10:00', startMin: 8 * 60, endMin: 10 * 60 },
+  { label: '13:00–14:00', startMin: 13 * 60, endMin: 14 * 60 },
+  { label: '18:30–20:00', startMin: 18 * 60 + 30, endMin: 20 * 60 },
+];
 
 let running = false;
-let timer = null;
+let busyCronTask = null;
+let silentCronTask = null;
 let inoutTimer = null;
 let lastStartedAt = null;
 let lastFinishedAt = null;
@@ -55,13 +61,16 @@ function logLastPunchIssue(message) {
   loggedLastPunchError = message;
 }
 
-function plantHourNow() {
-  const hourStr = new Intl.DateTimeFormat('en-GB', {
+function plantMinutesNow(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: TZ,
     hour: '2-digit',
+    minute: '2-digit',
     hour12: false,
-  }).format(new Date());
-  return Number(hourStr);
+  }).formatToParts(date);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value || 0) % 24;
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+  return hour * 60 + minute;
 }
 
 function plantDateYmd() {
@@ -73,17 +82,22 @@ function plantDateYmd() {
   }).format(new Date());
 }
 
-function isPlantHours() {
-  const hour = plantHourNow();
-  if (!(PLANT_START_HOUR < PLANT_END_HOUR)) {
-    // Cross-midnight window, e.g. 20–6
-    return hour >= PLANT_START_HOUR || hour < PLANT_END_HOUR;
-  }
-  return hour >= PLANT_START_HOUR && hour < PLANT_END_HOUR;
+function isBusyHours(date = new Date()) {
+  const mins = plantMinutesNow(date);
+  return BUSY_WINDOWS.some((w) => mins >= w.startMin && mins < w.endMin);
 }
 
-function currentIntervalMs() {
-  return isPlantHours() ? PLANT_INTERVAL_MS : OFFHOURS_INTERVAL_MS;
+/** Back-compat alias for callers inspecting plant/busy hours. */
+function isPlantHours(date = new Date()) {
+  return isBusyHours(date);
+}
+
+function currentPhase(date = new Date()) {
+  return isBusyHours(date) ? 'busy' : 'silent';
+}
+
+function currentIntervalMs(date = new Date()) {
+  return isBusyHours(date) ? BUSY_INTERVAL_MS : SILENT_INTERVAL_MS;
 }
 
 async function runBiometricSyncTick(reason = 'poll') {
@@ -165,25 +179,11 @@ async function runInOutRecheckTick(reason = 'inout') {
   }
 }
 
-function scheduleNext() {
-  if (timer) clearTimeout(timer);
-  const wait = currentIntervalMs();
-  timer = setTimeout(async () => {
-    try {
-      await runBiometricSyncTick(isPlantHours() ? 'plant-hours' : 'off-hours');
-    } catch {
-      /* logged in tick */
-    }
-    scheduleNext();
-  }, wait);
-  if (typeof timer.unref === 'function') timer.unref();
-}
-
 function scheduleInOutRecheck() {
   if (inoutTimer) clearTimeout(inoutTimer);
   inoutTimer = setTimeout(async () => {
-    if (isPlantHours()) {
-      await runInOutRecheckTick('inout-plant');
+    if (isBusyHours()) {
+      await runInOutRecheckTick('inout-busy');
     }
     scheduleInOutRecheck();
   }, INOUT_RECHECK_MS);
@@ -191,16 +191,45 @@ function scheduleInOutRecheck() {
 }
 
 function startBiometricPoller() {
-  if (timer) return getBiometricPollerStatus();
+  if (busyCronTask || silentCronTask) return getBiometricPollerStatus();
 
-  console.log(
-    `[biometric-poller] starting near-realtime poll ` +
-      `(plant ${PLANT_START_HOUR}:00–${PLANT_END_HOUR}:00 ${TZ}: every ${PLANT_INTERVAL_MS}ms; ` +
-      `off-hours: every ${OFFHOURS_INTERVAL_MS}ms; ` +
-      `inout double-check: every ${INOUT_RECHECK_MS}ms)`
+  const busyExpr = `*/${BUSY_INTERVAL_MIN} * * * *`;
+  const silentExpr = `*/${SILENT_INTERVAL_MIN} * * * *`;
+
+  busyCronTask = cron.schedule(
+    busyExpr,
+    async () => {
+      if (!isBusyHours()) return;
+      try {
+        await runBiometricSyncTick('busy-hours');
+      } catch {
+        /* logged in tick */
+      }
+    },
+    { timezone: TZ }
   );
 
-  // Immediate catch-up after boot, then adaptive loop.
+  silentCronTask = cron.schedule(
+    silentExpr,
+    async () => {
+      if (isBusyHours()) return;
+      try {
+        await runBiometricSyncTick('silent-hours');
+      } catch {
+        /* logged in tick */
+      }
+    },
+    { timezone: TZ }
+  );
+
+  console.log(
+    `[biometric-poller] started two-phase node-cron (${TZ}) — ` +
+      `busy (${BUSY_WINDOWS.map((w) => w.label).join(', ')}): every ${BUSY_INTERVAL_MIN} min; ` +
+      `silent (remaining hours): every ${SILENT_INTERVAL_MIN} min; ` +
+      `inout double-check: every ${INOUT_RECHECK_MS}ms`
+  );
+
+  // Immediate catch-up after boot.
   setTimeout(() => {
     runBiometricSyncTick('boot')
       .catch(() => {})
@@ -209,28 +238,35 @@ function startBiometricPoller() {
       });
   }, 2500);
 
-  scheduleNext();
   scheduleInOutRecheck();
   return getBiometricPollerStatus();
 }
 
 function stopBiometricPoller() {
-  if (timer) clearTimeout(timer);
-  timer = null;
+  if (busyCronTask) {
+    busyCronTask.stop();
+    busyCronTask = null;
+  }
+  if (silentCronTask) {
+    silentCronTask.stop();
+    silentCronTask = null;
+  }
   if (inoutTimer) clearTimeout(inoutTimer);
   inoutTimer = null;
 }
 
 function getBiometricPollerStatus() {
+  const busy = isBusyHours();
   return {
     running,
-    plantHours: isPlantHours(),
+    phase: busy ? 'busy' : 'silent',
+    busyHours: busy,
+    plantHours: busy,
+    busyWindows: BUSY_WINDOWS.map((w) => w.label),
+    busyIntervalMin: BUSY_INTERVAL_MIN,
+    silentIntervalMin: SILENT_INTERVAL_MIN,
     nextIntervalMs: currentIntervalMs(),
-    plantIntervalMs: PLANT_INTERVAL_MS,
-    offHoursIntervalMs: OFFHOURS_INTERVAL_MS,
     inoutRecheckIntervalMs: INOUT_RECHECK_MS,
-    plantStartHour: PLANT_START_HOUR,
-    plantEndHour: PLANT_END_HOUR,
     timezone: TZ,
     tickCount,
     lastStartedAt,
@@ -247,6 +283,9 @@ module.exports = {
   runBiometricSyncTick,
   runInOutRecheckTick,
   getBiometricPollerStatus,
+  isBusyHours,
   isPlantHours,
+  currentPhase,
   currentIntervalMs,
+  BUSY_WINDOWS,
 };

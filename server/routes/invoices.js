@@ -607,6 +607,7 @@ router.get('/:id', verifyEmployeeAuth, async (req, res) => {
         has_girn: girns.length > 0,
         girn_id: primaryGirn?.id || null,
         girn_number: primaryGirn?.girn_number || null,
+        girn_source: primaryGirn?.source || null,
       },
       needs_review,
       ocr_confidence_level: invoice.ocr_confidence_level,

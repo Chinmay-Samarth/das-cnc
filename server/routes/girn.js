@@ -226,6 +226,8 @@ router.get('/', verifyEmployeeAuth, async (req, res) => {
         csr,
         grand_total,
         status,
+        source,
+        outsource_shipment_id,
         notes,
         suppliers ( id, name ),
         invoices ( id, invoice_number, file_url ),
@@ -251,6 +253,8 @@ router.get('/', verifyEmployeeAuth, async (req, res) => {
       csr: g.csr,
       grand_total: g.grand_total,
       status: g.status,
+      source: g.source || 'standard',
+      outsource_shipment_id: g.outsource_shipment_id ?? null,
       notes: g.notes,
       supplier_id: g.suppliers?.id ?? null,
       supplier_name: g.suppliers?.name ?? null,
@@ -260,6 +264,143 @@ router.get('/', verifyEmployeeAuth, async (req, res) => {
   } catch (err) {
     console.error('GIRN list error:', err);
     return res.status(500).json({ error: 'Unable to load GIRNs' });
+  }
+});
+
+const STOCKABLE_EXPENSE_TYPES = new Set(['raw_material', 'spares_and_tools', 'consumable']);
+const NON_STANDARD_GIRN_EXPENSE_TYPES = new Set(['labour', 'labour_service']);
+
+function isConfirmedApInvoiceRow(inv) {
+  if (!inv) return false;
+  const status = String(inv.status || 'pending');
+  const reviewStatus = String(inv.review_status || '');
+  if (status === 'cancelled' || reviewStatus === 'superseded') return false;
+  if (['needs_review', 'extracting', 'saving', 'error'].includes(status)) return false;
+  if (reviewStatus === 'needs_review') return false;
+  return reviewStatus === 'confirmed' || reviewStatus === 'auto_accepted' || ['pending', 'due', 'overdue', 'paid'].includes(status);
+}
+
+// ─── ELIGIBLE CONFIRMED INVOICES FOR GIRN PICKER ──────────────────────────────
+router.get('/eligible-invoices', verifyEmployeeAuth, async (req, res) => {
+  try {
+    const mode = String(req.query.mode || 'standard').trim().toLowerCase();
+    const supplierIdFilter = String(req.query.supplier_id || '').trim() || null;
+
+    let query = supabase
+      .from('invoices')
+      .select(`
+        id,
+        invoice_number,
+        invoice_date,
+        total_amount,
+        status,
+        review_status,
+        supplier_id,
+        register_serial,
+        suppliers ( id, name, GSTIN, tally_expense_ledger_type )
+      `)
+      .order('invoice_date', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .limit(300);
+
+    if (supplierIdFilter) {
+      query = query.eq('supplier_id', supplierIdFilter);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const confirmed = (data || []).filter(isConfirmedApInvoiceRow);
+    const ids = confirmed.map((inv) => inv.id);
+
+    const linkedSet = new Set();
+    if (ids.length) {
+      const { data: linkedGirns, error: girnErr } = await supabase
+        .from('girns')
+        .select('invoice_id')
+        .in('invoice_id', ids);
+      if (girnErr) throw girnErr;
+      for (const row of linkedGirns || []) {
+        if (row.invoice_id) linkedSet.add(row.invoice_id);
+      }
+    }
+
+    const invoices = confirmed
+      .filter((inv) => !linkedSet.has(inv.id))
+      .filter((inv) => {
+        const expType = inv.suppliers?.tally_expense_ledger_type || null;
+        if (mode === 'outsource') {
+          return expType === 'labour_service';
+        }
+        // Standard GIRN picker: only stockable goods invoices (untyped suppliers can still register from InvoiceDetails)
+        return Boolean(expType && STOCKABLE_EXPENSE_TYPES.has(expType));
+      })
+      .map((inv) => ({
+        id: inv.id,
+        invoice_number: inv.invoice_number,
+        invoice_date: inv.invoice_date,
+        total_amount: inv.total_amount,
+        register_serial: inv.register_serial,
+        supplier_id: inv.supplier_id,
+        supplier_name: inv.suppliers?.name || null,
+        supplier_gstin: inv.suppliers?.GSTIN || null,
+        supplier_expense_type: inv.suppliers?.tally_expense_ledger_type || null,
+      }));
+
+    return res.json({ invoices });
+  } catch (err) {
+    console.error('GIRN eligible invoices error:', err);
+    return res.status(500).json({ error: 'Unable to load eligible invoices' });
+  }
+});
+
+// ─── DRAFT GIRN FROM EXISTING CONFIRMED INVOICE ───────────────────────────────
+router.get('/draft-from-invoice/:invoiceId', verifyEmployeeAuth, async (req, res) => {
+  try {
+    const mode = String(req.query.mode || 'standard').trim().toLowerCase();
+    const { getInvoice } = require('../services/invoiceOcrEngine');
+    const invoice = await getInvoice(req.params.invoiceId);
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' });
+    }
+    if (!isConfirmedApInvoiceRow(invoice)) {
+      return res.status(422).json({ error: 'Invoice must be reviewed and confirmed before filing a GIRN.' });
+    }
+
+    const { data: existingGirn } = await supabase
+      .from('girns')
+      .select('id, girn_number')
+      .eq('invoice_id', invoice.id)
+      .limit(1)
+      .maybeSingle();
+    if (existingGirn) {
+      return res.status(409).json({
+        error: `This invoice is already linked to ${existingGirn.girn_number}.`,
+        girn_id: existingGirn.id,
+      });
+    }
+
+    const expType = invoice.suppliers?.tally_expense_ledger_type || null;
+    if (mode === 'outsource') {
+      if (expType && expType !== 'labour_service') {
+        return res.status(422).json({
+          error: 'Outsource GIRN requires a Labour Service supplier invoice.',
+        });
+      }
+    } else if (NON_STANDARD_GIRN_EXPENSE_TYPES.has(expType)) {
+      return res.status(422).json({
+        error:
+          expType === 'labour_service'
+            ? 'Labour Service invoices are linked via Outsourcing — file the Outsource GIRN from the Outsourcing tab.'
+            : 'Labour invoices do not require a GIRN.',
+      });
+    }
+
+    const draft_girn = await buildDraftGirnFromInvoice(invoice, req.user?.sub);
+    return res.json({ invoice, draft_girn });
+  } catch (err) {
+    console.error('GIRN draft-from-invoice error:', err);
+    return res.status(500).json({ error: err.message || 'Unable to build GIRN draft from invoice' });
   }
 });
 
@@ -371,6 +512,17 @@ router.post('/', verifyEmployeeAuth, async (req, res) => {
           .eq('id', resolvedSupplierId)
           .maybeSingle();
         supplierType = supplierRow?.tally_expense_ledger_type || null;
+
+        if (!isOutsourceReturn && NON_STANDARD_GIRN_EXPENSE_TYPES.has(supplierType)) {
+          return res.status(422).json({
+            error:
+              supplierType === 'labour_service'
+                ? 'Labour Service invoices must be filed as an Outsource GIRN from the Outsourcing tab.'
+                : 'Labour invoices do not require a GIRN.',
+            supplier_type: supplierType,
+            supplier_type_label: expenseTypeLabel(supplierType),
+          });
+        }
 
         const typeCheck = compareSupplierAndGirnTypes(supplierType, resolvedItems);
         if (!typeCheck.ok) {

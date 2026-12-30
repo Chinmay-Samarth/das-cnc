@@ -918,16 +918,23 @@ export default function GIRNDetailPage() {
   return (
     <main className="mes-shell">
       <PageHeader
-        eyebrow="Procurement"
+        eyebrow={girn?.source === 'outsource_return' ? 'Outsourcing' : 'Procurement'}
         title={girn ? girn.girn_number : 'GIRN Detail'}
         subtitle={
           girn ? `${girn.supplier_name || 'Supplier'} · ${formatDisplayDate(girn.received_date)}` : ''
         }
         actions={
           girn ? (
-            <StatusBadge status={girnStatusTone(girn.status)}>
-              {STATUS_LABELS[girn.status] || girn.status}
-            </StatusBadge>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {girn.source === 'outsource_return' ? (
+                <span className="invoice-soft-tag is-muted" style={{ padding: '4px 10px' }}>
+                  Outsourcing GIRN
+                </span>
+              ) : null}
+              <StatusBadge status={girnStatusTone(girn.status)}>
+                {STATUS_LABELS[girn.status] || girn.status}
+              </StatusBadge>
+            </div>
           ) : null
         }
       />

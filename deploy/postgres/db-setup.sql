@@ -9,6 +9,7 @@
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA extensions;
 GRANT USAGE ON SCHEMA extensions TO dascnc_owner, dascnc_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA extensions TO dascnc_owner, dascnc_app;
 

@@ -25,6 +25,11 @@ const STATUS_FILTER_OPTIONS = [
   { value: 'rejected', label: 'Rejected' },
 ];
 
+const SOURCE_FILTER_OPTIONS = [
+  { value: 'standard', label: 'Goods GIRN' },
+  { value: 'outsource_return', label: 'Outsourcing GIRN' },
+];
+
 function girnStatusTone(status) {
   if (status === 'approved') return 'completed';
   if (status === 'rejected') return 'overdue';
@@ -39,6 +44,7 @@ export default function GIRNListPage() {
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
   const [sortKey, setSortKey] = useState('received_date');
   const [sortAsc, setSortAsc] = useState(false);
   const { subscribe } = useSocket();
@@ -72,6 +78,7 @@ export default function GIRNListPage() {
     const query = search.trim().toLowerCase();
     const matches = girns.filter((g) => {
       if (statusFilter && g.status !== statusFilter) return false;
+      if (sourceFilter && (g.source || 'standard') !== sourceFilter) return false;
       if (!query) return true;
       return [g.girn_number, g.supplier_name, g.received_by_name, g.received_by_code, g.po_reference, g.purchase_order_number, g.csr]
         .join(' ')
@@ -79,7 +86,7 @@ export default function GIRNListPage() {
         .includes(query);
     });
     return sortBy(matches, sortKey, sortAsc);
-  }, [girns, search, statusFilter, sortKey, sortAsc]);
+  }, [girns, search, statusFilter, sourceFilter, sortKey, sortAsc]);
 
   const handleSort = (key) => {
     if (sortKey === key) setSortAsc((v) => !v);
@@ -93,7 +100,7 @@ export default function GIRNListPage() {
     <ListPage
       eyebrow="Procurement"
       title="Goods Inwards Receipt Notes"
-      subtitle="Track and manage all incoming raw material receipts."
+      subtitle="Track and manage incoming goods and outsourcing return receipts."
       error={error}
       loading={loading}
       filters={
@@ -106,6 +113,15 @@ export default function GIRNListPage() {
             className="search-input"
             aria-label="Search GIRNs"
           />
+          <div className="list-filter-select">
+            <FormSearchSelect
+              value={sourceFilter}
+              onChange={(value) => setSourceFilter(value || '')}
+              options={SOURCE_FILTER_OPTIONS}
+              placeholder="All GIRN types"
+              emptyMessage="No types"
+            />
+          </div>
           <div className="list-filter-select">
             <FormSearchSelect
               value={statusFilter}
@@ -171,7 +187,12 @@ export default function GIRNListPage() {
                 >
                   <td className="col-sno">{index + 1}</td>
                   <td>
-                    <strong>{g.girn_number}</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong>{g.girn_number}</strong>
+                      {g.source === 'outsource_return' ? (
+                        <span className="invoice-soft-tag is-muted">Outsourcing GIRN</span>
+                      ) : null}
+                    </div>
                   </td>
                   <td>{g.supplier_name || '—'}</td>
                   <td>

@@ -985,6 +985,37 @@ async function confirmReview(invoiceId, body, actorId, options = {}) {
     } catch (rateErr) {
       console.error('RM commercial rate sync failed:', rateErr.message || rateErr);
     }
+    try {
+      // Non-standard-GIRN invoices (Labour / Labour Service) do not file a regular GIRN,
+      // so auto-sync their Purchase voucher to Tally on confirmation (manual/bulk retry remains).
+      let expType = confirmed.suppliers?.tally_expense_ledger_type || null;
+      if (!expType && supplierId) {
+        const { data: supRow } = await supabase
+          .from('suppliers')
+          .select('tally_expense_ledger_type')
+          .eq('id', supplierId)
+          .maybeSingle();
+        expType = supRow?.tally_expense_ledger_type || null;
+      }
+      if (expType === 'labour' || expType === 'labour_service') {
+        const { syncPurchaseVoucherOnGirnRegister } = require('./girnTallyPurchaseSync');
+        await syncPurchaseVoucherOnGirnRegister(invoiceId);
+      }
+    } catch (tallyErr) {
+      console.error('Non-GIRN invoice Tally auto-sync failed:', tallyErr.message || tallyErr);
+      try {
+        await supabase
+          .from('invoices')
+          .update({
+            tally_sync_status: 'failed',
+            tally_sync_error: tallyErr.message || 'Tally auto-sync failed',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', invoiceId);
+      } catch (persistErr) {
+        console.error('Persist Tally auto-sync error failed:', persistErr.message || persistErr);
+      }
+    }
   })();
 
   if (wasDraft) {

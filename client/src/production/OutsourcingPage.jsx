@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ClipboardList, Package, RefreshCw, Send, Warehouse } from 'lucide-react';
 import api from '../api/client';
 import { useProductionRealtime } from '../socket/socketContext';
@@ -413,12 +413,14 @@ export default function OutsourcingPage() {
                     </ul>
                     {shipment.girn_id ? (
                       <p className="os-girn-linked muted">
-                        GIRN {shipment.girn_number || shipment.girn_id.slice(0, 8)}
+                        <Link to={`/girn/${shipment.girn_id}`}>
+                          Outsource GIRN {shipment.girn_number || shipment.girn_id.slice(0, 8)}
+                        </Link>
                         {shipment.girn_status ? ` · ${shipment.girn_status}` : ''}
                       </p>
                     ) : (
                       <p className="os-girn-hint muted">
-                        Capture the supplier invoice via GIRN to complete receive.
+                        Link or upload the Labour Service invoice via Outsource GIRN to complete receive.
                       </p>
                     )}
                     <button
@@ -428,7 +430,7 @@ export default function OutsourcingPage() {
                       disabled={!!shipment.girn_id}
                     >
                       <ClipboardList size={16} />
-                      {shipment.girn_id ? 'GIRN filed' : 'File GIRN'}
+                      {shipment.girn_id ? 'Outsource GIRN filed' : 'File Outsource GIRN'}
                     </button>
                     {shipment.girn_id ? (
                       <button

@@ -8,6 +8,7 @@ import {
   AlertBanner,
   EmptyState,
   PageHeader,
+  SkeletonList,
   StatusBadge,
 } from '../components/mes';
 import { Check, ClipboardList, FileText, Plus, Trash2 } from 'lucide-react';
@@ -106,33 +107,48 @@ function registerBlockers({ header, items }) {
   if (!header.received_date) blockers.push('Received date required');
   if (!items.length) blockers.push('Add at least one line');
   const unlinked = items.filter(itemNeedsLink).length;
-  if (unlinked) blockers.push(`${unlinked} line${unlinked === 1 ? '' : 's'} need master link`);
+  if (unlinked) blockers.push(`${unlinked} line${unlinked === 1 ? ' needs' : 's need'} master link`);
   const badQty = items.filter((item) => toNumber(item.quantity) <= 0).length;
-  if (badQty) blockers.push(`${badQty} line${badQty === 1 ? '' : 's'} need quantity`);
+  if (badQty) blockers.push(`${badQty} line${badQty === 1 ? ' needs' : 's need'} quantity`);
   const otherMissing = items.filter(
     (item) =>
       item.item_category === 'other' && !String(item.item_description || '').trim()
   ).length;
-  if (otherMissing) blockers.push(`${otherMissing} Other line${otherMissing === 1 ? '' : 's'} need description`);
+  if (otherMissing) blockers.push(`${otherMissing} Other line${otherMissing === 1 ? ' needs' : 's need'} description`);
   return blockers;
 }
 
 function ReceivedByField({ employees, header, user, onReceivedByChange }) {
   const [overrideEmployee, setOverrideEmployee] = useState(false);
   const selectedEmployee = employees.find((e) => String(e.id) === String(header.received_by));
-  const employeeLabel = selectedEmployee
-    ? `${selectedEmployee.full_name}${selectedEmployee.employee_code ? ` (${selectedEmployee.employee_code})` : ''}`
-    : user?.name
-      ? `${user.name}${user.code ? ` (${user.code})` : ''}`
-      : 'Select employee';
+  const fullName = selectedEmployee?.full_name || user?.name || '';
+  const empCode = selectedEmployee?.employee_code || user?.code || '';
+  const employeeLabel = fullName
+    ? `${fullName}${empCode ? ` (${empCode})` : ''}`
+    : 'Select employee';
+  const initials =
+    fullName
+      .split(' ')
+      .filter(Boolean)
+      .map((n) => n[0])
+      .slice(0, 2)
+      .join('')
+      .toUpperCase() || '?';
 
   return (
-    <div className="girn-review-received">
-      <span className="girn-review-field-label">Received by</span>
+    <div className="girn-edit-field">
+      <span className="girn-edit-field-label">Received by<ReqMark /></span>
       {!overrideEmployee ? (
         <div className="girn-review-received-row">
-          <StatusBadge status="completed">{employeeLabel}</StatusBadge>
-          <button type="button" className="neutral-button" onClick={() => setOverrideEmployee(true)}>
+          <div className="girn-receiver-chip">
+            <div className="sidebar-avatar">{initials}</div>
+            <span>{employeeLabel}</span>
+          </div>
+          <button
+            type="button"
+            className="mes-btn mes-btn-secondary mes-btn-sm"
+            onClick={() => setOverrideEmployee(true)}
+          >
             Change
           </button>
         </div>
@@ -143,254 +159,107 @@ function ReceivedByField({ employees, header, user, onReceivedByChange }) {
   );
 }
 
-function ReceiptEssentials({
-  header,
-  employees,
-  user,
-  onChange,
-  onReceivedByChange,
-  showPo = true,
-}) {
-  const [moreOpen, setMoreOpen] = useState(Boolean(header.notes || header.csr));
+function buildOutsourceComponentItem(shipment, invoiceData = null) {
+  const qty = toNumber(shipment?.sent_qty_total);
+  const baseAmt = toNumber(invoiceData?.base_amount);
+  const taxAmt = toNumber(invoiceData?.tax_amount);
+  const totalAmt = toNumber(invoiceData?.total_amount);
 
-  return (
-    <section className="mes-card girn-review-card girn-review-essentials">
-      <header className="girn-review-card-head">
-        <div>
-          <h3 className="form-page-section-title">Receipt</h3>
-          <p className="girn-review-lead">Date and receiver — then register.</p>
-        </div>
-      </header>
+  let unitRate = '';
+  let vatPct = '';
+  if (qty > 0 && baseAmt > 0) {
+    unitRate = (baseAmt / qty).toFixed(4).replace(/\.?0+$/, '');
+    if (taxAmt > 0) {
+      vatPct = ((taxAmt / baseAmt) * 100).toFixed(2).replace(/\.?0+$/, '');
+    }
+  } else if (qty > 0 && totalAmt > 0) {
+    unitRate = (totalAmt / qty).toFixed(4).replace(/\.?0+$/, '');
+  }
 
-      <div className="girn-review-essential-grid">
-        <label>
-          <span className="field-label">Received date<ReqMark /></span>
-          <DateInput
-           
-            className="date-bar"
-            name="received_date"
-            value={header.received_date}
-            onChange={onChange}
-            required
-          />
-        </label>
-        <ReceivedByField
-          employees={employees}
-          header={header}
-          user={user}
-          onReceivedByChange={onReceivedByChange}
-        />
-      </div>
-
-      <button
-        type="button"
-        className="girn-review-more-toggle"
-        onClick={() => setMoreOpen((v) => !v)}
-        aria-expanded={moreOpen}
-      >
-        {moreOpen ? 'Hide optional fields' : 'CSR, PO, notes'}
-      </button>
-
-      {moreOpen ? (
-        <div className="form-page-grid girn-review-fields girn-review-optional">
-          {showPo ? (
-            <label>
-              Linked purchase order
-              {header.purchase_order_id ? (
-                <Link
-                  to={`/purchase-orders/${header.purchase_order_id}`}
-                  className="neutral-button girn-review-po-link"
-                >
-                  <ClipboardList size={15} />
-                  {header.po_reference || 'Open PO'}
-                </Link>
-              ) : (
-                <input
-                  type="text"
-                  name="po_reference"
-                  value={header.po_reference}
-                  onChange={onChange}
-                  placeholder="Optional"
-                />
-              )}
-            </label>
-          ) : null}
-          <label>
-            CSR
-            <input type="text" name="csr" value={header.csr} onChange={onChange} />
-          </label>
-          <label className="form-span-2">
-            Notes
-            <textarea name="notes" value={header.notes} onChange={onChange} rows={2} />
-          </label>
-        </div>
-      ) : null}
-    </section>
-  );
+  return calcItem({
+    ...EMPTY_ITEM,
+    item_category: 'component',
+    quantity_type: 'number',
+    unit: 'nos',
+    master_record_id: shipment?.master_record_id || null,
+    master_record_label: shipment?.component_label || '',
+    item_description: shipment?.component_label || '',
+    quantity: shipment?.sent_qty_total ? String(shipment.sent_qty_total) : '',
+    unit_rate: unitRate,
+    vat_percentage: vatPct,
+  });
 }
 
-function GirnRegisterPanel({
+function GirnReviewHeader({
   invoice,
-  header,
-  items,
-  employees,
-  user,
-  onChange,
-  onReceivedByChange,
-}) {
-  const grandTotal = items.reduce((sum, item) => sum + toNumber(item.total_amount), 0);
-  const supplierName = header.supplier_name || invoice?.suppliers?.name || '—';
-  const readyCount = items.filter(itemIsReady).length;
-  const allReady = items.length > 0 && readyCount === items.length;
-
-  return (
-    <div className="girn-review">
-      <section className="mes-card girn-review-summary">
-        <div className="girn-review-summary-main">
-          <div>
-            <p className="girn-review-summary-kicker">Ready to register</p>
-            <h2 className="girn-review-summary-title">{supplierName}</h2>
-            <p className="girn-review-summary-meta">
-              Invoice <strong>{invoice?.invoice_number || '—'}</strong>
-              {header.supplier_gstin ? ` · GSTIN ${header.supplier_gstin}` : ''}
-            </p>
-          </div>
-          <div className="girn-review-summary-total">
-            <span>Grand total</span>
-            <strong>₹{fmt(grandTotal)}</strong>
-          </div>
-        </div>
-        <div className="girn-review-summary-chips">
-          <StatusBadge status="completed">OCR confirmed</StatusBadge>
-          <StatusBadge status={allReady ? 'completed' : 'ready'}>
-            {readyCount}/{items.length} lines ready
-          </StatusBadge>
-          {invoice?.file_url ? (
-            <a
-              href={mediaUrl(invoice.file_url)}
-              target="_blank"
-              rel="noreferrer"
-              className="neutral-button girn-review-scan-link"
-            >
-              <FileText size={14} />
-              View scan
-            </a>
-          ) : null}
-        </div>
-      </section>
-
-      <ReceiptEssentials
-        header={header}
-        employees={employees}
-        user={user}
-        onChange={onChange}
-        onReceivedByChange={onReceivedByChange}
-      />
-
-      <section className="mes-card girn-review-card">
-        <header className="girn-review-card-head">
-          <div>
-            <h3 className="form-page-section-title">Lines</h3>
-            <p className="girn-review-lead">Linked at OCR — glance and register.</p>
-          </div>
-          <StatusBadge status="draft">{items.length}</StatusBadge>
-        </header>
-
-        {items.length === 0 ? (
-          <EmptyState title="No lines" description="No confirmed line items on this invoice." />
-        ) : (
-          <div className="girn-review-line-list" role="list">
-            {items.map((item, idx) => {
-              const cfg = getCategoryConfig(item.item_category || 'raw_material');
-              const ready = itemIsReady(item);
-              return (
-                <div
-                  key={idx}
-                  className={`girn-review-line${ready ? ' is-ready' : ' is-blocked'}`}
-                  role="listitem"
-                >
-                  <span className="girn-review-line-idx">{idx + 1}</span>
-                  <div className="girn-review-line-body">
-                    <p className="girn-review-line-title">
-                      {item.item_description ||
-                        item.master_record_label ||
-                        item.rm_code ||
-                        '—'}
-                    </p>
-                    <p className="girn-review-line-sub">
-                      {cfg.label}
-                      {item.master_record_label || item.raw_material_label
-                        ? ` · ${item.master_record_label || item.raw_material_label}`
-                        : ' · Not linked'}
-                    </p>
-                  </div>
-                  <div className="girn-review-line-qty">
-                    <span>{item.quantity || '—'} {item.unit || ''}</span>
-                    <strong>₹{fmt(item.total_amount)}</strong>
-                  </div>
-                  <StatusBadge status={ready ? 'completed' : 'overdue'}>
-                    {ready ? <><Check size={12} strokeWidth={3} /> OK</> : 'Fix'}
-                  </StatusBadge>
-                </div>
-              );
-            })}
-            <div className="girn-review-line-footer">
-              <span>Grand total</span>
-              <strong>₹{fmt(grandTotal)}</strong>
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
-function HeaderReview({
   header,
   suppliers,
   employees,
   user,
+  supplierLocked,
+  isOutsourceReturn,
+  outsourceShipment,
   onChange,
-  onReceivedByChange,
   onSupplierSelect,
-  supplierLocked = false,
+  onReceivedByChange,
 }) {
-  const [supplierOpen, setSupplierOpen] = useState(
-    !header.supplier_id && !supplierLocked
-  );
+  const [supplierOpen, setSupplierOpen] = useState(!header.supplier_id && !supplierLocked);
+  const supplierName = header.supplier_name || invoice?.suppliers?.name || 'Set supplier';
 
   return (
-    <>
-      <section className="mes-card girn-review-summary">
-        <div className="girn-review-summary-main">
-          <div>
-            <p className="girn-review-summary-kicker">Supplier</p>
-            <h2 className="girn-review-summary-title">
-              {header.supplier_name || 'Set supplier'}
-            </h2>
-            <p className="girn-review-summary-meta">
-              {header.supplier_gstin
-                ? `GSTIN ${header.supplier_gstin}`
-                : 'Confirm supplier before registering'}
-            </p>
+    <section className="mes-card girn-edit-card">
+      <div className="girn-edit-header-top">
+        <div>
+          <h2 className="girn-edit-supplier-title">{supplierName}</h2>
+          <div className="girn-edit-meta-row">
+            {invoice?.invoice_number ? (
+              <span>Invoice <strong>{invoice.invoice_number}</strong></span>
+            ) : null}
+            {header.supplier_gstin ? <span>· GSTIN {header.supplier_gstin}</span> : null}
+            {header.purchase_order_id ? (
+              <Link
+                to={`/purchase-orders/${header.purchase_order_id}`}
+                className="mes-btn mes-btn-secondary mes-btn-sm"
+              >
+                <ClipboardList size={14} />
+                {header.po_reference || 'Open PO'}
+              </Link>
+            ) : null}
+            {isOutsourceReturn ? (
+              <span className="invoice-soft-tag is-muted">
+                Outsourcing GIRN{outsourceShipment?.shipment_number ? ` · ${outsourceShipment.shipment_number}` : ''}
+              </span>
+            ) : null}
+            {invoice?.file_url ? (
+              <a
+                href={mediaUrl(invoice.file_url)}
+                target="_blank"
+                rel="noreferrer"
+                className="mes-btn mes-btn-secondary mes-btn-sm"
+              >
+                <FileText size={14} />
+                View scan
+              </a>
+            ) : null}
+            {!supplierLocked ? (
+              <button
+                type="button"
+                className="mes-btn mes-btn-secondary mes-btn-sm"
+                onClick={() => setSupplierOpen((v) => !v)}
+              >
+                {supplierOpen ? 'Done' : 'Change supplier'}
+              </button>
+            ) : null}
           </div>
-          {!supplierLocked ? (
-            <button
-              type="button"
-              className="neutral-button"
-              onClick={() => setSupplierOpen((v) => !v)}
-            >
-              {supplierOpen ? 'Done' : 'Edit'}
-            </button>
-          ) : (
-            <StatusBadge status="completed">Locked</StatusBadge>
-          )}
         </div>
+      </div>
 
-        {supplierOpen && !supplierLocked ? (
-          <div className="form-page-grid girn-review-fields girn-review-optional">
-            <label>
-              <span className="field-label">Supplier name<ReqMark /></span>
+      {supplierOpen && !supplierLocked ? (
+        <>
+          <hr className="girn-edit-divider" />
+          <div className="girn-edit-receipt-grid">
+            <label className="girn-edit-field">
+              <span className="girn-edit-field-label">Supplier name<ReqMark /></span>
               <input
                 type="text"
                 name="supplier_name"
@@ -400,8 +269,8 @@ function HeaderReview({
                 disabled={Boolean(header.supplier_id)}
               />
             </label>
-            <label>
-              GSTIN
+            <label className="girn-edit-field">
+              <span className="girn-edit-field-label">GSTIN</span>
               <input
                 type="text"
                 name="supplier_gstin"
@@ -410,14 +279,14 @@ function HeaderReview({
                 disabled={Boolean(header.supplier_id)}
               />
             </label>
-            <label className="form-span-2">
-              Link existing supplier
+            <label className="girn-edit-field">
+              <span className="girn-edit-field-label">Link existing supplier</span>
               <select
                 name="supplier_id"
                 value={header.supplier_id}
                 onChange={onSupplierSelect}
               >
-                <option value="">Create from OCR details above</option>
+                <option value="">Create from details above</option>
                 {suppliers.map((supplier) => (
                   <option key={supplier.id} value={supplier.id}>
                     {supplier.name}
@@ -426,243 +295,229 @@ function HeaderReview({
               </select>
             </label>
           </div>
-        ) : null}
-      </section>
+        </>
+      ) : null}
 
-      <ReceiptEssentials
-        header={header}
-        employees={employees}
-        user={user}
-        onChange={onChange}
-        onReceivedByChange={onReceivedByChange}
-      />
-    </>
+      <hr className="girn-edit-divider" />
+
+      <div className="girn-edit-receipt-grid girn-edit-receipt-grid-2">
+        <label className="girn-edit-field">
+          <span className="girn-edit-field-label">Received date<ReqMark /></span>
+          <DateInput
+            className="date-bar"
+            name="received_date"
+            value={header.received_date}
+            onChange={onChange}
+            required
+          />
+        </label>
+
+        <ReceivedByField
+          employees={employees}
+          header={header}
+          user={user}
+          onReceivedByChange={onReceivedByChange}
+        />
+      </div>
+    </section>
   );
 }
 
-function ItemsReview({ items, onItemChange, onMasterSelect, onCategoryChange, onAddItem, onRemoveItem }) {
-  const grandTotal = items.reduce((sum, item) => sum + toNumber(item.total_amount), 0);
+function GirnLineTable({
+  items,
+  isOutsourceReturn,
+  outsourceShipment,
+  onItemChange,
+  onMeasureChange,
+  onMasterSelect,
+  onCategoryChange,
+  onAddItem,
+  onRemoveItem,
+}) {
   const readyCount = items.filter(itemIsReady).length;
   const blocked = items.length - readyCount;
-  const [expanded, setExpanded] = useState(() =>
-    Object.fromEntries(items.map((item, idx) => [idx, !itemIsReady(item)]))
-  );
 
-  function toggleExpand(idx) {
-    setExpanded((prev) => ({ ...prev, [idx]: !prev[idx] }));
-  }
+  const qtySummary = useMemo(() => {
+    let kg = 0;
+    let nos = 0;
+    for (const item of items) {
+      const q = toNumber(item.quantity);
+      if (q <= 0) continue;
+      const isKg = item.quantity_type === 'kg' || String(item.unit || '').toLowerCase() === 'kg';
+      if (isKg) kg += q;
+      else nos += q;
+    }
+    const parts = [];
+    if (kg > 0) parts.push(`${kg.toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg`);
+    if (nos > 0) parts.push(`${nos.toLocaleString('en-IN', { maximumFractionDigits: 3 })} nos`);
+    return parts.join(' · ') || '—';
+  }, [items]);
 
   return (
-    <section className="mes-card girn-review-card">
-      <header className="girn-review-card-head">
-        <div>
-          <h3 className="form-page-section-title">Lines</h3>
-          <p className="girn-review-lead">
-            Link stocked lines · set qty · register.
-          </p>
-        </div>
-        <div className="girn-review-card-head-actions">
+    <section className="mes-card girn-edit-card">
+      <div className="girn-edit-table-head">
+        <h3 className="girn-edit-section-title">Line items</h3>
+        <div className="girn-edit-head-actions">
           <StatusBadge status={blocked ? 'ready' : 'completed'}>
             {readyCount}/{items.length} ready
           </StatusBadge>
-          <button type="button" className="neutral-button" onClick={onAddItem}>
-            <Plus size={15} />
-            Add
-          </button>
+          {!isOutsourceReturn ? (
+            <button
+              type="button"
+              className="mes-btn mes-btn-secondary mes-btn-sm"
+              onClick={onAddItem}
+            >
+              <Plus size={14} />
+              Add line
+            </button>
+          ) : null}
         </div>
-      </header>
+      </div>
 
       {blocked > 0 ? (
         <AlertBanner tone="amber">
-          {blocked} line{blocked === 1 ? '' : 's'} still need a link, description, or quantity.
+          {blocked} line{blocked === 1 ? ' needs' : 's need'} a linked master item or quantity.
         </AlertBanner>
       ) : null}
 
-      <div className="girn-review-items">
-        {items.map((item, idx) => {
-          const cfg = getCategoryConfig(item.item_category || 'raw_material');
-          const isOther = item.item_category === 'other';
-          const linked = Boolean(item.master_record_id || item.raw_material_id);
-          const ready = itemIsReady(item);
-          const open = expanded[idx] ?? !ready;
+      {items.length === 0 ? (
+        <EmptyState title="No line items" description="Add a line item to register this GIRN." />
+      ) : (
+        <div className="girn-edit-table-wrap">
+          <table className="girn-edit-table">
+            <thead>
+              <tr>
+                <th className="col-sno">#</th>
+                <th className="girn-edit-col-line">Item</th>
+                <th className="girn-edit-col-cat">Category</th>
+                <th className="girn-edit-col-master">
+                  {isOutsourceReturn ? 'Component (auto-linked)' : 'Linked master (stock)'}
+                </th>
+                <th className="girn-edit-col-qty is-num">Qty</th>
+                <th className="girn-edit-col-measure">Measure</th>
+                {!isOutsourceReturn ? <th className="girn-edit-col-act" aria-label="Actions" /> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item, idx) => {
+                const category = item.item_category || 'raw_material';
+                const cfg = getCategoryConfig(category);
+                const isOther = category === 'other';
+                const linked = Boolean(item.master_record_id || item.raw_material_id);
+                const ready = itemIsReady(item);
+                const autoLockedComponent =
+                  isOutsourceReturn && Boolean(outsourceShipment?.master_record_id);
+                const measureValue =
+                  item.quantity_type === 'kg' || String(item.unit || '').toLowerCase() === 'kg'
+                    ? 'kg'
+                    : 'number';
 
-          return (
-            <article
-              key={idx}
-              className={`girn-review-item${ready ? ' is-ready' : ' is-blocked'}${open ? ' is-open' : ''}`}
-            >
-              <button
-                type="button"
-                className="girn-review-item-summary"
-                onClick={() => toggleExpand(idx)}
-                aria-expanded={open}
-              >
-                <span className="girn-review-line-idx">{idx + 1}</span>
-                <div className="girn-review-line-body">
-                  <p className="girn-review-line-title">
-                    {item.item_description ||
-                      item.master_record_label ||
-                      item.raw_material_label ||
-                      item.rm_code ||
-                      `Item ${idx + 1}`}
-                  </p>
-                  <p className="girn-review-line-sub">
-                    {cfg.label}
-                    {' · '}
-                    {item.quantity || '—'} {item.unit || cfg.quantityType}
-                    {' · '}
-                    ₹{fmt(item.total_amount)}
-                  </p>
-                </div>
-                <StatusBadge status={ready ? 'completed' : 'overdue'}>
-                  {ready ? 'OK' : 'Needs fix'}
-                </StatusBadge>
-              </button>
-
-              {open ? (
-                <div className="girn-review-item-edit">
-                  <div className="girn-review-item-edit-top">
-                    <label>
-                      Category
-                      <select
-                        value={item.item_category || 'raw_material'}
-                        onChange={(e) => onCategoryChange(idx, e.target.value)}
-                      >
-                        {CATEGORY_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {items.length > 1 ? (
-                      <button
-                        type="button"
-                        className="neutral-button"
-                        onClick={() => onRemoveItem(idx)}
-                      >
-                        <Trash2 size={14} />
-                        Remove
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {!isOther && cfg.masterSlug ? (
-                    <label className="girn-review-match">
-                      <span className="field-label">Match {cfg.label.toLowerCase()}<ReqMark /></span>
-                      <MasterItemSelect
-                        masterSlug={cfg.masterSlug}
-                        category={item.item_category}
-                        value={item.master_record_id || item.raw_material_id}
-                        label={item.master_record_label || item.raw_material_label}
-                        onChange={(mapped) => onMasterSelect(idx, mapped)}
-                      />
-                    </label>
-                  ) : null}
-
-                  {isOther ? (
-                    <label className="girn-review-match">
-                      <span className="field-label">Description<ReqMark /></span>
+                return (
+                  <tr key={idx} className={!ready ? 'is-blocked' : undefined}>
+                    <td className="col-sno">{idx + 1}</td>
+                    <td className="girn-edit-col-line">
                       <input
                         type="text"
-                        value={item.item_description}
+                        className="invoice-recheck-input"
+                        value={item.item_description || item.rm_code || ''}
                         onChange={(e) => onItemChange(idx, 'item_description', e.target.value)}
-                        autoFocus={!item.item_description}
+                        placeholder="Item description"
+                        aria-label={`Line ${idx + 1} description`}
                       />
-                    </label>
-                  ) : null}
-
-                  <div className="girn-review-qty-row">
-                    <label>
-                      <span className="field-label">Qty<ReqMark /></span>
+                    </td>
+                    <td className="girn-edit-col-cat">
+                      {isOutsourceReturn ? (
+                        <span className="invoice-soft-tag is-muted">Component</span>
+                      ) : (
+                        <select
+                          className="invoice-recheck-select"
+                          value={category}
+                          onChange={(e) => onCategoryChange(idx, e.target.value)}
+                          aria-label={`Line ${idx + 1} category`}
+                        >
+                          {CATEGORY_OPTIONS.filter((opt) => opt.value !== 'component').map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                    <td className="girn-edit-col-master">
+                      {autoLockedComponent ? (
+                        <div className="girn-edit-auto-chip">
+                          <span>{item.master_record_label || outsourceShipment.component_label || 'Component'}</span>
+                        </div>
+                      ) : !isOther && cfg.masterSlug ? (
+                        <div>
+                          <MasterItemSelect
+                            key={`${idx}-${category}-${cfg.masterSlug}`}
+                            masterSlug={cfg.masterSlug}
+                            category={category}
+                            value={item.master_record_id || item.raw_material_id}
+                            label={item.master_record_label || item.raw_material_label}
+                            onChange={(mapped) => onMasterSelect(idx, mapped)}
+                          />
+                          {!linked ? (
+                            <div className="girn-edit-cell-hint">
+                              Link {cfg.label.toLowerCase()} to track stock
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <span className="muted">Not stocked</span>
+                      )}
+                    </td>
+                    <td className="girn-edit-col-qty">
                       <input
                         type="number"
                         min="0"
                         step="any"
+                        className="invoice-recheck-input invoice-recheck-input-num"
                         value={item.quantity}
                         onChange={(e) => onItemChange(idx, 'quantity', e.target.value)}
+                        aria-label={`Line ${idx + 1} quantity`}
                       />
-                    </label>
-                    <label>
-                      Unit
-                      <input
-                        type="text"
-                        value={item.unit}
-                        onChange={(e) => onItemChange(idx, 'unit', e.target.value)}
-                        placeholder={cfg.quantityType === 'kg' ? 'kg' : 'nos'}
-                      />
-                    </label>
-                    <label>
-                      Rate
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={item.unit_rate}
-                        onChange={(e) => onItemChange(idx, 'unit_rate', e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      GST %
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={item.vat_percentage}
-                        onChange={(e) => onItemChange(idx, 'vat_percentage', e.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  {!isOther && item.item_category === 'raw_material' && linked ? (
-                    <div className="girn-review-qty-row">
-                      <label>
-                        Grade
-                        <input
-                          type="text"
-                          value={item.grade}
-                          onChange={(e) => onItemChange(idx, 'grade', e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        Inventory #
-                        <input
-                          type="text"
-                          value={item.inventory_number}
-                          onChange={(e) => onItemChange(idx, 'inventory_number', e.target.value)}
-                        />
-                      </label>
-                    </div>
-                  ) : null}
-
-                  {!isOther && !linked ? (
-                    <p className="girn-review-inline-warn">
-                      Link a master record to continue.
-                    </p>
-                  ) : null}
-
-                  <div className="girn-review-item-totals">
-                    <span>
-                      Amount <strong>₹{fmt(item.amount)}</strong>
-                    </span>
-                    <span>
-                      GST <strong>₹{fmt(item.vat_amount)}</strong>
-                    </span>
-                    <span>
-                      Total <strong>₹{fmt(item.total_amount)}</strong>
-                    </span>
-                  </div>
-                </div>
-              ) : null}
-            </article>
-          );
-        })}
-      </div>
-
-      <div className="girn-review-line-footer">
-        <span>{items.length} line{items.length === 1 ? '' : 's'}</span>
-        <strong>₹{fmt(grandTotal)}</strong>
-      </div>
+                    </td>
+                    <td className="girn-edit-col-measure">
+                      <select
+                        className="invoice-recheck-select"
+                        value={measureValue}
+                        onChange={(e) => onMeasureChange(idx, e.target.value)}
+                        aria-label={`Line ${idx + 1} stock measure`}
+                      >
+                        <option value="kg">kg</option>
+                        <option value="number">nos</option>
+                      </select>
+                    </td>
+                    {!isOutsourceReturn ? (
+                      <td className="girn-edit-col-act">
+                        {items.length > 1 ? (
+                          <button
+                            type="button"
+                            className="mes-btn mes-btn-secondary mes-btn-sm"
+                            onClick={() => onRemoveItem(idx)}
+                            aria-label={`Remove line ${idx + 1}`}
+                            title="Remove line"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ) : null}
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="girn-edit-table-footer">
+            <span>
+              {items.length} line{items.length === 1 ? '' : 's'}
+            </span>
+            <strong>Total received: {qtySummary}</strong>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -685,13 +540,13 @@ function ReviewActions({
       ) : (
         <p className="girn-review-ready-hint">
           <Check size={14} strokeWidth={3} />
-          Ready — register now
+          Ready to register
         </p>
       )}
       <div className="girn-review-actions">
         <button
           type="button"
-          className="neutral-button"
+          className="mes-btn mes-btn-secondary"
           onClick={onBack}
           disabled={submitting || invoiceReviewConfirmed}
         >
@@ -700,37 +555,39 @@ function ReviewActions({
         <div className="girn-review-actions-end">
           <button
             type="button"
-            className="cancel-button"
+            className="mes-btn mes-btn-secondary"
             disabled={submitting}
             onClick={onCancel}
           >
             Cancel
           </button>
-          <button
-            type="button"
-            className="neutral-button"
-            disabled={!canRegister || submitting}
-            onClick={() => onRegister(false)}
-          >
-            {submitting ? 'Registering…' : 'Register only'}
-          </button>
           {!isOutsourceReturn ? (
-            <button
-              type="button"
-              className="primary-button"
-              disabled={!canRegister || submitting}
-              onClick={() => onRegisterAndSubmit(true)}
-            >
-              {submitting ? 'Submitting…' : 'Register & submit'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="mes-btn mes-btn-secondary"
+                disabled={!canRegister || submitting}
+                onClick={() => onRegister(false)}
+              >
+                {submitting ? 'Registering…' : 'Save draft'}
+              </button>
+              <button
+                type="button"
+                className="mes-btn mes-btn-primary"
+                disabled={!canRegister || submitting}
+                onClick={() => onRegisterAndSubmit(true)}
+              >
+                {submitting ? 'Submitting…' : 'Register & submit'}
+              </button>
+            </>
           ) : (
             <button
               type="button"
-              className="primary-button"
+              className="mes-btn mes-btn-primary"
               disabled={!canRegister || submitting}
               onClick={() => onRegister(false)}
             >
-              {submitting ? 'Registering…' : 'Register GIRN'}
+              {submitting ? 'Registering…' : 'Register Outsource GIRN'}
             </button>
           )}
         </div>
@@ -752,11 +609,18 @@ export default function CreateGIRNPage() {
   const reviewedFlag = searchParams.get('reviewed') || '';
   const isOutsourceReturn = Boolean(outsourceShipmentId);
 
+  const directToReview =
+    Boolean(invoiceIdFromQuery && reviewedFlag === '1') ||
+    Boolean(purchaseOrderId && !isOutsourceReturn);
+
   const [suppliers, setSuppliers] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [invoice, setInvoice] = useState(null);
   const [invoiceReviewConfirmed, setInvoiceReviewConfirmed] = useState(false);
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState(directToReview ? 2 : 1);
+  const [loadingDraft, setLoadingDraft] = useState(
+    Boolean(invoiceIdFromQuery && reviewedFlag === '1' && !location.state?.invoice)
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [outsourceShipment, setOutsourceShipment] = useState(null);
@@ -776,6 +640,8 @@ export default function CreateGIRNPage() {
   });
   const [items, setItems] = useState([{ ...EMPTY_ITEM }]);
   const reviewLoadedRef = useRef(false);
+  const outsourceShipmentRef = useRef(null);
+  const invoiceRef = useRef(null);
 
   const reviewReturnPath = useMemo(() => {
     const params = new URLSearchParams(searchParams);
@@ -786,6 +652,7 @@ export default function CreateGIRNPage() {
   }, [searchParams]);
 
   function applyReviewConfirmed(invoiceData, draftGirn = {}) {
+    invoiceRef.current = invoiceData;
     setInvoice(invoiceData);
     setInvoiceReviewConfirmed(true);
     setSupplierLocked(Boolean(draftGirn.supplier_id || invoiceData?.supplier_id));
@@ -803,18 +670,64 @@ export default function CreateGIRNPage() {
       outsource_shipment_id: prev.outsource_shipment_id || outsourceShipmentId || '',
       purchase_order_id: prev.purchase_order_id || purchaseOrderId || '',
     }));
+
+    // Outsource GIRN: always automatically take the Component record from the outsource shipment.
+    if (isOutsourceReturn && outsourceShipmentRef.current?.master_record_id) {
+      setItems([buildOutsourceComponentItem(outsourceShipmentRef.current, invoiceData)]);
+      setStep(2);
+      return;
+    }
+
+    const expType = String(invoiceData?.suppliers?.tally_expense_ledger_type || '').trim();
+    const supplierDefaultCategory =
+      expType === 'raw_material'
+        ? 'raw_material'
+        : expType === 'spares_and_tools'
+          ? 'tool'
+          : expType === 'consumable'
+            ? 'oil'
+            : null;
+
+    const resolveCategory = (rawCategory) => {
+      if (rawCategory && rawCategory !== 'other') return rawCategory;
+      return supplierDefaultCategory || rawCategory || 'raw_material';
+    };
+
     if (draftGirn.items?.length) {
-      setItems(normalizeDraftItems(draftGirn.items));
+      setItems(
+        normalizeDraftItems(
+          draftGirn.items.map((item) => {
+            const cat = resolveCategory(item.item_category);
+            const cfg = getCategoryConfig(cat);
+            return {
+              ...item,
+              item_category: cat,
+              quantity_type: item.quantity_type || cfg.quantityType,
+              unit: item.unit || (cfg.quantityType === 'kg' ? 'kg' : 'nos'),
+            };
+          })
+        )
+      );
     } else if (invoiceData?.line_items?.length) {
-      setItems(normalizeDraftItems(invoiceData.line_items.map((line) => ({
-        item_category: line.item_category || 'raw_material',
-        master_record_id: line.master_record_id,
-        master_record_label: line.master_record_label,
-        item_description: line.scanned_description || line.description,
-        quantity: line.quantity,
-        unit_rate: line.unit_price,
-        total_amount: line.total,
-      }))));
+      setItems(
+        normalizeDraftItems(
+          invoiceData.line_items.map((line) => {
+            const cat = resolveCategory(line.item_category);
+            const cfg = getCategoryConfig(cat);
+            return {
+              item_category: cat,
+              quantity_type: cfg.quantityType,
+              unit: line.unit || (cfg.quantityType === 'kg' ? 'kg' : 'nos'),
+              master_record_id: line.master_record_id,
+              master_record_label: line.master_record_label,
+              item_description: line.scanned_description || line.description,
+              quantity: line.quantity,
+              unit_rate: line.unit_price,
+              total_amount: line.total,
+            };
+          })
+        )
+      );
     }
     setStep(2);
   }
@@ -841,23 +754,42 @@ export default function CreateGIRNPage() {
     if (!invoiceIdFromQuery || reviewedFlag !== '1' || state?.invoice) return;
 
     let cancelled = false;
+    setLoadingDraft(true);
     (async () => {
       try {
-        const { data } = await api.get(`/invoices/${invoiceIdFromQuery}`);
+        const mode = isOutsourceReturn ? 'outsource' : 'standard';
+        const { data } = await api.get(
+          `/girn/draft-from-invoice/${encodeURIComponent(invoiceIdFromQuery)}?mode=${mode}`
+        );
         if (cancelled || !data.invoice) return;
-        if (data.invoice.review_status !== 'confirmed') {
-          navigate(
-            `/invoices/${invoiceIdFromQuery}/review?context=girn&return=${encodeURIComponent(reviewReturnPath)}`,
-            { replace: true }
-          );
+        reviewLoadedRef.current = true;
+        applyReviewConfirmed(data.invoice, data.draft_girn || {});
+      } catch (err) {
+        if (cancelled) return;
+        const status = err.response?.status;
+        if (status === 422 || status === 409) {
+          setError(err.response?.data?.error || 'Unable to register GIRN for this invoice.');
           return;
         }
-        reviewLoadedRef.current = true;
-        applyReviewConfirmed(data.invoice, {});
-      } catch (err) {
-        if (!cancelled) {
-          setError(err.response?.data?.error || 'Unable to load confirmed invoice.');
+        try {
+          const { data } = await api.get(`/invoices/${invoiceIdFromQuery}`);
+          if (cancelled || !data.invoice) return;
+          if (data.invoice.review_status !== 'confirmed') {
+            navigate(
+              `/invoices/${invoiceIdFromQuery}/review?context=girn&return=${encodeURIComponent(reviewReturnPath)}`,
+              { replace: true }
+            );
+            return;
+          }
+          reviewLoadedRef.current = true;
+          applyReviewConfirmed(data.invoice, {});
+        } catch (fallbackErr) {
+          if (!cancelled) {
+            setError(fallbackErr.response?.data?.error || 'Unable to load confirmed invoice.');
+          }
         }
+      } finally {
+        if (!cancelled) setLoadingDraft(false);
       }
     })();
 
@@ -908,6 +840,7 @@ export default function CreateGIRNPage() {
         const { data } = await api.get(`/production/outsource/shipments/${outsourceShipmentId}`);
         const shipment = data.shipment;
         if (cancelled || !shipment) return;
+        outsourceShipmentRef.current = shipment;
         setOutsourceShipment(shipment);
         setSupplierLocked(!!shipment.supplier_id);
         setHeader((prev) => ({
@@ -918,17 +851,7 @@ export default function CreateGIRNPage() {
           po_reference: shipment.shipment_number || queryPoReference || prev.po_reference,
         }));
         if (shipment.master_record_id || shipment.sent_qty_total) {
-          setItems([
-            calcItem({
-              ...EMPTY_ITEM,
-              item_category: 'component',
-              quantity_type: 'number',
-              master_record_id: shipment.master_record_id || null,
-              master_record_label: shipment.component_label || '',
-              item_description: shipment.component_label || '',
-              quantity: String(shipment.sent_qty_total || ''),
-            }),
-          ]);
+          setItems([buildOutsourceComponentItem(shipment, invoiceRef.current)]);
         }
       } catch (err) {
         if (!cancelled) {
@@ -1006,11 +929,13 @@ export default function CreateGIRNPage() {
       const next = [...prev];
       next[idx] = calcItem({
         ...EMPTY_ITEM,
+        item_description: next[idx].item_description,
         quantity: next[idx].quantity,
         unit_rate: next[idx].unit_rate,
         vat_percentage: next[idx].vat_percentage,
         item_category: category,
         quantity_type: cfg.quantityType,
+        unit: cfg.quantityType === 'kg' ? 'kg' : 'nos',
       });
       return next;
     });
@@ -1021,6 +946,16 @@ export default function CreateGIRNPage() {
       const next = [...prev];
       const item = { ...next[idx], [field]: value };
       next[idx] = calcItem(item);
+      return next;
+    });
+  }
+
+  function handleMeasureChange(idx, measure) {
+    const qtyType = measure === 'kg' ? 'kg' : 'number';
+    const unit = qtyType === 'kg' ? 'kg' : 'nos';
+    setItems((prev) => {
+      const next = [...prev];
+      next[idx] = calcItem({ ...next[idx], quantity_type: qtyType, unit });
       return next;
     });
   }
@@ -1155,20 +1090,30 @@ export default function CreateGIRNPage() {
       {step === 1 ? (
         <section className="card bpo-setup-card">
           <div className="bpo-panel">
-            <h2>Scan supplier invoice</h2>
-            <p className="muted bpo-lead">Upload Invoice to register GIRN</p>
+            <h2>{isOutsourceReturn ? 'Scan outsource invoice' : 'Scan supplier invoice'}</h2>
+            <p className="muted bpo-lead">
+              {isOutsourceReturn
+                ? 'Upload the Labour Service invoice to register Outsource GIRN.'
+                : 'Upload a scanned invoice to register GIRN. For an already-confirmed invoice, open it in '}
+              {!isOutsourceReturn ? (
+                <Link to="/invoices" className="girn-inline-link">
+                  Purchase Invoices
+                </Link>
+              ) : null}
+              {!isOutsourceReturn ? ' and click Register GIRN.' : null}
+            </p>
 
             <div className="bpo-grid-2">
               <div>
                 <p className="component-detail-label">Received by</p>
-                <p className="bpo-step is-active">
+                <div className="bpo-step is-active">
                   <div className="sidebar-avatar">{initials}</div>
                   {selectedEmployee
                     ? `${selectedEmployee.full_name}${selectedEmployee.employee_code ? ` (${selectedEmployee.employee_code})` : ''}`
                     : user?.name
                       ? `${user.name}${user.code ? ` (${user.code})` : ''}`
                       : 'Not selected'}
-                </p>
+                </div>
               </div>
 
               <div>
@@ -1181,68 +1126,41 @@ export default function CreateGIRNPage() {
             </div>
           </div>
         </section>
+      ) : loadingDraft ? (
+        <section className="mes-card girn-edit-card">
+          <SkeletonList rows={3} />
+        </section>
       ) : (
         <div className="girn-review-step">
-          {invoice && !invoiceReviewConfirmed ? (
-            <section className="mes-card girn-review-card">
-              <header className="girn-review-card-head">
-                <div>
-                  <h3 className="form-page-section-title">Invoice added</h3>
-                  <p className="girn-review-lead">
-                    Invoice {invoice.invoice_number || invoice.id} is in Purchase Invoices.
-                  </p>
-                </div>
-                {invoice.file_url ? (
-                  <a
-                    href={mediaUrl(invoice.file_url)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="neutral-button"
-                  >
-                    <FileText size={15} />
-                    View scan
-                  </a>
-                ) : null}
-              </header>
-            </section>
-          ) : null}
-
-          {invoiceReviewConfirmed ? (
-            <GirnRegisterPanel
+          <div className="girn-edit-stack">
+            <GirnReviewHeader
               invoice={invoice}
               header={header}
-              items={items}
+              suppliers={suppliers}
               employees={employees}
               user={user}
+              supplierLocked={supplierLocked}
+              isOutsourceReturn={isOutsourceReturn}
+              outsourceShipment={outsourceShipment}
               onChange={handleHeaderChange}
+              onSupplierSelect={handleSupplierSelect}
               onReceivedByChange={(employeeId) =>
                 setHeader((prev) => ({ ...prev, received_by: employeeId }))
               }
             />
-          ) : (
-            <div className="girn-review">
-              <HeaderReview
-                header={header}
-                suppliers={suppliers}
-                employees={employees}
-                user={user}
-                onChange={handleHeaderChange}
-                onSupplierSelect={handleSupplierSelect}
-                supplierLocked={supplierLocked}
-                onReceivedByChange={(employeeId) =>
-                  setHeader((prev) => ({ ...prev, received_by: employeeId }))
-                }
-              />
-              <ItemsReview
-                items={items}
-                onItemChange={handleItemChange}
-                onMasterSelect={handleMasterSelect}
-                onCategoryChange={handleCategoryChange}
-                onAddItem={addItem}
-                onRemoveItem={removeItem}
-              />
-            </div>
-          )}
+
+            <GirnLineTable
+              items={items}
+              isOutsourceReturn={isOutsourceReturn}
+              outsourceShipment={outsourceShipment}
+              onItemChange={handleItemChange}
+              onMeasureChange={handleMeasureChange}
+              onMasterSelect={handleMasterSelect}
+              onCategoryChange={handleCategoryChange}
+              onAddItem={addItem}
+              onRemoveItem={removeItem}
+            />
+          </div>
 
           <ReviewActions
             canRegister={canRegister}

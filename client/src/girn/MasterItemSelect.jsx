@@ -185,6 +185,7 @@ export default function MasterItemSelect({
       portal
       clearable
       searchable
+      inlineSearch
     />
   );
 }

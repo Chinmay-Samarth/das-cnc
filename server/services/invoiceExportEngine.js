@@ -42,7 +42,7 @@ const LIST_SELECT_BASE = `
   tally_sync_status,
   tally_sync_error,
   tally_synced_at,
-  suppliers(name, GSTIN)
+  suppliers(name, GSTIN, tally_expense_ledger_type)
 `;
 
 const LIST_SELECT_WITH_UPLOADER = `
@@ -206,6 +206,7 @@ async function listInvoicesByDateRange({ from, to, includeLines = false } = {}) 
       has_girn: girns.length > 0,
       girn_id: primary?.id || null,
       girn_number: primary?.girn_number || null,
+      girn_source: primary?.source || null,
     };
   });
 }
@@ -416,13 +417,13 @@ async function loadGirnByInvoiceIds(invoiceIds) {
   if (!invoiceIds.length) return new Map();
   const { data, error } = await supabase
     .from('girns')
-    .select('id, girn_number, invoice_id, girn_items(item_description, rm_code, unit)')
+    .select('id, girn_number, invoice_id, source, girn_items(item_description, rm_code, unit)')
     .in('invoice_id', invoiceIds);
 
   if (error) {
     const fallback = await supabase
       .from('girns')
-      .select('id, girn_number, invoice_id')
+      .select('id, girn_number, invoice_id, source')
       .in('invoice_id', invoiceIds);
     if (fallback.error) throw httpError(fallback.error.message, 500);
     const map = new Map();

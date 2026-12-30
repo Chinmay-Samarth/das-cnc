@@ -89,20 +89,15 @@ export default function InvoiceRecheckLineTable({
               >
                 <td className="col-sno">{idx + 1}</td>
                 <td>
-                  {line.manual || !(line.scanned_description || line.description) ? (
-                    <input
-                      type="text"
-                      className="invoice-recheck-input"
-                      value={line.scanned_description || line.item_description || ''}
-                      onChange={(e) => onChange(idx, 'scanned_description', e.target.value)}
-                      placeholder="Invoice line"
-                      aria-label={`Invoice line ${idx + 1}`}
-                    />
-                  ) : (
-                    <>
-                      <div className="invoice-recheck-line-name">{line.scanned_description || line.description || '—'}</div>
-                    </>
-                  )}
+                  <input
+                    type="text"
+                    className="invoice-recheck-input"
+                    value={line.scanned_description || line.description || line.item_description || ''}
+                    onChange={(e) => onChange(idx, 'scanned_description', e.target.value)}
+                    placeholder="Invoice line"
+                    title={line.scanned_description || line.description || line.item_description || ''}
+                    aria-label={`Invoice line ${idx + 1}`}
+                  />
                 </td>
                 <td>
                   <select

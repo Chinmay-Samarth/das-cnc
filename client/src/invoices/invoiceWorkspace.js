@@ -30,8 +30,35 @@ export function isConfirmedApInvoice(invoice) {
   return status === 'due' || status === 'overdue' || status === 'paid';
 }
 
+export const STOCKABLE_EXPENSE_TYPES = new Set([
+  'raw_material',
+  'spares_and_tools',
+  'consumable',
+]);
+
+export function supplierExpenseType(invoice) {
+  return String(invoice?.suppliers?.tally_expense_ledger_type || '').trim() || null;
+}
+
+export function isOutsourcingInvoice(invoice) {
+  return supplierExpenseType(invoice) === 'labour_service';
+}
+
+export function isLabourOnlyInvoice(invoice) {
+  return supplierExpenseType(invoice) === 'labour';
+}
+
 export function isGirnDue(invoice) {
-  return isConfirmedApInvoice(invoice) && !invoice?.has_girn;
+  if (!isConfirmedApInvoice(invoice) || invoice?.has_girn) return false;
+  const expType = supplierExpenseType(invoice);
+  return Boolean(expType && STOCKABLE_EXPENSE_TYPES.has(expType));
+}
+
+export function canRegisterStandardGirn(invoice) {
+  if (!isConfirmedApInvoice(invoice) || invoice?.has_girn) return false;
+  const expType = supplierExpenseType(invoice);
+  if (!expType) return true; // untyped supplier: allow manual registration with hint
+  return STOCKABLE_EXPENSE_TYPES.has(expType);
 }
 
 export function isTallyUnsynced(invoice) {

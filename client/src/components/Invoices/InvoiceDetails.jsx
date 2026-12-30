@@ -18,6 +18,11 @@ import { formatDisplayDate, formatDisplayDateTime, toISODateString } from '../..
 import { useAuth } from '../../auth/authContext';
 import { SkeletonInvoiceDetails } from '../../components/mes';
 import { invoiceDocumentType, keepsNamedTaxKinds } from '../../invoices/invoiceFuelLine';
+import {
+  canRegisterStandardGirn,
+  isOutsourcingInvoice,
+  supplierExpenseType,
+} from '../../invoices/invoiceWorkspace';
 
 const STATUS_STYLES = {
   paid:       { bg: '#f0fdf4', color: '#16a34a', label: 'PAID' },
@@ -458,20 +463,30 @@ export default function InvoiceDetails() {
         </div>
 
         <div style={styles.headerActions}>
-          {invoice.status !== 'needs_review' &&
-          invoice.review_status !== 'needs_review' &&
-          invoice.status !== 'cancelled' &&
-          invoice.review_status !== 'superseded' &&
-          !invoice.has_girn ? (
+          {canRegisterStandardGirn(invoice) ? (
             <button
               type="button"
               style={styles.approveBtn}
+              title={
+                supplierExpenseType(invoice)
+                  ? 'Register Goods Inwards Receipt Note for this invoice'
+                  : 'Supplier expense type is not set yet — set it on the Supplier page to track GIRN due automatically'
+              }
               onClick={() =>
                 navigate(`/girn/create?invoice_id=${encodeURIComponent(invoice.id)}&reviewed=1`)
               }
             >
-              Register GIRN
+              Register GIRN{!supplierExpenseType(invoice) ? ' (set supplier type)' : ''}
             </button>
+          ) : null}
+          {isOutsourcingInvoice(invoice) && !invoice.girn_id ? (
+            <span
+              className="invoice-soft-tag is-muted"
+              title="Labour Service invoices are linked to Outsource GIRNs from the Outsourcing tab"
+              style={{ alignSelf: 'center', padding: '6px 10px' }}
+            >
+              Outsourcing
+            </span>
           ) : null}
           {invoice.girn_id ? (
             <button
@@ -479,7 +494,8 @@ export default function InvoiceDetails() {
               style={styles.downloadBtn}
               onClick={() => navigate(`/girn/${invoice.girn_id}`)}
             >
-              Open GIRN{invoice.girn_number ? ` ${invoice.girn_number}` : ''}
+              {invoice.girn_source === 'outsource_return' ? 'Open Outsource GIRN' : 'Open GIRN'}
+              {invoice.girn_number ? ` ${invoice.girn_number}` : ''}
             </button>
           ) : null}
           {canPay ? (

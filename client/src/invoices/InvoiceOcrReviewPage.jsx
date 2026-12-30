@@ -779,7 +779,10 @@ export default function InvoiceOcrReviewPage() {
     setLines((prev) => {
       const next = [...prev];
       const patch = { [field]: value };
-      if (field === 'scanned_description') patch.description = value;
+      if (field === 'scanned_description') {
+        patch.description = value;
+        patch.item_description = value;
+      }
       if (field === 'item_description' && !String(next[idx].scanned_description || '').trim()) {
         patch.description = value;
         patch.scanned_description = value;
