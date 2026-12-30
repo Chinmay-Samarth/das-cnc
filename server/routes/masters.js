@@ -655,13 +655,15 @@ router.post('/:slug/records', upload.any(), wrap(async (req, res) => {
  
     if (field.field_type === 'file') {
       row.file_url = uploaded.url
+      row.value = uploaded.name || null
     } else {
-      // multi_file — collect all files for this field
+      // multi_file — collect all files for this field (preserve original filename)
+      const entry = { url: uploaded.url, name: uploaded.name, size: uploaded.size }
       const existing = flatInserts.find(r => r.field_id === field.id)
       if (existing) {
-        existing.file_urls.push(uploaded.url)
+        existing.file_urls.push(entry)
       } else {
-        row.file_urls = [uploaded.url]
+        row.file_urls = [entry]
         flatInserts.push(row)
       }
     }
@@ -803,8 +805,8 @@ for (const file of files) {
   const field = fieldMap[`${sectionSlug}__${fieldSlug}`]
   if (!field) continue
   const uploaded = await uploadFile(file, master.slug)
-  if (!filesByField[field.id]) filesByField[field.id] = { field, urls: [] }
-  filesByField[field.id].urls.push(uploaded.url)
+  if (!filesByField[field.id]) filesByField[field.id] = { field, entries: [] }
+  filesByField[field.id].entries.push({ url: uploaded.url, name: uploaded.name, size: uploaded.size })
 }
 
 // removed_files: { section_slug: { field_slug: [url, ...] } } for flat multi_file fields
@@ -814,19 +816,21 @@ for (const [sectionSlug, fields] of Object.entries(body.removed_files || {})) {
     if (field?.field_type !== 'multi_file') continue
     const removed = urlSet(list)
     if (!removed.size) continue
-    if (!filesByField[field.id]) filesByField[field.id] = { field, urls: [] }
+    if (!filesByField[field.id]) filesByField[field.id] = { field, entries: [] }
     filesByField[field.id].removed = removed
   }
 }
 
 // Now one upsert row per field
-for (const [fieldId, { field, urls, removed }] of Object.entries(filesByField)) {
+for (const [fieldId, { field, entries, removed }] of Object.entries(filesByField)) {
   const row = { record_id: id, field_id: fieldId }
   if (field.field_type === 'file') {
     // single file — last upload wins
-    row.file_url = urls[urls.length - 1]
+    const last = entries[entries.length - 1]
+    row.file_url = last.url
+    row.value = last.name || null
   } else {
-    // multi_file — fetch once, drop removed files, append all new urls together
+    // multi_file — fetch once, drop removed files, append all new entries together
     const { data: existingVal, error: existingErr } = await supabase
       .from('record_values')
       .select('file_urls')
@@ -835,7 +839,7 @@ for (const [fieldId, { field, urls, removed }] of Object.entries(filesByField)) 
       .maybeSingle()
     if (existingErr) throw { status: 500, message: existingErr.message }
     const preserved = (existingVal?.file_urls || []).filter((entry) => !removed?.has(storedFileUrl(entry)))
-    row.file_urls = [...preserved, ...urls]
+    row.file_urls = [...preserved, ...entries]
   }
   flatUpserts.push(row)
 }
@@ -945,6 +949,113 @@ for (const [fieldId, { field, urls, removed }] of Object.entries(filesByField)) 
   return res.status(200).json({ id })
 }))
  
+// PATCH /api/masters/:slug/records/:id/rename-file
+// Rename display filename for a single-file or multi-file attachment on a master record
+router.patch('/:slug/records/:id/rename-file', wrap(async (req, res) => {
+  const { id } = req.params
+  const rawUrl = String(req.body?.file_url || '').trim()
+  const rawName = String(req.body?.new_name || '').trim().replace(/[\\/]+/g, ' ').trim()
+
+  if (!rawUrl || !rawName) {
+    return res.status(400).json({ error: 'file_url and new_name are required' })
+  }
+
+  // Strip query string (?access_token=...) and local origin prefix to match stored URL
+  const normalizeUrl = (u) => {
+    const clean = String(u || '').split(/[?#]/)[0]
+    const mediaIdx = clean.indexOf('/api/media/file/')
+    return mediaIdx >= 0 ? clean.slice(mediaIdx) : clean
+  }
+  const targetNorm = normalizeUrl(rawUrl)
+
+  const extMatch = targetNorm.match(/(\.[a-z0-9]{1,8})$/i)
+  const origExt = extMatch ? extMatch[1] : ''
+  const finalName =
+    origExt && !rawName.toLowerCase().endsWith(origExt.toLowerCase())
+      ? `${rawName}${origExt}`
+      : rawName
+
+  // 1. Check flat record_values
+  const { data: flatRows, error: flatErr } = await supabase
+    .from('record_values')
+    .select('id, field_id, file_url, file_urls')
+    .eq('record_id', id)
+  if (flatErr) throw { status: 500, message: flatErr.message }
+
+  for (const row of flatRows || []) {
+    if (row.file_url && normalizeUrl(row.file_url) === targetNorm) {
+      const { error: updErr } = await supabase
+        .from('record_values')
+        .update({ value: finalName })
+        .eq('id', row.id)
+      if (updErr) throw { status: 500, message: updErr.message }
+      return res.json({ ok: true, name: finalName, file_url: row.file_url })
+    }
+    if (Array.isArray(row.file_urls) && row.file_urls.length) {
+      let matchedUrl = null
+      const nextList = row.file_urls.map((entry) => {
+        const u = storedFileUrl(entry)
+        if (u && normalizeUrl(u) === targetNorm) {
+          matchedUrl = u
+          const size = typeof entry === 'object' && entry?.size ? entry.size : undefined
+          return size ? { url: u, name: finalName, size } : { url: u, name: finalName }
+        }
+        return entry
+      })
+      if (matchedUrl) {
+        const { error: updErr } = await supabase
+          .from('record_values')
+          .update({ file_urls: nextList })
+          .eq('id', row.id)
+        if (updErr) throw { status: 500, message: updErr.message }
+        return res.json({ ok: true, name: finalName, file_url: matchedUrl })
+      }
+    }
+  }
+
+  // 2. Check repeatable record_section_values
+  const { data: secRows, error: secErr } = await supabase
+    .from('record_section_rows')
+    .select('id, record_section_values(id, file_url, file_urls)')
+    .eq('record_id', id)
+  if (secErr) throw { status: 500, message: secErr.message }
+
+  for (const sRow of secRows || []) {
+    for (const cell of sRow.record_section_values || []) {
+      if (cell.file_url && normalizeUrl(cell.file_url) === targetNorm) {
+        const { error: updErr } = await supabase
+          .from('record_section_values')
+          .update({ value: finalName })
+          .eq('id', cell.id)
+        if (updErr) throw { status: 500, message: updErr.message }
+        return res.json({ ok: true, name: finalName, file_url: cell.file_url })
+      }
+      if (Array.isArray(cell.file_urls) && cell.file_urls.length) {
+        let matchedUrl = null
+        const nextList = cell.file_urls.map((entry) => {
+          const u = storedFileUrl(entry)
+          if (u && normalizeUrl(u) === targetNorm) {
+            matchedUrl = u
+            const size = typeof entry === 'object' && entry?.size ? entry.size : undefined
+            return size ? { url: u, name: finalName, size } : { url: u, name: finalName }
+          }
+          return entry
+        })
+        if (matchedUrl) {
+          const { error: updErr } = await supabase
+            .from('record_section_values')
+            .update({ file_urls: nextList })
+            .eq('id', cell.id)
+          if (updErr) throw { status: 500, message: updErr.message }
+          return res.json({ ok: true, name: finalName, file_url: matchedUrl })
+        }
+      }
+    }
+  }
+
+  return res.status(404).json({ error: 'Attachment not found on this record' })
+}))
+
 // DELETE /api/masters/:slug/records/:id
 router.delete('/:slug/records/:id', wrap(async (req, res) => {
   const master = await getMaster(req.params.slug)

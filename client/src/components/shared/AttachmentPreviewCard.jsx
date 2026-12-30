@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Download, ExternalLink, FileSpreadsheet, FileText, Image as ImageIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Download, ExternalLink, FileSpreadsheet, FileText, Image as ImageIcon, Pencil } from 'lucide-react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { mediaUrl } from '../../utils/mediaUrl';
 
@@ -104,18 +104,40 @@ export default function AttachmentPreviewCard({
   file,
   name: explicitName,
   onImageClick,
+  onRename,
 }) {
   const [pdfFailed, setPdfFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [renaming, setRenaming] = useState(false);
 
   const url = extractUrl(file);
-  const name = explicitName || extractFileName(file);
+  const initialName = explicitName || extractFileName(file);
+  const [displayName, setDisplayName] = useState(initialName);
+
+  useEffect(() => {
+    setDisplayName(initialName);
+  }, [initialName]);
+
+  const name = displayName;
   const sizeLabel = formatBytes(typeof file === 'object' ? file?.size : null);
   const kind = fileKind(url, name);
   const ext = fileExtensionLabel(kind, name, url);
 
   if (!url) return null;
+
+  async function handleRename(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!onRename || renaming) return;
+    setRenaming(true);
+    try {
+      const nextName = await onRename(url, name);
+      if (nextName) setDisplayName(nextName);
+    } finally {
+      setRenaming(false);
+    }
+  }
 
   function handleOpen() {
     if (kind === 'image' && onImageClick) {
@@ -233,6 +255,18 @@ export default function AttachmentPreviewCard({
           >
             <Download size={15} strokeWidth={2} />
           </button>
+          {onRename ? (
+            <button
+              type="button"
+              className="gmail-att-action-btn"
+              onClick={handleRename}
+              disabled={renaming}
+              title="Rename"
+              aria-label={`Rename ${name}`}
+            >
+              <Pencil size={14} strokeWidth={2} />
+            </button>
+          ) : null}
           <a
             href={url}
             target="_blank"
@@ -250,7 +284,7 @@ export default function AttachmentPreviewCard({
   );
 }
 
-export function AttachmentPreviewGrid({ files = [], onImageClick }) {
+export function AttachmentPreviewGrid({ files = [], onImageClick, onRename }) {
   if (!files.length) return null;
   return (
     <div className="gmail-att-grid">
@@ -261,6 +295,7 @@ export function AttachmentPreviewGrid({ files = [], onImageClick }) {
             key={key}
             file={file}
             onImageClick={onImageClick}
+            onRename={onRename}
           />
         );
       })}

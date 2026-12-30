@@ -18,6 +18,7 @@ import { ImageIcon, Pencil } from 'lucide-react'
 import { formatDisplayDate } from '../utils/dateFormat'
 import { mediaUrl, mediaFileEntry } from '../utils/mediaUrl'
 import { PageHeader, SkeletonDetail, SkeletonList, SlidingPillBar } from '../components/mes'
+import { appAlert, appPrompt } from '../components/dialog'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -32,8 +33,8 @@ function formatValue(field, cell) {
     if (!cell.file_url) return '—'
     const isImage = /\.(png|jpg|jpeg|gif|webp)$/i.test(cell.file_url)
     return isImage
-      ? { type: 'image', url: mediaUrl(cell.file_url) }
-      : { type: 'file', url: mediaUrl(cell.file_url), name: 'View file' }
+      ? { type: 'image', url: mediaUrl(cell.file_url), name: cell.value || undefined }
+      : { type: 'file', url: mediaUrl(cell.file_url), name: cell.value || undefined }
   }
 
   if (field.field_type === 'multi_file') {
@@ -54,7 +55,7 @@ function formatValue(field, cell) {
 
 // ─── Cell renderer ────────────────────────────────────────────────────────────
 
-function CellValue({ formatted }) {
+function CellValue({ formatted, onRename }) {
   const [lightBox, setLightBox] = useState(null)
 
   if (typeof formatted === 'string' || formatted === '—') {
@@ -67,6 +68,7 @@ function CellValue({ formatted }) {
         <AttachmentPreviewCard
           file={{ url: formatted.url, name: formatted.name }}
           onImageClick={(img) => setLightBox(img)}
+          onRename={onRename}
         />
         {lightBox ? (
           <ImageLightbox
@@ -85,6 +87,7 @@ function CellValue({ formatted }) {
         <AttachmentPreviewGrid
           files={formatted.files}
           onImageClick={(img) => setLightBox(img)}
+          onRename={onRename}
         />
         {lightBox ? (
           <ImageLightbox
@@ -102,7 +105,7 @@ function CellValue({ formatted }) {
 
 // ─── Flat section ─────────────────────────────────────────────────────────────
 
-function FlatSectionView({ section, flatValues }) {
+function FlatSectionView({ section, flatValues, onRename }) {
   const sectionData = flatValues[section.slug] || {}
 
   return (
@@ -115,7 +118,7 @@ function FlatSectionView({ section, flatValues }) {
         return (
           <div key={field.id} className={`mrd-field${isFull ? ' mrd-full' : ''}`}>
             <div className="employee-detail-label">{field.label}</div>
-            <div className="employee-detail-value"><CellValue formatted={formatted} /></div>
+            <div className="employee-detail-value"><CellValue formatted={formatted} onRename={onRename} /></div>
           </div>
         )
       })}
@@ -125,7 +128,7 @@ function FlatSectionView({ section, flatValues }) {
 
 // ─── Repeatable section ───────────────────────────────────────────────────────
 
-function RepeatableSectionView({ section, repeatableValues }) {
+function RepeatableSectionView({ section, repeatableValues, onRename }) {
   const rows = repeatableValues[section.slug] || []
 
   if (rows.length === 0) {
@@ -153,7 +156,7 @@ function RepeatableSectionView({ section, repeatableValues }) {
               {section.fields.map(field => {
                 const cell      = row[field.slug]
                 const formatted = formatValue(field, cell)
-                return <td key={field.id}><CellValue formatted={formatted} /></td>
+                return <td key={field.id}><CellValue formatted={formatted} onRename={onRename} /></td>
               })}
             </tr>
           ))}
@@ -410,6 +413,31 @@ export default function MasterRecordDetailPage() {
   const isCommercialsSection =
     activeSection?.slug === 'commercials' || activeSection?.slug === 'sources'
 
+  async function handleRenameFile(fileUrl, currentName) {
+    const next = await appPrompt({
+      title: 'Rename file',
+      message: 'Enter a new display name (extension is preserved automatically).',
+      defaultValue: currentName || '',
+      confirmLabel: 'Rename',
+    })
+    const trimmed = String(next || '').trim()
+    if (!trimmed || trimmed === currentName) return null
+    try {
+      const { data } = await api.patch(`/masters/${slug}/records/${id}/rename-file`, {
+        file_url: fileUrl,
+        new_name: trimmed,
+      })
+      return data?.name || trimmed
+    } catch (err) {
+      await appAlert({
+        title: 'Rename failed',
+        message: err.response?.data?.error || 'Unable to rename file.',
+        tone: 'danger',
+      })
+      return null
+    }
+  }
+
   return (
     <main className="mes-shell employee-shell mrd-page">
       <PageHeader
@@ -566,9 +594,9 @@ export default function MasterRecordDetailPage() {
               repeatableRows={repValues[activeSection.slug] || []}
             />
           ) : activeSection.is_repeatable ? (
-            <RepeatableSectionView section={activeSection} repeatableValues={repValues} />
+            <RepeatableSectionView section={activeSection} repeatableValues={repValues} onRename={handleRenameFile} />
           ) : (
-            <FlatSectionView section={activeSection} flatValues={flatValues} />
+            <FlatSectionView section={activeSection} flatValues={flatValues} onRename={handleRenameFile} />
           )}
         </div>
       ) : null}
