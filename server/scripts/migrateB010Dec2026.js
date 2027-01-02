@@ -426,6 +426,42 @@ async function main() {
     }
   }
 
+  // 8e. Ensure all operators who signed/completed ops are assigned to their respective work centers
+  const wcPairs = new Map(); // empId -> Map(wcId -> count)
+  for (const [, meta] of lotEventsMeta.entries()) {
+    for (const ev of meta.completionEvents) {
+      const empId = resolveEmpId(ev);
+      const node = nodeBySeq.get(mapEventToSeq(ev));
+      if (!empId || !node?.work_center_id) continue;
+      if (!wcPairs.has(empId)) wcPairs.set(empId, new Map());
+      const m = wcPairs.get(empId);
+      m.set(node.work_center_id, (m.get(node.work_center_id) || 0) + 1);
+    }
+  }
+  const { data: existingEwc } = await db
+    .from('employee_work_centers')
+    .select('employee_id, work_center_id, is_primary');
+  const existingEwcSet = new Set((existingEwc || []).map((r) => `${r.employee_id}|${r.work_center_id}`));
+  const hasPrimarySet = new Set((existingEwc || []).filter((r) => r.is_primary).map((r) => r.employee_id));
+  const ewcToInsert = [];
+  for (const [empId, wcMap] of wcPairs.entries()) {
+    const sorted = [...wcMap.entries()].sort((a, b) => b[1] - a[1]);
+    sorted.forEach(([wcId], idx) => {
+      const key = `${empId}|${wcId}`;
+      if (!existingEwcSet.has(key)) {
+        ewcToInsert.push({
+          employee_id: empId,
+          work_center_id: wcId,
+          is_primary: idx === 0 && !hasPrimarySet.has(empId),
+        });
+      }
+    });
+  }
+  if (ewcToInsert.length) {
+    const { error: ewcErr } = await db.from('employee_work_centers').insert(ewcToInsert);
+    if (ewcErr) throw new Error(`Failed assigning employee_work_centers: ${ewcErr.message}`);
+  }
+
   // 9. Re-sync RM inventory_stock from inventory_ledger
   const rmSynced = await syncStockFromLedger('raw_material', rmEdge.child_element_id, null);
 
