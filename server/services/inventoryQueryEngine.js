@@ -540,9 +540,15 @@ async function getComponentPipeline(masterRecordId) {
     };
   });
 
+  const { data: allComponentLots, error: allLotsErr } = await supabase
+    .from('production_lots')
+    .select('id')
+    .eq('master_record_id', masterRecordId);
+  if (allLotsErr) throw allLotsErr;
+
   const rawMaterial = await loadRawMaterialSummary(
     masterRecordId,
-    (cards || []).map((c) => c.id)
+    [...(cards || []).map((c) => c.id), ...(allComponentLots || []).map((l) => l.id)]
   );
 
   const finishedQty = roundQty((fgRows || []).reduce((s, r) => s + toNumber(r.current_stock), 0));

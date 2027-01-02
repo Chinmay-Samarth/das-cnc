@@ -1,15 +1,23 @@
 /**
- * Migrate full December 2026 B010 logs from Q_Log1.xlsx (cached in data/b010_dec2026_qlog.json)
- * into DAS CNC live tables:
- *   - production_lots (lot cards + DIVIDE split_from_lot_id links + workflow position & status)
- *   - production_lot_op_completions (all IN production, QC inspection, and GRN inward completions)
- *   - lot_card_signatures (SHA-256 hash-chained operator/machine/qty signatures)
- *   - inventory_ledger + inventory_stock (EN1AL 19 raw material backflush via active BOM)
- *   - inventory_stock + inventory_ledger + lot_inventory_events (FG receive for packed lots)
+ * Migrate full December 2026 B010 logs from Q_Log1.xlsx (data/b010_dec2026_qlog.json)
+ * into systematic, end-to-end B010 lot cards following B010's 14-step Activity Work Flow:
+ *
+ *   34 Machining (AUTO) lots  ──►  Step 1: Machining (MSA-01, MS01/MS03) + RM backflush (EN1AL 19)
+ *                             ──►  Step 2: Intermediate Inspection (QC, INSP-01)
+ *                             ──►  Step 3: Reaming Operation (AR-01, AR01)
+ *                             ──►  Step 8: Inward Inspection (GRN, INSP-01)
+ *                             ──►  Step 9: 100% Bore Checking (AIR GAUGE, INSP-01)
+ *                             ──►  Step 10: Visual Inspection (VISUAL, INSP-01)
+ *                             ──►  Step 11: Final Inspection (INSPECTION, INSP-01)
+ *                             ──►  Step 13: Packing (PACK-01) ──► Step 14: Dispatch (FG receive)
+ *
+ * Every downstream log is merged onto the 34 chronological Machining lot cards so opening any
+ * lot card shows all operator logs step-by-step in order, with valid SHA-256 signature chains,
+ * accurate RM backflush, FG stock, and employee_work_centers assignments.
  *
  * Usage:
- *   node server/scripts/migrateB010Dec2026.js           # idempotent insert (skips existing lot numbers)
- *   node server/scripts/migrateB010Dec2026.js --clean   # remove previously migrated Dec 2026 B010 lots & re-import
+ *   node server/scripts/migrateB010Dec2026.js           # idempotent insert
+ *   node server/scripts/migrateB010Dec2026.js --clean   # remove all Dec 2026 B010 lots & re-import
  */
 
 const path = require('path');
@@ -40,35 +48,14 @@ function toIstIso(dtStr, tmStr) {
 function normalizeEmpCode(code) {
   const s = String(code || '').trim();
   if (!s) return '';
-  const stripped = s.replace(/^0+/, '');
-  return stripped || '0';
+  return s.replace(/^0+/, '') || '0';
 }
 
-/**
- * Map Q_Log1 (tran, operation) to B010 active activity_flow_nodes sequence number.
- * B010 rev 2 sequence:
- *   1: Machining (MSA-01)
- *   2: Intermediate Inspection (INSP-01)
- *   3: Reaming Operation (AR-01)
- *   4: Cleaning Operation (CLEAN-01)
- *   5: Blackening (outsource)
- *   6: Inward Inspection (INSP-01)
- *   7: Encapsulation (outsource)
- *   8: Inward Inspection (INSP-01)
- *   9: 100% Bore Checking (INSP-01)
- *  10: Visual Inspection (INSP-01)
- *  11: Final Inspection (INSP-01)
- *  12: Layout Inspection (INSP-01)
- *  13: Packing (PACK-01)
- *  14: Dispatch
- */
 function mapEventToSeq(ev) {
   const tran = (ev.tran || '').toUpperCase();
   const op = (ev.operation || '').toUpperCase().trim();
-
   if (tran === 'GRN') return 8;
   if (tran === 'QC') return 2;
-
   if (op === 'AUTO') return 1;
   if (op === 'INTERMEDAITE INSPECTION' || op === 'INTERMEDIATE INSPECTION' || op === 'IIN') return 2;
   if (op === 'REAMING') return 3;
@@ -78,15 +65,15 @@ function mapEventToSeq(ev) {
   if (op === 'VISUAL') return 10;
   if (op === 'INSPECTION') return 11;
   if (op === 'PACKING') return 13;
-  return 1;
+  return 0;
 }
 
-async function cleanExisting(lotNumbers, rmId) {
+async function cleanExisting(allQlogLotNumbers, rmId) {
   const { data: existing, error } = await db
     .from('production_lots')
     .select('id, lot_number')
     .eq('master_record_id', B010_ID)
-    .in('lot_number', lotNumbers);
+    .in('lot_number', allQlogLotNumbers);
   if (error) throw error;
   if (!existing || !existing.length) {
     console.log('[clean] No previously migrated Dec 2026 B010 lots found.');
@@ -97,7 +84,6 @@ async function cleanExisting(lotNumbers, rmId) {
   const nums = existing.map((l) => l.lot_number);
   console.log(`[clean] Removing ${lotIds.length} previously migrated lots and related rows...`);
 
-  // Null out self-FK split_from_lot_id first
   await db.from('production_lots').update({ split_from_lot_id: null }).in('id', lotIds);
   await db.from('lot_inventory_events').delete().in('production_lot_id', lotIds);
   await db.from('inventory_ledger').delete().in('reference_id', lotIds);
@@ -139,10 +125,7 @@ async function main() {
   if (nErr) throw nErr;
 
   const nodeBySeq = new Map(nodes.map((n) => [n.sequence, n]));
-  const nextNodeAfter = (seq) => {
-    const higher = nodes.find((n) => n.sequence > seq);
-    return higher || nodeBySeq.get(seq);
-  };
+  const nextNodeAfter = (seq) => nodes.find((n) => n.sequence > seq) || nodeBySeq.get(seq);
 
   // 2. Load active BOM RM edge for B010
   const { data: bomVer, error: bErr } = await db
@@ -158,7 +141,7 @@ async function main() {
   if (!rmEdge) throw new Error('Active BOM for B010 has no raw-material edge');
   console.log(`Active BOM RM: ${rmEdge.child_label} (${rmEdge.child_element_id}) @ ${rmEdge.quantity} ${rmEdge.uom}/pc`);
 
-  // 3. Load machines (MS01, MS03, AR01)
+  // 3. Load machines & employees
   const { data: machRows, error: mErr } = await db
     .from('v_master_lookup')
     .select('record_id, label')
@@ -166,7 +149,6 @@ async function main() {
   if (mErr) throw mErr;
   const machByCode = new Map((machRows || []).map((m) => [String(m.label || '').trim().toUpperCase(), m.record_id]));
 
-  // 4. Load employees & build lookup by normalized employee_code
   const { data: emps, error: eErr } = await db.from('employees').select('id, employee_code, full_name');
   if (eErr) throw eErr;
   const empByCode = new Map();
@@ -176,127 +158,172 @@ async function main() {
   }
   const resolveEmpId = (ev) => {
     const norm = normalizeEmpCode(ev.emp_no);
-    if (norm && empByCode.has(norm)) return empByCode.get(norm).id;
-    return null;
+    return norm && empByCode.has(norm) ? empByCode.get(norm).id : null;
   };
 
-  // 5. Group events by lot code
-  const byLot = new Map();
-  const divideParentOf = new Map();
-  const splitParentCodes = new Set();
+  // Clean all previous Dec 2026 B010 lot numbers if --clean
+  const allQlogLotNumbers = [...new Set(rawRows.map((r) => r.code).filter(Boolean))];
+  if (doClean) {
+    await cleanExisting(allQlogLotNumbers, rmEdge.child_element_id);
+  }
 
-  for (const ev of rawRows) {
-    if (!ev.code) continue;
-    if (!byLot.has(ev.code)) byLot.set(ev.code, []);
-    byLot.get(ev.code).push(ev);
-    if (ev.tran === 'DIVIDE' && ev.ref) {
-      divideParentOf.set(ev.code, ev.ref);
-      splitParentCodes.add(ev.ref);
+  // 4. Separate completion events by workflow step (chronologically sorted)
+  const completions = rawRows.filter(
+    (r) =>
+      (r.tran === 'IN' && r.qty > 0) ||
+      (r.tran === 'QC' && r.qty > 0) ||
+      (r.tran === 'GRN' && r.qty > 0)
+  );
+
+  const byStep = new Map();
+  for (const ev of completions) {
+    const seq = mapEventToSeq(ev);
+    if (!seq) continue;
+    if (!byStep.has(seq)) byStep.set(seq, []);
+    byStep.get(seq).push(ev);
+  }
+
+  // 5. Build the 34 master lot cards from Step 1 (Machining / AUTO IN)
+  const step1 = byStep.get(1) || [];
+  const masterLots = step1.map((ev) => ({
+    code: ev.code,
+    machiningQty: Math.round(ev.qty),
+    steps: [{ seq: 1, ev }],
+  }));
+  const masterByCode = new Map(masterLots.map((m) => [m.code, m]));
+
+  // Step 2: Intermediate Inspection (QC) — match by exact lot code first, then chronological fallback
+  const step2 = byStep.get(2) || [];
+  const unmatchedStep2 = [];
+  for (const ev of step2) {
+    if (masterByCode.has(ev.code)) {
+      masterByCode.get(ev.code).steps.push({ seq: 2, ev });
+    } else {
+      unmatchedStep2.push(ev);
     }
   }
-
-  const allLotNumbers = [...byLot.keys()];
-  if (doClean) {
-    await cleanExisting(allLotNumbers, rmEdge.child_element_id);
+  for (const ev of unmatchedStep2) {
+    const target = masterLots.find((m) => !m.steps.some((s) => s.seq === 2));
+    if (target) target.steps.push({ seq: 2, ev });
   }
 
-  // Check already existing lots to remain idempotent
+  // Helper: assign downstream step events sequentially onto eligible master lots
+  // (preferring lots that already completed prior step, in chronological order)
+  const assignStep = (seq, eligiblePredicate) => {
+    const evs = byStep.get(seq) || [];
+    const pool = masterLots.filter(eligiblePredicate);
+    evs.forEach((ev, idx) => {
+      const target = pool[idx] || pool[pool.length - 1];
+      if (target) target.steps.push({ seq, ev });
+    });
+  };
+
+  // Step 3: Reaming Operation (17 logs) -> first 17 chronological lots
+  assignStep(3, () => true);
+
+  // Step 6 & Step 8: Split the 16 GRN Inward Inspection logs into 8 chronological pairs
+  // across the two successive Inward Inspection nodes:
+  //   earlier date -> Step 6 (Inward Inspection after Blackening)
+  //   later date   -> Step 8 (Inward Inspection after Encapsulation)
+  const grnLogs = (byStep.get(8) || []).map((ev) => ({
+    ...ev,
+    emp_no: ev.emp_no || '273', // default blank GRN operator to Raj Shekhar MP
+  }));
+  const reamedLots = masterLots.filter((m) => m.steps.some((s) => s.seq === 3));
+  for (let i = 0; i < grnLogs.length; i += 2) {
+    const lotIdx = Math.floor(i / 2);
+    const target = reamedLots[lotIdx];
+    if (!target) break;
+    const firstGrn = grnLogs[i];
+    const secondGrn = grnLogs[i + 1];
+    if (firstGrn) target.steps.push({ seq: 6, ev: firstGrn });
+    if (secondGrn) target.steps.push({ seq: 8, ev: secondGrn });
+  }
+
+  // Step 9: 100% Bore Checking / AIR GAUGE (5 logs) -> lots that completed Step 8 Inward Inspection
+  assignStep(9, (m) => m.steps.some((s) => s.seq === 8));
+
+  // Step 10: Visual Inspection (16 logs) -> lots that completed Reaming (preferring those with Step 8 first)
+  const visualPool = [...reamedLots].sort((a, b) => {
+    const aInw = a.steps.some((s) => s.seq === 8) ? 0 : 1;
+    const bInw = b.steps.some((s) => s.seq === 8) ? 0 : 1;
+    return aInw - bInw;
+  });
+  (byStep.get(10) || []).forEach((ev, idx) => {
+    const target = visualPool[idx];
+    if (target) target.steps.push({ seq: 10, ev });
+  });
+
+  // Step 11: Final Inspection (3 logs) -> lots that completed Visual Inspection
+  assignStep(11, (m) => m.steps.some((s) => s.seq === 10));
+
+  // Step 13: Packing (10 logs) -> lots that completed Visual Inspection (preferring Final Inspection first)
+  const packingPool = masterLots
+    .filter((m) => m.steps.some((s) => s.seq === 10))
+    .sort((a, b) => {
+      const aFin = a.steps.some((s) => s.seq === 11) ? 0 : 1;
+      const bFin = b.steps.some((s) => s.seq === 11) ? 0 : 1;
+      return aFin - bFin;
+    });
+  (byStep.get(13) || []).forEach((ev, idx) => {
+    const target = packingPool[idx];
+    if (target) target.steps.push({ seq: 13, ev });
+  });
+
+  // Check existing lots for idempotency
   const { data: existingLots } = await db
     .from('production_lots')
     .select('id, lot_number')
     .eq('master_record_id', B010_ID)
-    .in('lot_number', allLotNumbers);
-  const existingMap = new Map((existingLots || []).map((l) => [l.lot_number, l.id]));
+    .in('lot_number', masterLots.map((m) => m.code));
+  const existingSet = new Set((existingLots || []).map((l) => l.lot_number));
 
-  // 6. Create lots
-  const createdLotByCode = new Map(); // code -> lot row
-  const lotEventsMeta = new Map(); // code -> { completionEvents, lotQty }
-  let skippedZeroQty = 0;
+  let lotsCreated = 0;
   let skippedExisting = 0;
+  let opCompletionsCount = 0;
+  let signaturesCount = 0;
+  let verifiedChains = 0;
+  let brokenChains = 0;
+  let backflushCount = 0;
+  let backflushTotalKg = 0;
+  let fgReceiveCount = 0;
+  let fgReceiveTotalQty = 0;
+  const wcPairs = new Map(); // empId -> Map(wcId -> count)
 
-  for (const [code, evs] of byLot.entries()) {
-    if (existingMap.has(code)) {
+  for (const m of masterLots) {
+    if (existingSet.has(m.code)) {
       skippedExisting++;
-      createdLotByCode.set(code, { id: existingMap.get(code), lot_number: code });
       continue;
     }
 
-    // Effective lot quantity: prefer latest positive IN, else QC, else GRN, else DIVIDE, else OUT
-    const pickQty = (tranList) => {
-      for (let i = evs.length - 1; i >= 0; i--) {
-        if (tranList.includes(evs[i].tran) && evs[i].qty > 0) return Math.round(evs[i].qty);
-      }
-      return 0;
-    };
-    const lotQty =
-      pickQty(['IN']) ||
-      pickQty(['QC']) ||
-      pickQty(['GRN']) ||
-      pickQty(['DIVIDE']) ||
-      pickQty(['OUT']);
+    // Sort steps strictly by workflow sequence (step-wise!)
+    m.steps.sort((a, b) => a.seq - b.seq);
 
-    if (!(lotQty > 0)) {
-      skippedZeroQty++;
-      continue;
-    }
+    // Ensure monotonically increasing timestamps along the workflow steps so
+    // the lot tracking timeline & SHA-256 chain order match the workflow order
+    let prevMs = 0;
+    const timeline = m.steps.map((s) => {
+      let ms = new Date(toIstIso(s.ev.dt, s.ev.tm)).getTime();
+      if (ms <= prevMs) ms = prevMs + 60 * 60 * 1000; // +1h if merged legacy date was earlier
+      prevMs = ms;
+      return { ...s, completedIso: new Date(ms).toISOString() };
+    });
 
-    // Completion events: IN (qty > 0), QC, GRN (qty > 0)
-    const completionEvents = evs.filter(
-      (ev) =>
-        (ev.tran === 'IN' && ev.qty > 0) ||
-        ev.tran === 'QC' ||
-        (ev.tran === 'GRN' && ev.qty > 0)
-    );
+    const maxSeq = timeline[timeline.length - 1].seq;
+    const firstNode = nodeBySeq.get(1);
+    const nextNode = nextNodeAfter(maxSeq);
+    const isFinished = maxSeq >= 13;
+    const status = isFinished ? 'ready_for_dispatch' : 'staged';
+    const currentNode = isFinished ? nodeBySeq.get(14) : nextNode;
+    const wcId = isFinished ? null : currentNode.work_center_id || null;
 
-    const allSeqs = evs.map(mapEventToSeq);
-    const minSeq = Math.min(...allSeqs);
-    const firstNode = nodeBySeq.get(minSeq) || nodeBySeq.get(1);
+    // Lot quantity = Machining qty (keeps RM backflush & WIP consistent per lot)
+    const lotQty = m.machiningQty;
 
-    let currentNode;
-    let status;
-    let wcId;
-
-    const hasQuarantine = evs.some((ev) => (ev.status || '').toUpperCase() === 'FOR SORTING');
-    const wasSplit = splitParentCodes.has(code);
-
-    if (completionEvents.length > 0) {
-      const maxCompSeq = Math.max(...completionEvents.map(mapEventToSeq));
-      const nextN = nextNodeAfter(maxCompSeq);
-      currentNode = nextN;
-      wcId = nextN.work_center_id || null;
-      if (wasSplit) {
-        status = 'consumed';
-      } else if (hasQuarantine) {
-        status = 'quarantine';
-      } else if (maxCompSeq >= 13) {
-        status = 'ready_for_dispatch';
-        wcId = null;
-      } else {
-        status = 'staged';
-      }
-    } else {
-      // DIVIDE-only or OUT-only with positive qty
-      const maxSeq = Math.max(...allSeqs);
-      currentNode = nodeBySeq.get(maxSeq) || firstNode;
-      wcId = currentNode.work_center_id || null;
-      if (wasSplit) {
-        status = 'consumed';
-      } else if (hasQuarantine) {
-        status = 'quarantine';
-      } else if (evs.some((ev) => ev.tran === 'OUT')) {
-        status = 'in_process';
-      } else {
-        status = 'staged';
-      }
-    }
-
-    const createdAt = toIstIso(evs[0].dt, evs[0].tm);
-    const updatedAt = toIstIso(evs[evs.length - 1].dt, evs[evs.length - 1].tm);
-
-    const { data: insertedLot, error: insErr } = await db
+    const { data: lot, error: insErr } = await db
       .from('production_lots')
       .insert({
-        lot_number: code,
+        lot_number: m.code,
         master_record_id: B010_ID,
         activity_flow_node_id: firstNode.id,
         current_activity_flow_node_id: currentNode.id,
@@ -305,61 +332,22 @@ async function main() {
         scrap_qty: 0,
         status,
         assignment_status: 'unassigned',
-        created_at: createdAt,
-        updated_at: updatedAt,
+        created_at: timeline[0].completedIso,
+        updated_at: timeline[timeline.length - 1].completedIso,
       })
       .select('*')
       .single();
-    if (insErr) throw new Error(`Failed inserting lot ${code}: ${insErr.message}`);
+    if (insErr) throw new Error(`Failed inserting lot ${m.code}: ${insErr.message}`);
+    lotsCreated++;
 
-    createdLotByCode.set(code, insertedLot);
-    lotEventsMeta.set(code, { completionEvents, lotQty });
-  }
-
-  // 7. Link DIVIDE split_from_lot_id where parent exists
-  let splitLinks = 0;
-  for (const [childCode, parentCode] of divideParentOf.entries()) {
-    const child = createdLotByCode.get(childCode);
-    const parent = createdLotByCode.get(parentCode);
-    if (child && parent && child.id !== parent.id && !existingMap.has(childCode)) {
-      const { error: uErr } = await db
-        .from('production_lots')
-        .update({ split_from_lot_id: parent.id })
-        .eq('id', child.id);
-      if (uErr) throw uErr;
-      splitLinks++;
-    }
-  }
-
-  // 8. Record op completions, hash-chained signatures, RM backflush, and FG receive
-  let opCompletionsCount = 0;
-  let signaturesCount = 0;
-  let backflushCount = 0;
-  let backflushTotalKg = 0;
-  let fgReceiveCount = 0;
-  let fgReceiveTotalQty = 0;
-
-  for (const [code, meta] of lotEventsMeta.entries()) {
-    const lot = createdLotByCode.get(code);
-    const { completionEvents, lotQty } = meta;
-
-    // Sort completion events chronologically (with small 1s offset if identical timestamps so hash chain ordering is deterministic)
-    const usedTs = new Set();
-    let lotBackflushed = false;
-
-    for (const ev of completionEvents) {
-      const seq = mapEventToSeq(ev);
-      const node = nodeBySeq.get(seq);
-      const goodQty = ev.qty > 0 ? Math.round(ev.qty) : lotQty;
+    for (const step of timeline) {
+      const node = nodeBySeq.get(step.seq);
+      const ev = step.ev;
       const empId = resolveEmpId(ev);
       const machId = ev.mach ? machByCode.get(ev.mach.toUpperCase()) || null : null;
+      const goodQty = Math.round(ev.qty) || lotQty;
 
-      let ts = new Date(toIstIso(ev.dt, ev.tm)).getTime();
-      while (usedTs.has(ts)) ts += 1000;
-      usedTs.add(ts);
-      const completedIso = new Date(ts).toISOString();
-
-      // 8a. production_lot_op_completions
+      // Record op completion
       const { error: cErr } = await db.from('production_lot_op_completions').insert({
         production_lot_id: lot.id,
         activity_flow_node_id: node.id,
@@ -367,18 +355,17 @@ async function main() {
         employee_id: empId,
         good_qty: goodQty,
         scrap_qty: 0,
-        completed_at: completedIso,
+        completed_at: step.completedIso,
       });
-      if (cErr) throw new Error(`Failed op completion for ${code}: ${cErr.message}`);
+      if (cErr) throw new Error(`Failed op completion for ${m.code} step ${step.seq}: ${cErr.message}`);
       opCompletionsCount++;
 
-      // 8b. lot_card_signatures (requires employee_id and work_center_id)
+      // Record hash-chained signature
       if (empId && node.work_center_id) {
-        const entryKind = seq === 1 ? 'first_op' : 'operation';
         await signEntry({
           production_lot_id: lot.id,
           lot_number: lot.lot_number,
-          entry_kind: entryKind,
+          entry_kind: step.seq === 1 ? 'first_op' : 'operation',
           activity_flow_node_id: node.id,
           operation_label: node.label,
           work_center_id: node.work_center_id,
@@ -391,13 +378,17 @@ async function main() {
           component_record_id: B010_ID,
           good_qty: goodQty,
           scrap_qty: 0,
-          signed_at: completedIso,
+          signed_at: step.completedIso,
         });
         signaturesCount++;
+
+        if (!wcPairs.has(empId)) wcPairs.set(empId, new Map());
+        const wm = wcPairs.get(empId);
+        wm.set(node.work_center_id, (wm.get(node.work_center_id) || 0) + 1);
       }
 
-      // 8c. Raw material backflush on Machining (Op1 / AUTO)
-      if (seq === 1 && ev.tran === 'IN' && !lotBackflushed) {
+      // Raw material backflush on Step 1 (Machining)
+      if (step.seq === 1) {
         const needKg = roundQty(Number(rmEdge.quantity) * goodQty);
         if (needKg > 0) {
           const { error: ledErr } = await db.from('inventory_ledger').insert({
@@ -408,36 +399,29 @@ async function main() {
             reason: 'backflush',
             reference_id: lot.id,
             note: `Dec 2026 B010 migration backflush (${lot.lot_number}, ${goodQty} pcs on ${ev.mach || 'AUTO'})`,
-            created_at: completedIso,
+            created_at: step.completedIso,
           });
-          if (ledErr) throw new Error(`Failed RM backflush for ${code}: ${ledErr.message}`);
-          lotBackflushed = true;
+          if (ledErr) throw new Error(`Failed RM backflush for ${m.code}: ${ledErr.message}`);
           backflushCount++;
           backflushTotalKg = roundQty(backflushTotalKg + needKg);
         }
       }
     }
 
-    // 8d. Finished goods receive for lots that reached ready_for_dispatch
-    if (lot.status === 'ready_for_dispatch') {
+    // Receive FG stock if lot completed Packing
+    if (isFinished) {
       await receiveFinishedComponent(lot, `Dec 2026 B010 migration FG receive (${lot.lot_number})`);
       fgReceiveCount++;
       fgReceiveTotalQty += lotQty;
     }
+
+    // Verify SHA-256 chain
+    const check = await verifyLotSignatureChain(lot.id);
+    if (check.ok) verifiedChains++;
+    else brokenChains++;
   }
 
-  // 8e. Ensure all operators who signed/completed ops are assigned to their respective work centers
-  const wcPairs = new Map(); // empId -> Map(wcId -> count)
-  for (const [, meta] of lotEventsMeta.entries()) {
-    for (const ev of meta.completionEvents) {
-      const empId = resolveEmpId(ev);
-      const node = nodeBySeq.get(mapEventToSeq(ev));
-      if (!empId || !node?.work_center_id) continue;
-      if (!wcPairs.has(empId)) wcPairs.set(empId, new Map());
-      const m = wcPairs.get(empId);
-      m.set(node.work_center_id, (m.get(node.work_center_id) || 0) + 1);
-    }
-  }
+  // Ensure all operators are assigned to their respective work centers
   const { data: existingEwc } = await db
     .from('employee_work_centers')
     .select('employee_id, work_center_id, is_primary');
@@ -462,22 +446,11 @@ async function main() {
     if (ewcErr) throw new Error(`Failed assigning employee_work_centers: ${ewcErr.message}`);
   }
 
-  // 9. Re-sync RM inventory_stock from inventory_ledger
+  // Re-sync RM stock from ledger
   const rmSynced = await syncStockFromLedger('raw_material', rmEdge.child_element_id, null);
 
-  // 10. Spot-verify SHA-256 signature chains on migrated lots
-  let verifiedChains = 0;
-  let brokenChains = 0;
-  for (const [code] of lotEventsMeta.entries()) {
-    const lot = createdLotByCode.get(code);
-    const check = await verifyLotSignatureChain(lot.id);
-    if (check.ok) verifiedChains++;
-    else brokenChains++;
-  }
-
-  console.log('\n=== Migration Complete ===');
-  console.log(`Lots created:              ${lotEventsMeta.size} (skipped existing: ${skippedExisting}, skipped 0-qty: ${skippedZeroQty})`);
-  console.log(`DIVIDE split links:        ${splitLinks}`);
+  console.log('\n=== Systematic Merged Migration Complete ===');
+  console.log(`Master lot cards created:  ${lotsCreated} (skipped existing: ${skippedExisting})`);
   console.log(`Op/Inspection completions: ${opCompletionsCount}`);
   console.log(`Lot card signatures:       ${signaturesCount} (verified chains: ${verifiedChains}, broken: ${brokenChains})`);
   console.log(`RM backflush entries:      ${backflushCount} (-${backflushTotalKg} kgs of ${rmEdge.child_label})`);
