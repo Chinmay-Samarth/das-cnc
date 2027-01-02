@@ -42,6 +42,61 @@ async function flowForLot(lot) {
 }
 
 /**
+ * Walk split_from_lot_id ancestors and production_lot_merges sources so a split or
+ * merged lot carries forward all previous step completions and signatures.
+ */
+async function collectLineageLots(rootLots) {
+  const lotMap = new Map();
+  const queue = [];
+  for (const l of rootLots) {
+    if (l?.id && !lotMap.has(l.id)) {
+      lotMap.set(l.id, l);
+      queue.push(l);
+    }
+  }
+
+  let depth = 0;
+  while (queue.length && depth < 12) {
+    depth++;
+    const batch = queue.splice(0, queue.length);
+    const parentIds = new Set();
+
+    for (const l of batch) {
+      if (l.split_from_lot_id && !lotMap.has(l.split_from_lot_id)) {
+        parentIds.add(l.split_from_lot_id);
+      }
+    }
+
+    const batchIds = batch.map((l) => l.id);
+    const { data: merges, error: mErr } = await supabase
+      .from('production_lot_merges')
+      .select('source_lot_id')
+      .in('result_lot_id', batchIds);
+    if (mErr) throw mErr;
+    for (const m of merges || []) {
+      if (m.source_lot_id && !lotMap.has(m.source_lot_id)) {
+        parentIds.add(m.source_lot_id);
+      }
+    }
+
+    if (!parentIds.size) break;
+    const { data: parents, error: pErr } = await supabase
+      .from('production_lots')
+      .select('*')
+      .in('id', [...parentIds]);
+    if (pErr) throw pErr;
+    for (const p of parents || []) {
+      if (!lotMap.has(p.id)) {
+        lotMap.set(p.id, p);
+        queue.push(p);
+      }
+    }
+  }
+
+  return lotMap;
+}
+
+/**
  * One lot's journey through its activity flow: the flow chart, a status per step
  * (from op completions and signed lot card entries), and the entries themselves.
  */
@@ -59,7 +114,10 @@ async function getLotTrackingDetail(lotId) {
       .maybeSingle();
     if (succ) live = succ;
   }
-  const lotIds = [...new Set([lot.id, live.id])];
+
+  const lineageMap = await collectLineageLots([lot, live]);
+  const lotIds = [...lineageMap.keys()];
+  const directLotIds = new Set([lot.id, live.id]);
 
   const [flow, compRes, sigRes] = await Promise.all([
     flowForLot(lot),
@@ -71,7 +129,7 @@ async function getLotTrackingDetail(lotId) {
     supabase
       .from('lot_card_signatures')
       .select(
-        'id, production_lot_id, activity_flow_node_id, entry_kind, operation_label, employee_id, work_center_id, machine_record_id, good_qty, scrap_qty, goal_qty, efficiency_pct, worked_seconds, signed_at'
+        'id, production_lot_id, lot_number, activity_flow_node_id, entry_kind, operation_label, employee_id, work_center_id, machine_record_id, good_qty, scrap_qty, goal_qty, efficiency_pct, worked_seconds, signed_at'
       )
       .in('production_lot_id', lotIds)
       .is('voided_at', null)
@@ -105,10 +163,23 @@ async function getLotTrackingDetail(lotId) {
   const completionByNode = {};
   for (const c of completions) {
     const prev = completionByNode[c.activity_flow_node_id];
-    if (!prev || String(c.completed_at) > String(prev.completed_at)) completionByNode[c.activity_flow_node_id] = c;
+    const isDirect = directLotIds.has(c.production_lot_id);
+    const prevDirect = prev ? directLotIds.has(prev.production_lot_id) : false;
+    if (
+      !prev ||
+      (isDirect && !prevDirect) ||
+      (isDirect === prevDirect && String(c.completed_at) > String(prev.completed_at))
+    ) {
+      completionByNode[c.activity_flow_node_id] = c;
+    }
   }
   const sigsByNode = {};
   for (const s of signatures) (sigsByNode[s.activity_flow_node_id] ||= []).push(s);
+  // On nodes where the lot itself has entries, use its own entries rather than summing ancestor splits
+  for (const [nodeId, list] of Object.entries(sigsByNode)) {
+    const direct = list.filter((s) => directLotIds.has(s.production_lot_id));
+    if (direct.length) sigsByNode[nodeId] = direct;
+  }
 
   const pointerId = live.current_activity_flow_node_id || null;
   const pointerSeq = pointerId != null && seqById[pointerId] != null ? seqById[pointerId] : null;
@@ -180,6 +251,8 @@ async function getLotTrackingDetail(lotId) {
   const pointerNode = pointerId ? flowNodes.find((n) => n.id === pointerId) : null;
   const wc = centers[live.work_center_id] || null;
 
+  const parentLot = lot.split_from_lot_id ? lineageMap.get(lot.split_from_lot_id) || null : null;
+
   return {
     lot: {
       id: lot.id,
@@ -192,6 +265,7 @@ async function getLotTrackingDetail(lotId) {
       component_number: labels[lot.master_record_id] || null,
       component_name: componentName,
       merged_into_lot_number: live.id !== lot.id ? live.lot_number : null,
+      split_from_lot_number: parentLot?.lot_number || null,
       current_node_label: pointerNode?.label || null,
       work_center_code: wc?.code || null,
     },
@@ -200,8 +274,10 @@ async function getLotTrackingDetail(lotId) {
     entries: signatures.map((s) => {
       const emp = employees[s.employee_id] || null;
       const center = centers[s.work_center_id] || null;
+      const srcLot = lineageMap.get(s.production_lot_id) || null;
       return {
         id: s.id,
+        lot_number: srcLot?.lot_number || s.lot_number || lot.lot_number,
         operation_label: s.operation_label,
         entry_kind: s.entry_kind,
         employee_name: emp?.full_name || null,

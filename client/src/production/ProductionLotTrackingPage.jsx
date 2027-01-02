@@ -84,7 +84,15 @@ export default function ProductionLotTrackingPage() {
       <PageHeader
         eyebrow="Production tracking"
         title={lot?.lot_number || 'Lot'}
-        subtitle={[lot?.component_name, lot?.component_number].filter(Boolean).join(' · ') || null}
+        subtitle={
+          [
+            lot?.component_name,
+            lot?.component_number,
+            lot?.split_from_lot_number ? `Split from ${lot.split_from_lot_number}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ') || null
+        }
         actions={
           <>
             <span className="prod-lot-status">{statusLabel(lot?.status)}</span>
@@ -160,7 +168,16 @@ export default function ProductionLotTrackingPage() {
                   <tr key={e.id}>
                     <td>
                       <strong>{e.operation_label || '—'}</strong>
-                      {e.work_center_code ? <span className="prod-lots-sub">{e.work_center_code}</span> : null}
+                      {e.work_center_code || (e.lot_number && e.lot_number !== lot?.lot_number) ? (
+                        <span className="prod-lots-sub">
+                          {[
+                            e.work_center_code,
+                            e.lot_number && e.lot_number !== lot?.lot_number ? `from ${e.lot_number}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      ) : null}
                     </td>
                     <td>
                       <TruncatedText>{e.employee_name || '—'}</TruncatedText>
