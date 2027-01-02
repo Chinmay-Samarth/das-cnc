@@ -4,7 +4,7 @@ const { employeeNames } = require('./kioskEngine');
 
 const supabase = getDb();
 
-const MAX_ROWS = 500;
+const MAX_ROWS = 1000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,10 +44,10 @@ async function byIds(table, columns, ids) {
 }
 
 /**
- * Lots that have been produced: one row per signed first-operation entry (kiosk or manual),
- * newest first, with where the lot is now.
+ * Production & inspection logs: one row per signed lot entry (Machining/Op1,
+ * downstream operations, and inspections), newest first, with where the lot is now.
  */
-async function listProducedLots({ from, to, work_center_id: workCenterId, search } = {}) {
+async function listProducedLots({ from, to, work_center_id: workCenterId, operation, search } = {}) {
   if (from && !DATE_RE.test(from)) throw httpError('From date must be YYYY-MM-DD');
   if (to && !DATE_RE.test(to)) throw httpError('To date must be YYYY-MM-DD');
   if (workCenterId && !UUID_RE.test(workCenterId)) throw httpError('Invalid work center');
@@ -55,15 +55,15 @@ async function listProducedLots({ from, to, work_center_id: workCenterId, search
   let q = supabase
     .from('lot_card_signatures')
     .select(
-      'id, production_lot_id, lot_number, signed_at, employee_id, work_center_id, machine_record_id, component_record_id, operation_label, good_qty, goal_qty, efficiency_pct, worked_seconds'
+      'id, production_lot_id, lot_number, entry_kind, signed_at, employee_id, work_center_id, machine_record_id, component_record_id, operation_label, good_qty, goal_qty, efficiency_pct, worked_seconds'
     )
-    .eq('entry_kind', 'first_op')
     .is('voided_at', null)
     .order('signed_at', { ascending: false })
     .limit(MAX_ROWS);
   if (from) q = q.gte('signed_at', plantDayIso(from));
   if (to) q = q.lt('signed_at', plantDayIso(to, 1));
   if (workCenterId) q = q.eq('work_center_id', workCenterId);
+  if (operation) q = q.eq('operation_label', operation);
   const { data: sigs, error } = await q;
   if (error) throw error;
   const rows = sigs || [];
@@ -94,6 +94,7 @@ async function listProducedLots({ from, to, work_center_id: workCenterId, search
       id: r.id,
       production_lot_id: r.production_lot_id,
       lot_number: lot?.lot_number || r.lot_number,
+      entry_kind: r.entry_kind || null,
       signed_at: r.signed_at,
       component_id: componentId,
       component_number: componentId ? labels[componentId] || null : null,
@@ -117,7 +118,16 @@ async function listProducedLots({ from, to, work_center_id: workCenterId, search
   const term = String(search || '').trim().toLowerCase();
   if (term) {
     items = items.filter((i) =>
-      [i.lot_number, i.component_number, i.component_name, i.employee_name, i.employee_code, i.machine_label]
+      [
+        i.lot_number,
+        i.component_number,
+        i.component_name,
+        i.operation_label,
+        i.employee_name,
+        i.employee_code,
+        i.machine_label,
+        i.work_center_name,
+      ]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(term))
     );
@@ -129,9 +139,11 @@ async function listProducedLots({ from, to, work_center_id: workCenterId, search
 
   return {
     items,
+    operations: [...new Set(rows.map((r) => r.operation_label).filter(Boolean))].sort(),
     truncated: rows.length === MAX_ROWS,
     totals: {
-      lots: items.length,
+      entries: items.length,
+      lots: new Set(items.map((i) => i.production_lot_id).filter(Boolean)).size,
       pieces: items.reduce((a, i) => a + i.good_qty, 0),
       efficiency_pct: goalSum > 0 ? Math.round((goodWithGoal / goalSum) * 1000) / 10 : null,
       operators: new Set(items.map((i) => i.employee_name).filter(Boolean)).size,

@@ -114,7 +114,7 @@ router.patch(
   })
 );
 
-// GET /api/kiosk/produced-lots?from=YYYY-MM-DD&to=YYYY-MM-DD&work_center_id=&search=
+// GET /api/kiosk/produced-lots?from=YYYY-MM-DD&to=YYYY-MM-DD&work_center_id=&operation=&search=
 router.get(
   '/produced-lots',
   wrap(async (req, res) => {
@@ -123,6 +123,7 @@ router.get(
         from: req.query.from || undefined,
         to: req.query.to || undefined,
         work_center_id: req.query.work_center_id || undefined,
+        operation: req.query.operation || undefined,
         search: req.query.search || undefined,
       })
     );
