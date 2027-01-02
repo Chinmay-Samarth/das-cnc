@@ -130,6 +130,18 @@ function InboxStatusCell({ invoice }) {
   return <StatusBadge status={statusTone(status)}>{statusLabel(status)}</StatusBadge>;
 }
 
+function registerSerialSortKey(serial) {
+  const s = String(serial || '').trim().toUpperCase();
+  if (!s) return '';
+  const match = s.match(/^([A-Z]{1,2})(\d+)$/);
+  if (!match) return `9_${s}`;
+  let rank = 0;
+  for (let i = 0; i < match[1].length; i += 1) {
+    rank = rank * 26 + (match[1].charCodeAt(i) - 64);
+  }
+  return `1_${String(rank).padStart(4, '0')}_${match[2].padStart(6, '0')}`;
+}
+
 const INVOICE_COLUMNS = [
   {
     id: 'import_source',
@@ -195,6 +207,7 @@ const INVOICE_COLUMNS = [
     label: 'Register SL',
     section: 'Invoice',
     getValue: (row) => (row.register_serial == null ? '' : String(row.register_serial)),
+    getSortValue: (row) => registerSerialSortKey(row.register_serial),
   },
   {
     id: 'IRN',
@@ -449,7 +462,11 @@ export default function InvoicesPage() {
 
     const sortColumn = INVOICE_COLUMNS.find((column) => column.id === sortKey);
     const sorted = sortBy(matches, sortKey, sortAsc, (row) =>
-      sortColumn ? sortColumn.getValue(row) : row[sortKey] ?? ''
+      sortColumn
+        ? sortColumn.getSortValue
+          ? sortColumn.getSortValue(row)
+          : sortColumn.getValue(row)
+        : row[sortKey] ?? ''
     );
 
     if (!recentAddedSet.size) return sorted;

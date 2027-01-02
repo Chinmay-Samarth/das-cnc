@@ -9,7 +9,7 @@ const {
 
 const supabase = getDb();
 
-const SERIAL_RE = /^[A-Za-z]\d{2,}$/;
+const SERIAL_RE = /^[A-Za-z]{1,2}\d{2,}$/;
 const ALLOWED_EXT = new Set([
   '.pdf',
   '.jpg',
@@ -48,7 +48,7 @@ function importRoot() {
 }
 
 /**
- * Exact stem must be the series (e.g. V01.pdf → V01).
+ * Exact stem must be the series (e.g. V01.pdf → V01, AA12.pdf → AA12).
  * @returns {{ ok: true, serial: string } | { ok: false, reason: string }}
  */
 function parseRegisterSerialFromFilename(filename) {
@@ -178,7 +178,7 @@ async function processClaimedFile(claimedPath, originalName, dirs) {
       importFilename: originalName,
       importPath: claimedPath,
       initialStatus: 'error',
-      importError: `Invalid filename for series import (${parsed.reason}). Use V01.pdf style names.`,
+      importError: `Invalid filename for series import (${parsed.reason}). Use V01.pdf or AA12.pdf style names.`,
     });
     await moveFile(claimedPath, dirs.processed, originalName);
     return { invoiceId: invoice.id, status: 'error', reason: parsed.reason };

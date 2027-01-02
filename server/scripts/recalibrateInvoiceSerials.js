@@ -15,17 +15,14 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') }
 require('dotenv').config();
 
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const { getDb, dbMode } = require('../lib/db');
 const {
   parseRegisterSerialFromFilename,
 } = require('../services/invoiceFolderImportEngine');
 
 const dryRun = process.argv.includes('--dry-run');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = getDb();
 
 function originalNameFromFileUrl(fileUrl) {
   if (!fileUrl) return '';
@@ -69,12 +66,8 @@ async function fetchAllInvoices() {
 }
 
 async function main() {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
-    throw new Error('SUPABASE_URL / SUPABASE_SERVICE_KEY missing');
-  }
-
   const rows = await fetchAllInvoices();
-  console.log(`Loaded ${rows.length} invoices${dryRun ? ' (dry-run)' : ''}`);
+  console.log(`Loaded ${rows.length} invoices from ${dbMode()}${dryRun ? ' (dry-run)' : ''}`);
 
   const plan = [];
   const used = new Map(); // serial → invoice id

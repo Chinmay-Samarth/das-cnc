@@ -858,10 +858,17 @@ async function retryInvoiceOCR(invoiceId, file, options = {}) {
   if (!existing) throw Object.assign(new Error('Invoice not found'), { status: 404 });
 
   await updateInvoiceStatus(invoiceId, 'extracting', { import_error: null });
-  const preferred =
+  let preferred =
     options.preferredRegisterSerial ||
     existing.register_serial ||
     null;
+  if (!preferred) {
+    const { parseRegisterSerialFromFilename } = require('./invoiceFolderImportEngine');
+    const parsed = parseRegisterSerialFromFilename(
+      existing.import_filename || file?.originalname || ''
+    );
+    if (parsed.ok) preferred = parsed.serial;
+  }
 
   try {
     return await processInvoiceOCR(invoiceId, file, existing.file_url, {
